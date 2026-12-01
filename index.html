@@ -259,6 +259,9 @@ textarea{resize:vertical;min-height:64px}
 .seg button.on{background:var(--accent-soft);color:var(--ink)}
 .accs{font-family:var(--f-mono);font-size:13px}
 .paper .foot{margin-top:28px;padding-top:6px;border-top:1px solid var(--paper-line);font-size:11px;font-style:italic}
+.draghandle{cursor:grab;touch-action:none;user-select:none;color:var(--muted);font-size:16px;letter-spacing:-3px;padding-left:6px!important;padding-right:6px!important;width:18px;text-align:center}
+tr.dragging{opacity:.8;background:var(--accent-soft)!important;outline:2px dashed var(--accent)}
+tr.dragging .draghandle{cursor:grabbing}
 </style>
 <style>html,body{margin:0}body{font-size:15px;-webkit-text-size-adjust:100%}[hidden]{display:none!important}img{max-width:100%}</style>
 </head>
@@ -296,6 +299,24 @@ const DEFAULT_LIMITS={
   Turbine:L3(98.5,101.5), Propeller:L3(98,102),
   Compound:{max:[98.5,101.5],int:[90,103],min:[95,101]},
   Electromagnetic:L3(98.5,101.5), Ultrasonic:L3(98.5,101.5)};
+/* Suggested test flow rates (GPM) from AWWA M6 (5th ed.) Table 5-3, by meter type and inlet size: [maximum, intermediate, minimum].
+   Turbine = Class II in-line; turbine and propeller list two rates (high and low), compound lists only the maximum (the rest vary by manufacturer).
+   Techs can type over any of them. Electromagnetic and ultrasonic aren't in M6 Table 5-3. */
+const M6FLOW={
+  Displacement:{0.5:[8,2,0.25],0.625:[15,2,0.25],0.75:[25,3,0.5],1:[40,4,0.75],1.5:[50,8,1.5],2:[100,15,2]},
+  "Multi-jet":{0.625:[15,1,0.25],0.75:[25,2,0.5],1:[35,3,0.75],1.5:[70,5,1.5],2:[100,8,2]},
+  Singlejet:{0.625:[15,2,0.25],0.75:[25,3,0.5],1:[40,4,0.75],1.5:[50,8,0.5],2:[100,15,0.5],3:[160,20,0.5],4:[250,40,0.75],6:[500,60,1.5]},
+  Turbine:{1.5:[100,null,4],2:[160,null,4],3:[350,null,8],4:[630,null,15],6:[1400,null,30],8:[2400,null,50],10:[3800,null,75],12:[5000,null,120]},
+  Propeller:{2:[100,null,35],3:[250,null,40],4:[500,null,50],6:[1200,null,90],8:[1500,null,100],10:[2000,null,125],12:[2800,null,150]},
+  Compound:{2:[160,null,null],3:[320,null,null],4:[500,null,null],6:[1000,null,null],8:[1600,null,null],10:[2300,null,null]}};
+function flowSug(m){if(!m||m.custom)return null;const t=M6FLOW[m.type];if(!t)return null;const k=sizeKey(m.size);if(!k)return null;return t[parseFloat(k.split("x")[0])]||null}
+/* fill blank flow boxes with the suggestion; boxes still holding the previous suggestion follow a size/type change; typed values are left alone */
+function applyFlowSug(m){const sug=flowSug(m),prev=m.gpmSug||[];let changed=false;
+  ["before",...(m.calibrated?["after"]:[])].forEach(w=>{(m[w]||[]).forEach((t,i)=>{if(i>2||!t)return;const cur=String(t.gpm??"").trim();const was=prev[i]==null?"":String(prev[i]);
+    if(cur===""||cur===was){const nv=sug&&sug[i]!=null?String(sug[i]):"";if(nv!==cur){t.gpm=nv;changed=true}}})});
+  m.gpmSug=sug?sug.slice():[];
+  if(changed&&editing&&editing.draft===m)["before","after"].forEach(w=>(m[w]||[]).forEach((t,i)=>{const el=document.getElementById(`f-${w}-${i}-gpm`);if(el&&el!==document.activeElement)el.value=t.gpm??""}));
+  return changed}
 const DEFAULT_LISTS={
   clients:["People Service, Inc. (MN)","Keystone","City of Blaine, MN"],
   techs:["Billy","Jon","Connor"],
@@ -388,7 +409,9 @@ function route(){
 function go(h){if(location.hash==="#"+h)render();else location.hash=h}
 
 /* ---------- render ---------- */
+let meterDrag=null; // dragging a meter row on the job page
 function render(){
+  if(meterDrag){renderPending=true;return}
   renderPending=false;
   const ae=document.activeElement,fid=ae&&ae.id,selS=ae&&ae.selectionStart,selE=ae&&ae.selectionEnd;
   const r=route();
@@ -431,7 +454,9 @@ function userBusy(){
 }
 function softRender(){const r=route();if(r.v==="meter"&&editing&&editing.id===r.id)return;if(userBusy()){renderPending=true;return}render()}
 document.addEventListener("focusout",()=>setTimeout(()=>{if(renderPending&&!userBusy()){renderPending=false;softRender()}},800));
-function metersOf(oid){return [...S.meters.values()].filter(m=>m.orderId===oid).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))}
+/* a job's meters in the order the tech arranged them (drag on the job page, saved as o.meterOrder); meters not in that list follow, oldest first */
+function metersOf(oid){const o=S.orders.get(oid);const ord=new Map(((o&&o.meterOrder)||[]).map((id,i)=>[id,i]));
+  return [...S.meters.values()].filter(m=>m.orderId===oid).sort((a,b)=>{const x=ord.has(a.id)?ord.get(a.id):1e9,y=ord.has(b.id)?ord.get(b.id):1e9;return x-y||(a.createdAt||0)-(b.createdAt||0)})}
 function nextWo(){let mx=Math.max(num(S.settings.woFloor)||0,HIST.woMax||0,num(S.settings.woReserved)||0);S.meters.forEach(m=>{const n=num(m.wo);if(n!==null&&n>mx&&n<1e9)mx=n});return mx?String(mx+1):""}
 function accList(m){const r=meterResult(m);return r.final.map(t=>t.pct===null?'<span class="muted">—</span>':`<span style="color:${t.pass===false?"var(--fail)":"inherit"}">${f2(t.pct)}</span>`).join(" · ")}
 
@@ -497,7 +522,7 @@ function viewJob(id){
   const o=S.orders.get(id);if(!o)return notFound("job");
   const ms=metersOf(id);
   const rows=ms.map(m=>{const r=meterResult(normalize(clone(m)));
-    return `<tr class="click" data-go="meter-${m.id}"><td data-stop><input type="checkbox" id="sel-${m.id}" data-sel="${m.id}" ${S.sel.has(m.id)?"checked":""} aria-label="Select meter ${esc(m.serial)}"></td>
+    return `<tr class="click" data-go="meter-${m.id}" data-mrow="${m.id}"><td data-stop class="draghandle" data-drag="${m.id}" title="Drag to change the order" aria-label="Drag to reorder">⋮⋮</td><td data-stop><input type="checkbox" id="sel-${m.id}" data-sel="${m.id}" ${S.sel.has(m.id)?"checked":""} aria-label="Select meter ${esc(m.serial)}"></td>
     <td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)||'<span class="muted">no serial</span>'}</b></td><td>${esc(m.size)}</td><td>${esc(tl(m.type))}${m.custom?' <span class="note">custom</span>':""}</td>
     <td class="accs">${accList(normalize(clone(m)))}</td>
     <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
@@ -509,10 +534,10 @@ function viewJob(id){
     ${fieldPanel(o,ms)}
     <div class="meterlayout"><div class="stack"><div class="panel"><div class="bd grid g3">${jobFields(o,"o",true)}</div>${datalists()}</div>${contactPanel(o)}</div><aside class="stack">${notesPanel(o)}${timePanel(o,false)}${emailPanel(o)}</aside></div>
     <div class="panel"><div class="hd"><h2>Meters <span class="muted" style="font-weight:600">(${ms.length})</span></h2>
-      <div class="row"><span class="note">${selN?`${selN} selected`:"Exports include all meters unless you tick some"}</span>
+      <div class="row"><span class="note">${ms.length>1?"Drag ⋮⋮ to change the order · ":""}${selN?`${selN} selected`:"Exports include all meters unless you tick some"}</span>
       <button class="btn small" data-act="xlsx" data-id="${id}">Excel</button><button class="btn small" data-act="csv" data-id="${id}">CSV</button><button class="btn small" data-act="pdfs" data-id="${id}">PDF reports</button><button class="btn small" data-act="print-many" data-id="${id}">Print reports</button></div></div>
-    <div class="tablewrap"><table class="list"><thead><tr><th><input type="checkbox" id="selall" data-selall="${id}" aria-label="Select all" ${ms.length&&selN===ms.length?"checked":""}></th><th>WO</th><th>Serial</th><th>Size</th><th>Type</th><th>Accuracy %</th><th>Result</th><th>Tested</th><th>Tech</th><th>Status</th><th title="Untick to scrap this meter">Return</th></tr></thead>
-    <tbody>${rows||`<tr><td colspan="11"><div class="empty">No meters on this job yet. Choose <b>Add meter</b>.</div></td></tr>`}</tbody></table></div></div>
+    <div class="tablewrap"><table class="list"><thead><tr><th title="Drag rows to put the meters in testing order"></th><th><input type="checkbox" id="selall" data-selall="${id}" aria-label="Select all" ${ms.length&&selN===ms.length?"checked":""}></th><th>WO</th><th>Serial</th><th>Size</th><th>Type</th><th>Accuracy %</th><th>Result</th><th>Tested</th><th>Tech</th><th>Status</th><th title="Untick to scrap this meter">Return</th></tr></thead>
+    <tbody id="meter-rows" data-oid="${id}">${rows||`<tr><td colspan="12"><div class="empty">No meters on this job yet. Choose <b>Add meter</b>.</div></td></tr>`}</tbody></table></div></div>
     ${workPanel(o,ms)}
     <div class="row"><button class="btn small danger" data-act="del-job" data-id="${id}">Delete job</button></div>
   </div>`;
@@ -534,8 +559,9 @@ function viewMeter(id){
   const sel=(path,label,opts,rerender)=>{const v=getPath(m,path)??"";return `<label class="f">${label}<select id="f-${path}" data-f="${path}" ${rerender?"data-rerender":""}><option value="">Choose…</option>${opts.map(x=>`<option ${x===v?"selected":""}>${esc(x)}</option>`).join("")}</select></label>`};
   const pts=points(m);
   const testRows=which=>pts.map((pt,i)=>{const t=(m[which]||[])[i]||{};
-    const cell=(k)=>`<td><input id="f-${which}-${i}-${k}" data-f="${which}.${i}.${k}" value="${esc(t[k]??"")}" inputmode="decimal" class="num mono"></td>`;
-    return `<tr><td class="rate"><b id="lbl-${which}-${i}">${esc(pt.label)}</b>${pt.internal?'<span class="chip none" style="margin-left:4px">internal only</span>':""}<span id="rng-${which}-${i}">${rangeTxt(pt.lim)}</span></td>${cell("gpm")}
+    const sug=i<3?flowSug(m):null,sv=sug&&sug[i]!=null?sug[i]:null;
+    const cell=(k)=>`<td><input id="f-${which}-${i}-${k}" data-f="${which}.${i}.${k}" value="${esc(t[k]??"")}" inputmode="decimal" class="num mono" ${k==="gpm"&&sv!=null?`placeholder="${sv}" title="AWWA M6 suggests ${sv} GPM"`:""}></td>`;
+    return `<tr><td class="rate"><b id="lbl-${which}-${i}">${esc(pt.label)}</b>${pt.internal?'<span class="chip none" style="margin-left:4px">internal only</span>':""}<span id="rng-${which}-${i}">${rangeTxt(pt.lim)}</span>${sv!=null?`<span class="note" style="display:block">AWWA: ${sv.toLocaleString()} GPM</span>`:""}</td>${cell("gpm")}
       ${!m.pctDirect?(isDual(m)?cell("ls")+cell("le")+cell("hs")+cell("he"):cell("start")+cell("end"))
         +(rigMode(m)?cell("rs")+cell("re")+`<td><input id="f-${which}-${i}-vcalc" readonly class="num mono" data-vcalc="${which}-${i}" tabindex="-1" aria-label="Test volume"></td>`:cell("vol"))
         +`<td><input id="f-${which}-${i}-calc" readonly class="num mono" data-calc="${which}-${i}" tabindex="-1"></td>`:cell("pct")}
@@ -1234,13 +1260,14 @@ document.addEventListener("input",e=>{
   if(t.dataset.cr&&S.carrierEdit){const [i,k]=t.dataset.cr.split("|");if(S.carrierEdit[+i])S.carrierEdit[+i][k]=t.value;return}
   if(emailDraft&&/^em-(to|cc|subj|body)$/.test(t.id)){emailDraft[{"em-to":"to","em-cc":"cc","em-subj":"subject","em-body":"body"}[t.id]]=t.value;if(t.id==="em-subj"||t.id==="em-body")emailDraft.edited=true;return}
   if(t.dataset.f==="wo"&&editing)editing.woAuto=false;
-  if(t.dataset.f&&editing&&!("rerender" in t.dataset)&&t.tagName!=="SELECT"){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);updateLive();scheduleSave()}
+  if(t.dataset.f&&editing&&!("rerender" in t.dataset)&&t.tagName!=="SELECT"){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);if(t.dataset.f==="size")applyFlowSug(editing.draft);updateLive();scheduleSave()}
 });
 document.addEventListener("change",async e=>{
   const t=e.target;
   if(t.dataset.f&&editing&&/^(before|after)\.\d+\.(start|end)$/.test(t.dataset.f)){chainReads(t.dataset.f)}
   if(t.dataset.f&&editing&&t.tagName==="SELECT"&&!("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.value);scheduleSave();return}
-  if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);scheduleSave();render();return}
+  if(t.dataset.f&&editing&&t.dataset.f==="size"){applyFlowSug(editing.draft);setTimeout(()=>{if(editing&&route().v==="meter")render()},0)}
+  if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);applyFlowSug(editing.draft);scheduleSave();render();return}
   if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
@@ -1305,7 +1332,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.18.3";
+const APP_VERSION="1.19.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2776,6 +2803,16 @@ function acChoose(i){
 document.addEventListener("focusin",e=>{const t=e.target;if(t&&t.dataset&&t.dataset.ac)acShow(t)});
 document.addEventListener("input",e=>{const t=e.target;if(t&&t.dataset&&t.dataset.ac&&t===document.activeElement)acShow(t)},true);
 document.addEventListener("focusout",e=>{if(e.target===AC.el)setTimeout(()=>{if(document.activeElement!==AC.el)acHide()},150)});
+/* drag to reorder meters (mouse, touch, pen) */
+document.addEventListener("pointerdown",e=>{const h=e.target.closest&&e.target.closest("[data-drag]");if(!h)return;const row=h.closest("tr"),body=row&&row.parentElement;if(!body||body.id!=="meter-rows")return;
+  e.preventDefault();meterDrag={row,body,start:[...body.children].map(r=>r.dataset.mrow).join()};row.classList.add("dragging");try{h.setPointerCapture(e.pointerId)}catch(_){}});
+document.addEventListener("pointermove",e=>{if(!meterDrag)return;e.preventDefault();const {row,body}=meterDrag;const el=document.elementFromPoint(e.clientX,e.clientY);const over=el&&el.closest&&el.closest("#meter-rows > tr");
+  if(over&&over!==row&&over.parentElement===body){const r=over.getBoundingClientRect();body.insertBefore(row,e.clientY<r.top+r.height/2?over:over.nextSibling)}
+  const sc=document.scrollingElement;if(e.clientY<60)sc.scrollTop-=12;else if(e.clientY>innerHeight-60)sc.scrollTop+=12});
+const endDrag=async()=>{if(!meterDrag)return;const {row,body,start}=meterDrag;meterDrag=null;row.classList.remove("dragging");const ids=[...body.children].map(r=>r.dataset.mrow).filter(Boolean);
+  if(ids.join()!==start){const o=S.orders.get(body.dataset.oid);if(o){const n={...o,meterOrder:ids};try{await saveJob(n);toast("Meter order saved")}catch(err){toast("Couldn't save the order: "+err.message)}}}
+  if(renderPending)render()};
+document.addEventListener("pointerup",endDrag);document.addEventListener("pointercancel",endDrag);
 document.addEventListener("pointerdown",e=>{const o=e.target.closest&&e.target.closest("#acbox [data-aci]");if(o){e.preventDefault();acChoose(+o.dataset.aci)}},true);
 document.addEventListener("keydown",e=>{
   if(!AC.el||e.target!==AC.el||document.getElementById("acbox").hidden)return;
