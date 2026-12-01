@@ -662,9 +662,9 @@ function maLines(m){const a=m.ma;if(!a||!a.on)return [];return (a.points||[]).fi
 function workHTML(m){return workHTML0(m)+`<div id="work-price">${qbMeterPrice(m)}</div>`}
 function workHTML0(m){const w=m.work,items=S.lists.workItems||DEFAULT_LISTS.workItems;
   return `<div class="stack" style="gap:10px"><div class="row" style="gap:18px">${items.map((it,i)=>`<label class="toggle"><input type="checkbox" id="wk-${i}" data-work="${esc(it)}" ${w.items.includes(it)?"checked":""}>${esc(it)}</label>`).join("")}</div>
-    ${w.parts.length?`<div class="tablewrap"><table class="tests" style="max-width:520px"><thead><tr><th>Part</th><th>Qty</th><th></th></tr></thead><tbody>${w.parts.map((p,i)=>`<tr><td>${esc(p.name)}</td><td><input id="wp-${i}" data-partqty="${i}" class="num" inputmode="numeric" value="${esc(p.qty)}" style="width:70px;min-width:0" aria-label="Quantity of ${esc(p.name)}"></td><td><button type="button" class="btn small" data-act="part-rm" data-i="${i}" aria-label="Remove ${esc(p.name)}">✕</button></td></tr>`).join("")}</tbody></table></div>`:""}
+    ${w.parts.length?`<div class="tablewrap"><table class="tests" style="max-width:520px"><thead><tr><th>Part</th><th>Qty</th><th></th></tr></thead><tbody>${w.parts.map((p,i)=>`<tr><td>${esc(p.name)}</td><td><input id="wp-${i}" data-partqty="${i}" class="num" inputmode="decimal" value="${esc(p.qty)}" style="width:70px;min-width:0" aria-label="Quantity of ${esc(p.name)}"></td><td><button type="button" class="btn small" data-act="part-rm" data-i="${i}" aria-label="Remove ${esc(p.name)}">✕</button></td></tr>`).join("")}</tbody></table></div>`:""}
     <div class="row" style="align-items:flex-end"><label class="f" style="min-width:260px;flex:1;max-width:420px">Add a part<input id="wp-name" data-ac="parts" autocomplete="off" placeholder="Type to search the parts list"></label>
-      <label class="f" style="max-width:90px">Qty<input id="wp-qty" class="num" inputmode="numeric" value="1"></label><button type="button" class="btn small" data-act="part-add">Add part</button></div></div>`}
+      <label class="f" style="max-width:90px">Qty<input id="wp-qty" class="num" inputmode="decimal" value="1"></label><button type="button" class="btn small" data-act="part-add">Add part</button></div></div>`}
 function workSummary(ms){const tot=new Map();const add=(k,q)=>tot.set(k,(tot.get(k)||0)+q);
   ms.forEach(m=>{const w=(m.work&&typeof m.work==="object")?m.work:{items:[],parts:[]};(w.items||[]).forEach(it=>add(it,1));(w.parts||[]).forEach(p=>add(p.name,num(p.qty)||1))});return tot}
 function workPanel(o,ms){const tot=workSummary(ms);if(!tot.size)return qbOn()?`<div class="panel"><div class="hd"><h2>QuickBooks estimate</h2></div><div class="bd note">Nothing to send yet. Open a meter and tick its <b>Work needed</b> boxes (or add parts), then come back here to create the estimate in QuickBooks.</div></div>`:"";
@@ -894,6 +894,8 @@ function viewSetup(){
 
 /* ---------- time tracking (internal, per job) ---------- */
 let timeAct=""; // the activity picked in the timer panel; kept across screen refreshes
+const MAX_TIMERS=2; // a tech can run timers on up to 2 jobs at once
+let timePick=null; // {oid,who}: starting a 3rd timer, asking which one to stop
 let timeWho=(()=>{try{return localStorage.getItem("mam-who")||""}catch(e){return ""}})();
 const pad2=n=>String(n).padStart(2,"0");
 function fmtDur(ms){const m=Math.round(ms/60000);if(m<60)return m+" min";return Math.floor(m/60)+" h "+pad2(m%60)+" m"}
@@ -917,6 +919,9 @@ function timePanel(o,fromMeter){
     ${fromMeter?`<div class="note">One timer covers every meter on ${esc(o.client)} · ${esc(jobName(o))}. No need to restart it when you switch meters.</div>`:""}
     <div class="grid g2"><label class="f">Who<select id="t-who"><option value="">Choose…</option>${[...new Set([...techs,who].filter(Boolean))].map(t=>`<option ${t===who?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
       <label class="f">Activity<select id="t-act" data-oid="${o.id}">${(()=>{const cur=mine?mine.activity:(acts.includes(timeAct)?timeAct:acts[0]);return [...new Set([...acts,cur])].map(a=>`<option ${a===cur?"selected":""}>${esc(a)}</option>`).join("")})()}</select></label></div>
+    ${timePick&&timePick.oid===o.id&&timePick.who===who&&!mine?`<div class="callout warn stack"><div><b>${esc(who)}</b> already has timers running on ${MAX_TIMERS} jobs. Which one should stop so this job can start?</div>
+      ${techRunning(who,o.id).map(({o:x,t})=>`<button class="btn small" data-act="time-start" data-oid="${o.id}" data-stop="${x.id}" style="justify-content:flex-start">Stop ${esc(x.client)} · ${esc(jobName(x))} (${esc(t.activity)}, <span class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</span>) and start here</button>`).join("")}
+      <button class="linkbtn" data-act="time-cancel">Cancel</button></div>`:""}
     ${mine?`<button class="btn" data-act="time-stop" data-oid="${o.id}" data-t="${mine.id}" style="justify-content:center;border-color:var(--fail);color:var(--fail)">Stop work · <span class="mono" data-since="${mine.start}">${fmtClock(Date.now()-mine.start)}</span></button>`
           :`<button class="btn primary" data-act="time-start" data-oid="${o.id}" style="justify-content:center">Start work on this job</button>`}
     ${running.filter(t=>t!==mine).map(t=>`<div class="row spread note"><span><b>${esc(t.tech)}</b> · ${esc(t.activity)} · <span class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</span></span><button class="btn small" data-act="time-stop" data-oid="${o.id}" data-t="${t.id}">Stop</button></div>`).join("")}
@@ -932,9 +937,10 @@ function timePanel(o,fromMeter){
   </div></div>`;
 }
 async function saveJob(n){n.updatedAt=Date.now();await put("orders",n.id,n);S.orders.set(n.id,n)}
-async function stopTechElsewhere(who,exceptId){
+const techRunning=(who,exceptId)=>runningTimers().filter(r=>r.t.tech===who&&r.o.id!==exceptId);
+async function stopTechElsewhere(who,exceptId,onlyId){
   for(const o of [...S.orders.values()]){
-    if(o.id===exceptId||!jobTime(o).some(t=>!t.end&&t.tech===who))continue;
+    if(o.id===exceptId||(onlyId&&o.id!==onlyId)||!jobTime(o).some(t=>!t.end&&t.tech===who))continue;
     const n=clone(o);n.time.forEach(t=>{if(!t.end&&t.tech===who)t.end=Date.now()});
     try{await saveJob(n);toast(`Stopped ${who}'s timer on ${o.client} · ${jobName(o)}`)}catch(e){toast("Couldn't stop the other timer: "+(e.message||e.code))}
   }
@@ -944,7 +950,10 @@ async function timeAction(act,a){
   const o=S.orders.get(a.dataset.oid);if(!o)return;const n=clone(o);n.time=jobTime(n);
   if(act==="time-start"){const who=$("#t-who").value;const activity=$("#t-act").value;if(!who){toast("Choose who is working.");$("#t-who").focus();return}
     timeAct=activity;if(n.time.some(t=>!t.end&&t.tech===who))return;
-    await stopTechElsewhere(who,o.id);
+    const others=techRunning(who,o.id);
+    if(a.dataset.stop)await stopTechElsewhere(who,o.id,a.dataset.stop);
+    else if(others.length>=MAX_TIMERS){timePick={oid:o.id,who};render();return}
+    timePick=null;
     n.time.push({id:uid("t"),by:userName(),tech:who,activity,start:Date.now(),end:null});}
   else if(act==="time-switch"){const t=n.time.find(x=>!x.end&&x.tech===a.dataset.who);if(!t||t.activity===a.dataset.v)return;const now=Date.now();t.end=now;
     n.time.push({id:uid("t"),by:userName(),tech:t.tech,activity:a.dataset.v,start:now,end:null});toast(`${t.tech}: switched to ${a.dataset.v}`)}
@@ -1142,6 +1151,7 @@ document.addEventListener("click",async e=>{
     else if(act==="report"){if(editing.isNew&&!editing.touched){toast("Enter the meter details first.");return}await flushSave();S.meters.set(editing.id,clone(editing.draft));go("report-"+editing.id)}
     else if(act==="setting"){editing.draft.setting=a.dataset.v;if(a.dataset.v==="Field"&&!editing.draft.fieldMethod)editing.draft.fieldMethod="strap";editing.touched=true;scheduleSave();render()}
     else if(["time-start","time-stop","time-del","time-add"].includes(act))timeAction(act,a);
+    else if(act==="time-cancel"){timePick=null;render()}
     else if(act==="time-csv")timeCsv();
     else if(act==="print-cur"){if(editing.isNew&&!editing.touched){toast("Enter the meter details first.");return}await flushSave();const m=clone(editing.draft);S.meters.set(editing.id,m);await printPdf([m])}
     else if(act==="ma-on"){const ma=editing.draft.ma;ma.on=a.checked;if(ma.on&&!ma.points.length)ma.points=[{gpm:"0",found:"",cal:""},{gpm:"",found:"",cal:""}];scheduleSave();$("#ma-box").innerHTML=maHTML(editing.draft);const f=$("#ma-span");if(f&&ma.on)f.focus()}
@@ -1235,7 +1245,7 @@ document.addEventListener("change",async e=>{
   if(t.id==="pf-from"||t.id==="pf-to"){if(t.id==="pf-from")perfFrom=t.value;else perfTo=t.value;if(perfFrom&&perfTo)render();return}
   if((t.id==="f-photo"||t.id==="f-camera")&&editing){const files=[...t.files];t.value="";await addPhotoBlobs(files.map(f=>({blob:f,name:f.name,raw:true})));return}
   if(t.dataset.work!==undefined&&editing){const w=editing.draft.work;const k=t.dataset.work;w.items=w.items.filter(x=>x!==k);if(t.checked)w.items.push(k);editing.touched=true;scheduleSave();const pe=$("#work-price");if(pe)pe.innerHTML=qbMeterPrice(editing.draft);return}
-  if(t.dataset.partqty!==undefined&&editing){const p=editing.draft.work.parts[+t.dataset.partqty];if(p){p.qty=String(Math.max(1,Math.round(num(t.value)||1)));t.value=p.qty;scheduleSave()}return}
+  if(t.dataset.partqty!==undefined&&editing){const p=editing.draft.work.parts[+t.dataset.partqty];if(p){p.qty=String(Math.max(0.01,Math.round((num(t.value)||1)*100)/100));t.value=p.qty;scheduleSave()}return}
   if(t.dataset.phlabel!==undefined&&editing){const ph=editing.draft.photos[+t.dataset.phlabel];if(!ph)return;ph.label=t.value.trim();scheduleSave();
     if(ph.itemId&&ph.label){try{await Store.renameFile(ph.itemId,`${safeName(ph.label)}_${ph.addedAt||Date.now()}.jpg`)}catch(err){}}toast("Photo label saved");return}
   if(t.dataset.onrep!==undefined&&editing){const i=+t.dataset.onrep;const ph=editing.draft.photos[i];if(!ph)return;
@@ -1279,7 +1289,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.17.2";
+const APP_VERSION="1.18.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1794,16 +1804,19 @@ function qbMeterPrice(m){if(!qbOn()||!m)return "";const w=m.work||{};if(!(w.item
   const {rows,total,unknown,missing}=qbPriced({},[m]);
   return `<div class="note" style="margin-top:4px">${rows.map(r=>`${esc(r.name)}${r.qty!==1?" ×"+r.qty:""} ${r.price!=null?money(r.price*r.qty):"(no price)"}`).join(" · ")}${rows.length?` · <b>${money(total)}${unknown?"+":""}</b> from QuickBooks prices`:""}${missing.length?` <span class="flag warn">Not linked: ${esc(missing.join(", "))}</span>`:""}</div>`}
 const qbItemName=id=>{const it=qbCfg().items.find(i=>String(i.id)===String(id));return it?it.name:""};
-function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const lines=[],missing=new Set();
-  ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};const tag=`WO ${m.wo}${m.serial?" · SN "+m.serial:""}`;
-    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(!id){missing.add(`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}lines.push({itemId:id,qty:1,desc:`${tag} · ${it}`})});
-    (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}lines.push({itemId:it.id,qty:num(p.qty)||1,desc:`${tag} · ${p.name}`})})});
+/* one estimate line per QuickBooks item: total quantity, and the work orders it covers */
+function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const by=new Map(),missing=new Set();
+  const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));by.set(k,l)};
+  ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};
+    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(!id){missing.add(`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
+    (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
+  const lines=[...by.values()].map(l=>({itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${l.wos.length?` · WO ${l.wos.join(", ")}`:""}`}));
   return {lines,missing:[...missing]}}
 const qbSig=lines=>JSON.stringify(lines);
 function qbEstimateBox(o,ms){if(!qbOn())return "";const q=o.qbo;const {lines,missing}=qbLines(o,ms);const changed=q&&q.sig&&q.sig!==qbSig(lines);const pr=qbPriced(o,ms);
   return `<div class="bd stack" style="border-top:1px solid var(--line)"><div class="row spread"><div><b>QuickBooks estimate</b> ${q?`<span class="jstat ${changed?"warn":"done"}">Estimate ${esc(q.docNumber||q.id)}${changed?" · work changed since it was sent":""}</span>`:'<span class="jstat info">Not sent yet</span>'}</div>
     <button class="btn small ${q&&!changed?"":"primary"}" data-act="qb-est" data-id="${o.id}" ${missing.length||!lines.length?"disabled":""}>${q?"Update estimate in QuickBooks":"Create estimate in QuickBooks"}</button></div>
-    ${q?`<div class="note">${q.updatedAt?"Updated":"Created"} ${fmtDay(q.updatedAt||q.sentAt)} ${fmtTime(q.updatedAt||q.sentAt)} by ${esc(q.by||"")} · ${q.lines} line${q.lines===1?"":"s"}. Open it in QuickBooks to review prices and send it to the customer.</div>`:`<div class="note">Sends ${lines.length} line${lines.length===1?"":"s"} (one per work item or part, per meter, each starting with the WO and serial) to a new estimate for ${esc(o.client)}. Prices come from QuickBooks.</div>`}
+    ${q?`<div class="note">${q.updatedAt?"Updated":"Created"} ${fmtDay(q.updatedAt||q.sentAt)} ${fmtTime(q.updatedAt||q.sentAt)} by ${esc(q.by||"")} · ${q.lines} line${q.lines===1?"":"s"}. Open it in QuickBooks to review prices and send it to the customer.</div>`:`<div class="note">Sends ${lines.length} line${lines.length===1?"":"s"} (one per QuickBooks item with the total quantity, listing the work orders it covers) to a new estimate for ${esc(o.client)}. Prices come from QuickBooks.</div>`}
     ${lines.length?`<div class="note">Estimated total from QuickBooks prices: <b>${money(pr.total)}${pr.unknown?"+":""}</b>${missing.length?" (not counting the unlinked items)":""}. Final prices are whatever is on the estimate in QuickBooks.</div>`:""}
     ${missing.length?`<div class="callout warn">Not linked to a QuickBooks item yet: ${esc(missing.join(", "))}. Link them on the <a href="#qbo">QuickBooks page</a>.</div>`:""}
     ${o.client&&qbCfg().env==="production"&&QBO.state==="ready"&&!qboFor(o.client)?`<div class="callout warn">“${esc(o.client)}” isn't a QuickBooks customer name, so the estimate can't be created. Pick the client from the QuickBooks list.</div>`:""}</div>`}
@@ -1860,7 +1873,8 @@ async function qbAction(act,a){
   if(act==="qb-rule-add"){qbCfg().rules.push({work:a.dataset.work,size:"",type:"",itemId:""});render();return true}
   if(act==="qb-rule-del"){qbCfg().rules.splice(+a.dataset.i,1);try{await saveQbCfg()}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="qb-items"){a.disabled=true;a.textContent="Loading…";try{const n=await qbLoadItems();toast(`${n.toLocaleString()} QuickBooks items loaded`)}catch(e){toast("Couldn't load items: "+e.message)}render();return true}
-  if(act==="qb-parts"){const c=qbCfg();const parts=c.items.filter(i=>i.type!=="Service");const use=(parts.length?parts:c.items).map(i=>i.name);if(!use.length){toast("Load the QuickBooks items first.");return true}
+  if(act==="qb-parts"){const c=qbCfg();const used=new Set([...Object.entries(c.map||{}).filter(([w])=>!/gasket/i.test(w)).map(([,v])=>v),...(c.rules||[]).filter(r=>!/gasket/i.test(r.work)).map(r=>r.itemId)].filter(Boolean).map(String));
+    const parts=c.items.filter(i=>!used.has(String(i.id))&&!/^test\b/i.test(i.name.trim()));const use=(parts.length?parts:c.items).map(i=>i.name);if(!use.length){toast("Load the QuickBooks items first.");return true}
     if(!confirmClick(a,`Click again to replace the Parts list with ${use.length} QuickBooks items`))return true;
     S.lists={...S.lists,parts:use};try{await putConfig("lists",{lists:S.lists});toast(`Parts list now has ${use.length} QuickBooks items`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="qb-customers"){a.disabled=true;a.textContent="Updating…";try{const n=await syncQbCustomers(false);toast(`${n.toLocaleString()} customer${n===1?"":"s"} updated from QuickBooks`)}catch(e){toast("Couldn't update customers: "+e.message)}render();return true}

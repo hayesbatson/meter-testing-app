@@ -251,7 +251,7 @@ export async function handleQbo(req, env, g, url, json) {
       const price = new Map(items.map(i => [i.Id, Number(i.UnitPrice) || 0]));
       const Line = b.lines.map(l => {
         const qty = Math.max(0, Number(l.qty) || 1), p = price.get(String(l.itemId)) || 0;
-        return { DetailType: "SalesItemLineDetail", Amount: Math.round(qty * p * 100) / 100, Description: String(l.desc || "").slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: p } };
+        return { DetailType: "SalesItemLineDetail", Amount: Math.round(qty * p * 100) / 100, Description: String(l.desc || "").slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: p, TaxCodeRef: { value: "NON" } } };
       });
       const note = String(b.memo || "").slice(0, 4000);
       if (b.id) {
@@ -260,7 +260,11 @@ export async function handleQbo(req, env, g, url, json) {
         const j = await qb(env, g, "/estimate", { method: "POST", json: { Id: cur.Id, SyncToken: cur.SyncToken, sparse: true, CustomerRef: { value: cust.Id }, Line, PrivateNote: note } });
         return json(summarizeEstimate(j.Estimate));
       }
+      // MAM numbers estimates itself: use the highest numeric estimate number so far + 1
+      const recent = await qb(env, g, "/query?query=" + encodeURIComponent("select DocNumber from Estimate orderby MetaData.CreateTime desc STARTPOSITION 1 MAXRESULTS 1000"));
+      const nums = ((recent.QueryResponse || {}).Estimate || []).map(e => String(e.DocNumber || "").trim()).filter(d => /^\d{1,12}$/.test(d)).map(Number);
       const est = { CustomerRef: { value: cust.Id }, Line, PrivateNote: note };
+      if (nums.length) est.DocNumber = String(Math.max(...nums) + 1);
       const j = await qb(env, g, "/estimate", { method: "POST", json: est });
       return json(summarizeEstimate(j.Estimate));
     }
