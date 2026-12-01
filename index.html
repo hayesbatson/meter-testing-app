@@ -478,7 +478,8 @@ function jobFields(o,pre,data){
     <label class="f">Approval<select id="${pre}-appr" ${data?'data-of="approval"':""}>${["",...Object.keys(APPROVAL)].map(k=>`<option value="${k}" ${a===k?"selected":""}>${k?APPROVAL[k]:"Choose…"}</option>`).join("")}</select></label>
     <label class="f">Received<input id="${pre}-rec" type="date" ${data?'data-of="received"':""} value="${esc(o.received)}"></label>
     <label class="f">After testing<select id="${pre}-disp" ${data?'data-of="disposition"':""}>${["return","scrap"].map(k=>`<option value="${k}" ${(o.disposition||"return")===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
-    <label class="f">Pass/fail on client reports<select id="${pre}-pf" ${data?'data-of="showPassFail"':""}><option value="1" ${o.showPassFail!==false?"selected":""}>Show</option><option value="0" ${o.showPassFail===false?"selected":""}>Hide (client asked)</option></select></label>`;
+    <label class="f">Pass/fail on client reports<select id="${pre}-pf" ${data?'data-of="showPassFail"':""}><option value="1" ${o.showPassFail!==false?"selected":""}>Show</option><option value="0" ${o.showPassFail===false?"selected":""}>Hide (client asked)</option></select></label>
+    <label class="f">Test reads &amp; volumes on client reports<select id="${pre}-hr" ${data?'data-of="hideReads"':""}><option value="0" ${!o.hideReads?"selected":""}>Show</option><option value="1" ${o.hideReads?"selected":""}>Hide (client asked)</option></select></label>`;
 }
 function newJobForm(){
   const el=$("#newjob");el.hidden=false;
@@ -591,7 +592,7 @@ function viewMeter(id){
     </div>
     <h3 class="sec">4-20 <span style="text-transform:none">mA</span> output</h3>
     <div id="ma-box">${maHTML(m)}</div>
-    <h3 class="sec">Work needed <span class="note" style="text-transform:none;letter-spacing:0;font-weight:500">For the QuickBooks estimate · not on the client report</span></h3>
+    <h3 class="sec">Work needed <span class="note" style="text-transform:none;letter-spacing:0;font-weight:500">For the QuickBooks estimate · parts also print on the client report (no prices, no labor)</span></h3>
     <div id="work-box">${workHTML(m)}</div>
     <h3 class="sec">Parts and comments</h3>
     <div class="grid g2"><label class="f">Parts<textarea id="f-parts" data-f="parts">${esc(m.parts)}</textarea></label><label class="f">Comments (printed on report)<textarea id="f-comments" data-f="comments">${esc(m.comments)}</textarea></label></div>
@@ -611,7 +612,7 @@ function viewMeter(id){
     ${(o.notes||[]).length?`<div class="panel"><div class="hd"><h2>Job notes</h2><a class="note" href="#job-${m.orderId}">On the job page</a></div><div class="bd stack">${notesList(o,true)}</div></div>`:""}
     <div class="panel"><div class="bd stack">
       <div class="result-big" id="bigres"></div>
-      <div class="note">${o.showPassFail!==false?"Pass/fail prints on the client report.":"Pass/fail is hidden on this client's reports."}</div>
+      <div class="note">${o.showPassFail!==false?"Pass/fail prints on the client report.":"Pass/fail is hidden on this client's reports."}${o.hideReads?" Test reads and volumes are hidden on this job's reports.":""}</div>
       <div class="row"><button class="btn" data-act="save-close">Save &amp; close</button><button class="btn primary" data-act="next-meter">Save &amp; next meter</button><button class="btn" data-act="report">View report</button><button class="btn" data-act="print-cur">Print report</button></div>
       <div class="note">Next meter gets the next work order number and opens blank, ready for the serial.</div>
     </div></div>
@@ -736,6 +737,11 @@ function viewReport(id){
     <div class="row spread"><h1>Client report</h1><div class="row"><button class="btn" data-go="meter-${id}">Back to meter</button><button class="btn" data-act="pdf-one" data-id="${id}">Download PDF</button><button class="btn primary" data-act="print-one" data-id="${id}">Print</button></div></div></div>
     <div class="paperwrap">${reportHTML(normalize(clone(m)),o)}</div></div>`;
 }
+/* Parts for the client report: the Parts text plus the parts picked under Work needed (no prices; labor and other service charges left off) */
+function reportParts(m){const w=(m.work&&typeof m.work==="object")?m.work:{};const items=(S.qbCfg&&S.qbCfg.items)||[];
+  const svc=n=>{const k=String(n||"").trim().toLowerCase();const it=items.find(i=>i.name.trim().toLowerCase()===k);return /labor|labour/i.test(k)||(it&&it.type==="Service")};
+  const picked=(w.parts||[]).filter(p=>p&&p.name&&!svc(p.name)).map(p=>`${p.name}${(num(p.qty)||1)!==1?" ×"+p.qty:""}`);
+  return [String(m.parts||"").trim(),...picked].filter(Boolean).join("\n")}
 function reportHTML(m,o){
   const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
   const pfc=t=>pf?`<td>${t.pass===null?"":t.pass?"Pass":"Fail"}</td>`:"";
@@ -755,17 +761,17 @@ function reportHTML(m,o){
       <tr><td>Manufacturer:</td><td>${esc(m.mfr)}</td><td>Unit of Measure:</td><td>${esc(m.registration)}</td></tr>
       <tr><td>Model:</td><td>${esc(m.model)}</td><td>Location:</td><td>${esc(m.location||"None Listed")}</td></tr>
       <tr><td>Type:</td><td>${esc(tl(m.type))}</td><td></td><td></td></tr></table>
-    <div class="sh">Register Readings</div>
+    ${o.hideReads?"":`<div class="sh">Register Readings</div>
     <table><tr><th></th><th class="r">${comp?"Single Register":"Reading"}</th>${comp?'<th class="r">Low</th><th class="r">High</th>':""}</tr>
       <tr><td>Beginning</td><td class="r">${fmtRead(m.reads.begin)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowBegin)}</td><td class="r">${fmtRead(m.reads.highBegin)}</td>`:""}</tr>
-      <tr><td>Ending</td><td class="r">${fmtRead(m.reads.end)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>
+      <tr><td>Ending</td><td class="r">${fmtRead(m.reads.end)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>`}
     <div class="sh">Test Results</div>
     <table>${m.calibrated?`<tr><th></th><th colspan="${span}">Before</th><th colspan="${span}">After</th></tr>`:""}
       <tr><th>Test</th><th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}${m.calibrated?`<th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}`:""}</tr>
       ${r.before.map((b,i)=>b.internal?"":tRow(b,i)).join("")}</table>
     ${stmt?`<div class="stmt">${stmt}</div>`:""}
     ${maLines(m).length?`<div class="sh">4-20mA Output</div><div>4-20mA signal tested and verified accurate:</div>${maLines(m).map(l=>`<div style="padding-left:18px">${esc(l)}</div>`).join("")}${maLines(m).some(l=>l.includes("(cal*)"))?'<div class="note">* after calibration</div>':""}`:""}
-    <div class="sh">Parts</div><div style="white-space:pre-wrap;min-height:30px">${esc(m.parts)}</div>
+    <div class="sh">Parts</div><div style="white-space:pre-wrap;min-height:30px">${esc(reportParts(m))}</div>
     <div class="sh">Comments</div><div style="white-space:pre-wrap;min-height:30px">${esc(m.comments)}</div>
     ${reportPhotos(m).length?`<div class="photorow">${reportPhotos(m).map(ph=>`<img data-photo="${esc(ph.itemId)}" ${photoCache[ph.itemId]?`src="${esc(photoCache[ph.itemId])}"`:""} alt="Meter photo">`).join("")}</div>`:""}
     <div class="foot">${NIST_NOTE}</div>
@@ -787,11 +793,11 @@ function drawReport(doc,m,o){
   sec("Meter Information");
   [["Size:",m.size,"Serial Number:",m.serial],["Manufacturer:",m.mfr,"Unit of Measure:",m.registration],["Model:",m.model,"Location:",m.location||"None Listed"],["Type:",tl(m.type),"",""]]
     .forEach((rw,i)=>{if(i)y+=14;kv(rw[0],rw[1],L);if(rw[2])kv(rw[2],rw[3],320)});
-  sec("Register Readings");
+  if(!o.hideReads){sec("Register Readings");
   const rc=comp?[230,330,430]:[230];
   B(10);doc.text(comp?"Single Register":"Reading",rc[0],y,{align:"right"});if(comp){doc.text("Low",rc[1],y,{align:"right"});doc.text("High",rc[2],y,{align:"right"})}
   [["Beginning",m.reads.begin,m.reads.lowBegin,m.reads.highBegin],["Ending",m.reads.end,m.reads.lowEnd,m.reads.highEnd]].forEach(rw=>{y+=14;N(10.5);doc.text(rw[0],L,y);
-    doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});
+    doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});}
   sec("Test Results");
   const cols=[];let x=250;const grp=w=>{cols.push({w,k:"gpm",x});x+=62;cols.push({w,k:"pct",x});x+=14;if(pf){cols.push({w,k:"pf",x});x+=44}x+=36};
   grp("before");if(m.calibrated)grp("after");
@@ -806,7 +812,7 @@ function drawReport(doc,m,o){
   const block=(title,txt,maxY)=>{sec(title);N(10.5);let lines=doc.splitTextToSize(txt||"",500);const fit=Math.max(1,Math.floor((maxY-y)/13));if(lines.length>fit){lines=lines.slice(0,fit);lines[fit-1]+=" …"}doc.text(lines,L,y);y+=Math.max(1,lines.length)*13-13};
   const imgs=(m._imgs||[]).slice(0,3);
   const PH=imgs.length?Math.max(60,Math.min(118,FOOT-34-y-104)):0;const bottom=FOOT-24-(PH?PH+14:0);
-  block("Parts",m.parts,Math.min(y+120,bottom-56));block("Comments",m.comments,bottom);
+  block("Parts",reportParts(m),Math.min(y+120,bottom-56));block("Comments",m.comments,bottom);
   if(PH){const cw=160,gap=12,top=FOOT-22-PH;
     imgs.forEach((im,i)=>{const x0=L+i*(cw+gap);const k=Math.min(cw/im.w,PH/im.h);const w=im.w*k,h=im.h*k;
       try{doc.addImage(im.data,"JPEG",x0+(cw-w)/2,top+(PH-h)/2,w,h)}catch(e){}doc.setDrawColor(210);doc.rect(x0,top,cw,PH)})}
@@ -833,10 +839,10 @@ async function pdfFor(list){
 }
 function exportRows(list,o){
   list=list.map(m=>normalize(clone(m)));
-  const anyComp=list.some(m=>m.type==="Compound"),anyCal=list.some(m=>m.calibrated),pf=o.showPassFail!==false,anyReads=list.some(m=>!m.pctDirect),anyCustom=list.some(m=>m.custom);
+  const anyComp=list.some(m=>m.type==="Compound"),anyCal=list.some(m=>m.calibrated),pf=o.showPassFail!==false,anyReads=!o.hideReads&&list.some(m=>!m.pctDirect),anyCustom=list.some(m=>m.custom);
   const N=Math.max(1,...list.map(m=>points(m).filter(p=>!p.internal).length));
   const head=["Client","QBO Estimate","PO","Work Order","Serial Number","Size","Manufacturer","Model","Meter Type","Unit of Measure","Meter Location","Instructions","Date In","Date Out","Shop/Field","Disposition","Test Date","Tested By","Beginning Read","Ending Read"];
-  if(anyComp)head.push("Low Begin","Low End","High Begin","High End");
+  if(anyComp&&!o.hideReads)head.push("Low Begin","Low End","High Begin","High End");
   const grp=pre=>{for(let i=0;i<N;i++){const p=pre+(anyCustom?`Test ${i+1}`:STD[i].label);if(anyCustom)head.push(p+" Name");head.push(p+" Flow Rate (GPM)");if(pf)head.push(p+" AWWA Low %",p+" AWWA High %");if(anyReads)head.push(p+" Beg Read",p+" End Read",p+" Test Volume");head.push(p+" Accuracy %");if(pf)head.push(p+" Pass/Fail")}};
   const width=(anyCustom?1:0)+1+(pf?2:0)+(anyReads?3:0)+1+(pf?1:0);
   grp("");if(anyCal)grp("After ");
@@ -844,13 +850,14 @@ function exportRows(list,o){
   const rd=v=>v===null?null:Math.round(v*100)/100;
   const rows=list.map(m=>{const r=meterResult(m);
     const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,num(m.reads.begin),num(m.reads.end)];
-    if(anyComp)row.push(num(m.reads.lowBegin),num(m.reads.lowEnd),num(m.reads.highBegin),num(m.reads.highEnd));
+    if(anyComp&&!o.hideReads)row.push(num(m.reads.lowBegin),num(m.reads.lowEnd),num(m.reads.highBegin),num(m.reads.highEnd));
     const cells=(which,tests)=>{for(let i=0;i<N;i++){const t=tests&&tests[i];if(!t){for(let k=0;k<width;k++)row.push(null);continue}
       const raw=(m[which]||[])[t._i]||{};if(anyCustom)row.push(t.label);row.push(t.gpm);if(pf)row.push(t.lim?t.lim[0]:null,t.lim?t.lim[1]:null);
       if(anyReads)row.push(m.pctDirect||isDual(m)?null:num(raw.start),m.pctDirect||isDual(m)?null:num(raw.end),m.pctDirect?null:testVol(raw,m));row.push(rd(t.pct));if(pf)row.push(t.pass===null?"":t.pass?"Pass":"Fail")}};
     cells("before",r.before.filter(t=>!t.internal));if(anyCal)cells("after",m.calibrated?r.after.filter(t=>!t.internal):null);
     if(pf)row.push(r.overall==="pass"?"Pass":r.overall==="fail"?"Fail":"");
-    row.push(m.parts||"",m.comments||"");if(anyMa)row.push(maLines(m).join("; "));return row});
+    row.push(reportParts(m),m.comments||"");if(anyMa)row.push(maLines(m).join("; "));return row});
+  if(o.hideReads){const drop=new Set(["Beginning Read","Ending Read"].map(h=>head.indexOf(h)));const keep=(r)=>r.filter((_,i)=>!drop.has(i));return [keep(head),...rows.map(keep)]}
   return [head,...rows];
 }
 function selectedOrAll(oid){const ms=metersOf(oid);const s=ms.filter(m=>S.sel.has(m.id));return s.length?s:ms}
@@ -894,7 +901,7 @@ function viewSetup(){
 
 /* ---------- time tracking (internal, per job) ---------- */
 let timeAct=""; // the activity picked in the timer panel; kept across screen refreshes
-const MAX_TIMERS=2; // a tech can run timers on up to 2 jobs at once
+const MAX_TIMERS=3; // a tech can run timers on up to 3 jobs at once
 let timePick=null; // {oid,who}: starting a 3rd timer, asking which one to stop
 let timeWho=(()=>{try{return localStorage.getItem("mam-who")||""}catch(e){return ""}})();
 const pad2=n=>String(n).padStart(2,"0");
@@ -1136,7 +1143,7 @@ document.addEventListener("click",async e=>{
         if(autoMatch(client,m)){client=m[0].name;toast("Using the QuickBooks name: "+client)}
         else if(m.length&&!a.dataset.anyway){$("#nj-hint").innerHTML=clientHint(client)+`<div class="row"><button class="btn small" data-act="create-job" ${a.dataset.meter?'data-meter="1"':""} data-anyway="1">Create with “${esc(client)}” anyway</button></div>`;toast("Check the client name first.");return}}
       const st=$("#nj-status").value;
-      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,showPassFail:$("#nj-pf").value==="1",createdAt:Date.now()};
+      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,showPassFail:$("#nj-pf").value==="1",hideReads:$("#nj-hr").value==="1",createdAt:Date.now()};
       if($("#nj-field")&&$("#nj-field").checked){if($("#nj-batch").checked){toast("Choose either Field job or Batch job, not both.");return}o.fieldJob=true}
       if($("#nj-batch")&&$("#nj-batch").checked){const bn=$("#nj-bname").value.trim();if(!bn){toast("Give the batch job a name, like Aqua Batch 4.");$("#nj-bname").focus();return}o.batch={name:bn,entered:0,pass:0,fail:0}}
       fillFromQbo(o,false);
@@ -1225,7 +1232,7 @@ document.addEventListener("change",async e=>{
   if(t.dataset.f&&editing&&/^(before|after)\.\d+\.(start|end)$/.test(t.dataset.f)){chainReads(t.dataset.f)}
   if(t.dataset.f&&editing&&t.tagName==="SELECT"&&!("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.value);scheduleSave();return}
   if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);scheduleSave();render();return}
-  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"?t.value==="1":t.value};
+  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="hideReads"?t.value==="1":t.value};
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
       if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n)}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
@@ -1257,7 +1264,7 @@ document.addEventListener("change",async e=>{
   if(t.dataset&&t.dataset.fq){const [mid,path]=t.dataset.fq.split("|");if(!S.meters.get(mid))return;
     try{const r=await meterOp(mid,{op:"set",path,value:t.value});const n=S.meters.get(mid);const el=document.querySelector(`[data-facc="${mid}"]`);if(el)el.textContent=fieldAccTxt(n)||"—";if(r==="queued")toast("No signal: saved on the phone. It uploads when you're back in service.");if(path==="fld.cant")render()}catch(err){toast("Couldn't save: "+err.message)}return}
   if(t.dataset&&t.dataset.fo){const [oid,path]=t.dataset.fo.split("|");const o=S.orders.get(oid);if(!o)return;const n=clone(o);setPath(n,path,t.value.trim());try{await put("orders",oid,n);toast("Saved")}catch(err){toast("Couldn't save: "+err.message)}return}
-  if(t.dataset&&t.dataset.qbrule){const [i,f]=t.dataset.qbrule.split("|");const r=qbCfg().rules[+i];if(r){r[f]=t.value;try{await saveQbCfg()}catch(err){toast("Couldn't save: "+err.message)}}return}
+  if(t.dataset&&t.dataset.qbrule){const [i,f]=t.dataset.qbrule.split("|");const r=qbCfg().rules[+i];if(r){r[f]=t.value.trim();delete r.auto;try{await saveQbCfg()}catch(err){toast("Couldn't save: "+err.message)}}return}
   if(t.dataset&&t.dataset.qbmap!==undefined){const c=qbCfg();if(t.value)c.map[t.dataset.qbmap]=t.value;else delete c.map[t.dataset.qbmap];try{await saveQbCfg();toast(t.value?`“${t.dataset.qbmap}” → ${qbItemName(t.value)}`:"Link removed")}catch(err){toast("Couldn't save: "+err.message)}render();return}
   if(t.id==="rq-customer"&&reqDraft){reqDraft.customer=t.value;const pf=reqPrefillFromCustomer(t.value);["contact","email","phone"].forEach(k=>{if(!reqDraft[k]&&pf[k]){reqDraft[k]=pf[k];const el=$("#rq-"+k);if(el)el.value=pf[k]}});
     const h=$("#rq-hint");if(h){const c=qboFor(t.value);const ad=reqAddresses(t.value);h.innerHTML=t.value.trim()?`<div class="note">${c?"QuickBooks customer.":"Not in QuickBooks; it will be added as a new customer name."} ${ad.shipTo?"Their default return address will be filled in on the form.":"No return address on file; they'll type it."}</div>`:""}return}
@@ -1289,7 +1296,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.18.0";
+const APP_VERSION="1.18.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1770,11 +1777,16 @@ function qbAutoFill(){const c=qbCfg(),sizes=S.lists.sizes||DEFAULT_LISTS.sizes,m
   const find=(key,t)=>tests.find(x=>x.size===key&&x.types.includes(t));
   sizes.forEach(z=>TYPES.forEach(t=>{const k=sizeKey(z);const it=find(k,t)||(ALIAS[k]&&find(ALIAS[k],t));
     if(it){if(!keep.some(r=>r.work==="Test"&&r.size===z&&r.type===t))made.push({work:"Test",size:z,type:t,itemId:it.id,auto:true})}else gaps.push(`${z} ${t}`)}));
-  /* New gasket: each size defaults to its Drop In gasket; small threaded meters use the coupling gasket for their connection size */
+  /* New gasket: small threaded meters use the coupling gasket for their connection size; 1-1/2" and 2" use the Drop In gasket (MAM doesn't use the larger Drop Ins).
+     Water Specialties and McCrometer meters use their own O-rings ("O-Ring 3-8" Wat Spec", "O-Ring 6-8" McCrometer"…), matched by size range */
   const gk=re=>c.items.map(i=>{const m=i.name.match(re);return m?{id:i.id,size:sizeKey(m[1])}:null}).filter(Boolean);
   const drop=gk(/^gasket\s+([\d./]+)["”″]?\s+drop in/i),coup=gk(/^gasket coupling\s+([\d./]+)["”″]?/i);
-  sizes.forEach(z=>{if(keep.some(r=>r.work==="New gasket"&&r.size===z&&!r.type))return;const k=sizeKey(z),conn=(ALIAS[k]||k).split("x").pop();
-    const it=drop.find(x=>x.size===k)||(parseFloat(k)<1.5?coup.find(x=>x.size===conn):null);if(it)made.push({work:"New gasket",size:z,type:"",itemId:it.id,auto:true})});
+  const has=(z,mk)=>keep.some(r=>r.work==="New gasket"&&r.size===z&&!r.type&&(r.make||"")===mk);
+  sizes.forEach(z=>{if(has(z,""))return;const k=sizeKey(z),conn=(ALIAS[k]||k).split("x").pop(),n=parseFloat(k);
+    const it=n<1.5?coup.find(x=>x.size===conn):(n<=2?drop.find(x=>x.size===k):null);if(it)made.push({work:"New gasket",size:z,type:"",make:"",itemId:it.id,auto:true})});
+  const ring=(mk,re)=>c.items.map(i=>{const m=i.name.match(re);if(!m)return null;const lo=parseFloat(m[1]),hi=m[2]?parseFloat(m[2]):lo;return {id:i.id,lo,hi}}).filter(Boolean);
+  [["Water Specialties",/^o-?ring\s+(\d+(?:\.\d+)?)(?:-(\d+))?["”″]?\s+wat(?:er)?\.?\s*spec/i],["McCrometer",/^o-?ring\s+(\d+(?:\.\d+)?)(?:-(\d+))?["”″]?\s+mccrometer/i]].forEach(([mk,re])=>{const rs=ring(mk,re);
+    sizes.forEach(z=>{if(has(z,mk))return;const n=parseFloat(sizeKey(z));if(!(n>=3))return;const it=rs.find(x=>n>=x.lo&&n<=x.hi);if(it)made.push({work:"New gasket",size:z,type:"",make:mk,itemId:it.id,auto:true})})});
   c.rules=[...keep,...made];
   const by=re=>{const i=c.items.find(x=>re.test(x.name));return i&&i.id};
   if(!c.map.Clean){const id=by(/^clean/i);if(id)c.map.Clean=id}
@@ -1782,9 +1794,12 @@ function qbAutoFill(){const c=qbCfg(),sizes=S.lists.sizes||DEFAULT_LISTS.sizes,m
   if(c.map.Test&&made.length)delete c.map.Test;if(c.map["New gasket"]&&made.some(r=>r.work==="New gasket"))delete c.map["New gasket"]; // a single catch-all test item would hide missing sizes
   return {made:made.length,gaps}}
 /* the QuickBooks item for a work checkbox on a given meter: the most specific matching row (size + type, then size, then type), else the default */
+/* make matching: letters only, so "Water Specialties", "Wat Spec" and "Water Spec." all match */
+const makeKey=x=>String(x||"").toLowerCase().replace(/[^a-z]/g,"").replace(/^water?spec(ialties|ialty)?/,"watspec");
+const makeOk=(rule,mfr)=>{const r=makeKey(rule),m=makeKey(mfr);return !!r&&!!m&&(m.startsWith(r)||r.startsWith(m))};
 function qbItemFor(work,m){const c=qbCfg();let best=null,bs=-1;
-  c.rules.forEach(r=>{if(r.work!==work||!r.itemId)return;const sOk=!r.size||normSize(r.size)===normSize(m.size),tOk=!r.type||r.type===m.type;if(!sOk||!tOk)return;
-    const sc=(r.size?2:0)+(r.type?1:0);if(sc>bs){bs=sc;best=r.itemId}});
+  c.rules.forEach(r=>{if(r.work!==work||!r.itemId)return;const sOk=!r.size||normSize(r.size)===normSize(m.size),tOk=!r.type||r.type===m.type,kOk=!r.make||makeOk(r.make,m.mfr);if(!sOk||!tOk||!kOk)return;
+    const sc=(r.make?4:0)+(r.size?2:0)+(r.type?1:0);if(sc>bs){bs=sc;best=r.itemId}});
   return best||c.map[work]||""}
 async function syncQbCustomers(auto){
   const j=await qbCall("/customers");if(!j.customers||!j.customers.length)throw new Error("QuickBooks returned no customers.");
@@ -1808,7 +1823,7 @@ const qbItemName=id=>{const it=qbCfg().items.find(i=>String(i.id)===String(id));
 function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const by=new Map(),missing=new Set();
   const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));by.set(k,l)};
   ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};
-    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(!id){missing.add(`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
+    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
     (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
   const lines=[...by.values()].map(l=>({itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${l.wos.length?` · WO ${l.wos.join(", ")}`:""}`}));
   return {lines,missing:[...missing]}}
@@ -1850,17 +1865,18 @@ function viewQbo(){const st=QB.status,c=qbCfg(),r=route();
   return `<div class="stack" style="max-width:900px"><h1>QuickBooks</h1>
     ${msg?`<div class="callout ${msg[0]==="ok"?"info":"warn"}">${msg[1]}</div>`:""}
     <div class="panel"><div class="hd"><h2>Connection</h2></div><div class="bd stack">${statusHTML}</div></div>
-    ${on?`<div class="panel"><div class="hd"><h2>Work needed → QuickBooks items</h2><div class="row"><button class="btn small primary" data-act="qb-autofill">Fill in from item names</button><button class="btn small" data-act="qb-items">Reload items from QuickBooks</button></div></div><div class="bd stack">
+    ${on?`<div class="panel"><div class="hd"><h2>Work needed → QuickBooks items</h2><div class="row"><button class="btn small primary" data-act="qb-autofill">Fill in from item names</button><button class="btn small" data-act="qb-items">Reload items from QuickBooks</button></div></div><div class="bd stack">${datalists()}
       ${QB.gaps&&QB.gaps.length?`<details class="callout warn"><summary>${QB.gaps.length} size and type combinations have no QuickBooks test item (many probably don't exist). Click to see them.</summary><div style="margin-top:6px">${esc(QB.gaps.join(", "))}. If a meter like that comes in, its estimate waits until a row is added here.</div></details>`:""}
       <div class="note">Each Work needed checkbox becomes an estimate line. When the price depends on the meter, add rows by size and type. ${c.items.length.toLocaleString()} items loaded${c.itemsAt?" "+fmtDay(c.itemsAt):""}.</div>
       ${work.map(w=>{const rows=c.rules.map((r,i)=>[r,i]).filter(([r])=>r.work===w);
         return `<div class="stack" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><div class="row spread"><b>${esc(w)}</b><button class="btn small" data-act="qb-rule-add" data-work="${esc(w)}">Add a size / type row</button></div>
-        <table class="list"><thead><tr><th style="width:150px">Meter size</th><th style="width:170px">Meter type</th><th>QuickBooks item</th><th></th></tr></thead><tbody>
+        <table class="list"><thead><tr><th style="width:150px">Meter size</th><th style="width:170px">Meter type</th><th style="width:170px">Make</th><th>QuickBooks item</th><th></th></tr></thead><tbody>
         ${rows.map(([r,i])=>`<tr><td><select data-qbrule="${i}|size"><option value="">Any size</option>${(S.lists.sizes||DEFAULT_LISTS.sizes).map(z=>`<option ${z===r.size?"selected":""}>${esc(z)}</option>`).join("")}</select></td>
           <td><select data-qbrule="${i}|type"><option value="">Any type</option>${TYPES.map(t=>`<option ${t===r.type?"selected":""}>${esc(t)}</option>`).join("")}</select></td>
+          <td><input data-qbrule="${i}|make" list="dl-mfr" value="${esc(r.make||"")}" placeholder="Any make" style="min-width:0;width:100%"></td>
           <td><select data-qbrule="${i}|itemId">${opts(r.itemId)}</select></td><td><button class="btn small" data-act="qb-rule-del" data-i="${i}" title="Remove this row">✕</button></td></tr>`).join("")}
-        <tr><td colspan="2" class="note">${rows.length?"Any other meter":"Every meter"}</td><td><select data-qbmap="${esc(w)}">${opts(c.map[w])}</select></td><td></td></tr></tbody></table></div>`}).join("")}
-      <div class="note">For each meter, the most specific row wins: size and type, then size only, then type only, then the bottom row. If nothing matches, the estimate waits and says which meter needs a row.</div>
+        <tr><td colspan="3" class="note">${rows.length?"Any other meter":"Every meter"}</td><td><select data-qbmap="${esc(w)}">${opts(c.map[w])}</select></td><td></td></tr></tbody></table></div>`}).join("")}
+      <div class="note">For each meter, the most specific row wins: a row with a make beats one without, then size and type, then size only, then type only, then the bottom row. Make matches the start of the meter's manufacturer (“Water Spec” matches “Water Specialties”). If nothing matches, the estimate waits and says which meter needs a row.</div>
       <div class="note">Parts are matched to QuickBooks items by name. <button class="linkbtn" data-act="qb-parts">Replace the Parts list with the QuickBooks items</button> so every part a tech can pick matches. ${(()=>{const names=new Set(c.items.map(i=>i.name.trim().toLowerCase()));const bad=(S.lists.parts||[]).filter(p=>!names.has(String(p).trim().toLowerCase()));return bad.length?`<b>${bad.length} part${bad.length===1?"":"s"} in the current list ${bad.length===1?"isn't a QuickBooks item":"aren't QuickBooks items"}:</b> ${esc(bad.slice(0,8).join(", "))}${bad.length>8?"…":""}`:"All parts in the list match QuickBooks items."})()}</div></div></div>
     <div class="panel"><div class="hd"><h2>Customers</h2>${test?"":`<button class="btn small" data-act="qb-customers">Update customers now</button>`}</div><div class="bd stack">${test?`<div class="callout info">While connected to Intuit's test company, the app keeps your real customer list and doesn't update it from QuickBooks.</div>`:""}
       <div class="note">The customer list (client names, contacts and addresses) now comes straight from QuickBooks and updates automatically once a day. ${QBO.state==="ready"?`${QBO.list.length.toLocaleString()} customers, last updated ${QBO.imported?new Date(QBO.imported).toLocaleString():""}${QBO.importedBy?" ("+esc(QBO.importedBy)+")":""}.`:""}</div></div></div>`:""}
@@ -1870,11 +1886,12 @@ async function qbAction(act,a){
   if(act==="qb-disconnect"){if(!confirmClick(a,"Click again to disconnect"))return true;a.disabled=true;try{await qbCall("/disconnect",{method:"POST"});qbCfg().connected=false;await saveQbCfg();QB.status=null;toast("QuickBooks disconnected")}catch(e){toast("Couldn't disconnect: "+e.message)}render();return true}
   if(act==="qb-autofill"){if(!confirmClick(a,"Click again to fill in the rows from QuickBooks item names"))return true;const r=qbAutoFill();
     try{await saveQbCfg();QB.gaps=r.gaps;toast(`${r.made} rows filled in for Test and New gasket.`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
-  if(act==="qb-rule-add"){qbCfg().rules.push({work:a.dataset.work,size:"",type:"",itemId:""});render();return true}
+  if(act==="qb-rule-add"){qbCfg().rules.push({work:a.dataset.work,size:"",type:"",make:"",itemId:""});render();return true}
   if(act==="qb-rule-del"){qbCfg().rules.splice(+a.dataset.i,1);try{await saveQbCfg()}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="qb-items"){a.disabled=true;a.textContent="Loading…";try{const n=await qbLoadItems();toast(`${n.toLocaleString()} QuickBooks items loaded`)}catch(e){toast("Couldn't load items: "+e.message)}render();return true}
   if(act==="qb-parts"){const c=qbCfg();const used=new Set([...Object.entries(c.map||{}).filter(([w])=>!/gasket/i.test(w)).map(([,v])=>v),...(c.rules||[]).filter(r=>!/gasket/i.test(r.work)).map(r=>r.itemId)].filter(Boolean).map(String));
-    const parts=c.items.filter(i=>!used.has(String(i.id))&&!/^test\b/i.test(i.name.trim()));const use=(parts.length?parts:c.items).map(i=>i.name);if(!use.length){toast("Load the QuickBooks items first.");return true}
+    const dropOk=n=>{const m=n.match(/^gasket\s+([\d./]+)["”″]?\s+drop in/i);return !m||["1.5","2"].includes(sizeKey(m[1]))}; // MAM only uses the 1-1/2" and 2" Drop In gaskets
+    const parts=c.items.filter(i=>!used.has(String(i.id))&&!/^test\b/i.test(i.name.trim())&&dropOk(i.name.trim()));const use=(parts.length?parts:c.items).map(i=>i.name);if(!use.length){toast("Load the QuickBooks items first.");return true}
     if(!confirmClick(a,`Click again to replace the Parts list with ${use.length} QuickBooks items`))return true;
     S.lists={...S.lists,parts:use};try{await putConfig("lists",{lists:S.lists});toast(`Parts list now has ${use.length} QuickBooks items`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="qb-customers"){a.disabled=true;a.textContent="Updating…";try{const n=await syncQbCustomers(false);toast(`${n.toLocaleString()} customer${n===1?"":"s"} updated from QuickBooks`)}catch(e){toast("Couldn't update customers: "+e.message)}render();return true}
