@@ -479,7 +479,7 @@ function jobFields(o,pre,data){
     <label class="f">Received<input id="${pre}-rec" type="date" ${data?'data-of="received"':""} value="${esc(o.received)}"></label>
     <label class="f">After testing<select id="${pre}-disp" ${data?'data-of="disposition"':""}>${["return","scrap"].map(k=>`<option value="${k}" ${(o.disposition||"return")===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
     <label class="f">Pass/fail on client reports<select id="${pre}-pf" ${data?'data-of="showPassFail"':""}><option value="1" ${o.showPassFail!==false?"selected":""}>Show</option><option value="0" ${o.showPassFail===false?"selected":""}>Hide (client asked)</option></select></label>
-    <label class="f">Test reads &amp; volumes on client reports<select id="${pre}-hr" ${data?'data-of="hideReads"':""}><option value="0" ${!o.hideReads?"selected":""}>Show</option><option value="1" ${o.hideReads?"selected":""}>Hide (client asked)</option></select></label>`;
+    <label class="f">Test calculations on client reports<select id="${pre}-sm" ${data?'data-of="showMath"':""}><option value="0" ${!o.showMath?"selected":""}>Don't show</option><option value="1" ${o.showMath?"selected":""}>Show reads &amp; volumes (client asked)</option></select></label>`;
 }
 function newJobForm(){
   const el=$("#newjob");el.hidden=false;
@@ -612,7 +612,7 @@ function viewMeter(id){
     ${(o.notes||[]).length?`<div class="panel"><div class="hd"><h2>Job notes</h2><a class="note" href="#job-${m.orderId}">On the job page</a></div><div class="bd stack">${notesList(o,true)}</div></div>`:""}
     <div class="panel"><div class="bd stack">
       <div class="result-big" id="bigres"></div>
-      <div class="note">${o.showPassFail!==false?"Pass/fail prints on the client report.":"Pass/fail is hidden on this client's reports."}${o.hideReads?" Test reads and volumes are hidden on this job's reports.":""}</div>
+      <div class="note">${o.showPassFail!==false?"Pass/fail prints on the client report.":"Pass/fail is hidden on this client's reports."}${o.showMath?" Test reads, volumes and the accuracy calculation print on this job's reports.":""}</div>
       <div class="row"><button class="btn" data-act="save-close">Save &amp; close</button><button class="btn primary" data-act="next-meter">Save &amp; next meter</button><button class="btn" data-act="report">View report</button><button class="btn" data-act="print-cur">Print report</button></div>
       <div class="note">Next meter gets the next work order number and opens blank, ready for the serial.</div>
     </div></div>
@@ -742,6 +742,12 @@ function reportParts(m){const w=(m.work&&typeof m.work==="object")?m.work:{};con
   const svc=n=>{const k=String(n||"").trim().toLowerCase();const it=items.find(i=>i.name.trim().toLowerCase()===k);return /labor|labour/i.test(k)||(it&&it.type==="Service")};
   const picked=(w.parts||[]).filter(p=>p&&p.name&&!svc(p.name)).map(p=>`${p.name}${(num(p.qty)||1)!==1?" ×"+p.qty:""}`);
   return [String(m.parts||"").trim(),...picked].filter(Boolean).join("\n")}
+/* "Test calculations" for the client report (job option): each test's meter reads, registered amount, test volume and accuracy = registered ÷ volume × 100 */
+function calcRows(m,o){if(!o||!o.showMath||m.pctDirect||isStrap(m))return [];const out=[];const pts=points(m);
+  const add=(which,pre)=>(m[which]||[]).forEach((t,i)=>{const pt=pts[i];if(!pt||pt.internal||!t)return;const reg=testReg(t,m),vol=testVol(t,m);if(reg===null&&vol===null)return;
+    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),reg,vol,pct:reg!==null&&vol?reg/vol*100:null})});
+  add("before",m.calibrated?"Before: ":"");if(m.calibrated)add("after","After: ");return out}
+const fx=v=>v===null||v===undefined?"":(Math.round(v*1000)/1000).toLocaleString(undefined,{maximumFractionDigits:3});
 function reportHTML(m,o){
   const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
   const pfc=t=>pf?`<td>${t.pass===null?"":t.pass?"Pass":"Fail"}</td>`:"";
@@ -761,15 +767,18 @@ function reportHTML(m,o){
       <tr><td>Manufacturer:</td><td>${esc(m.mfr)}</td><td>Unit of Measure:</td><td>${esc(m.registration)}</td></tr>
       <tr><td>Model:</td><td>${esc(m.model)}</td><td>Location:</td><td>${esc(m.location||"None Listed")}</td></tr>
       <tr><td>Type:</td><td>${esc(tl(m.type))}</td><td></td><td></td></tr></table>
-    ${o.hideReads?"":`<div class="sh">Register Readings</div>
+    <div class="sh">Register Readings</div>
     <table><tr><th></th><th class="r">${comp?"Single Register":"Reading"}</th>${comp?'<th class="r">Low</th><th class="r">High</th>':""}</tr>
       <tr><td>Beginning</td><td class="r">${fmtRead(m.reads.begin)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowBegin)}</td><td class="r">${fmtRead(m.reads.highBegin)}</td>`:""}</tr>
-      <tr><td>Ending</td><td class="r">${fmtRead(m.reads.end)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>`}
+      <tr><td>Ending</td><td class="r">${fmtRead(m.reads.end)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>
     <div class="sh">Test Results</div>
     <table>${m.calibrated?`<tr><th></th><th colspan="${span}">Before</th><th colspan="${span}">After</th></tr>`:""}
       <tr><th>Test</th><th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}${m.calibrated?`<th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}`:""}</tr>
       ${r.before.map((b,i)=>b.internal?"":tRow(b,i)).join("")}</table>
     ${stmt?`<div class="stmt">${stmt}</div>`:""}
+    ${(()=>{const cr=calcRows(m,o);return cr.length?`<div class="sh">Test Calculations</div><table><tr><th>Test</th><th class="r">Start Read</th><th class="r">End Read</th><th class="r">Registered</th><th class="r">Test Volume</th><th class="r">Accuracy %</th></tr>
+      ${cr.map(c=>`<tr><td>${esc(c.label)}</td><td class="r">${fx(c.start)}</td><td class="r">${fx(c.end)}</td><td class="r">${fx(c.reg)}</td><td class="r">${fx(c.vol)}</td><td class="r">${c.pct===null?"":f2(c.pct)}</td></tr>`).join("")}</table>
+      <div class="note">Accuracy % = registered ÷ test volume × 100${m.registration?` (${esc(m.registration)})`:""}</div>`:""})()}
     ${maLines(m).length?`<div class="sh">4-20mA Output</div><div>4-20mA signal tested and verified accurate:</div>${maLines(m).map(l=>`<div style="padding-left:18px">${esc(l)}</div>`).join("")}${maLines(m).some(l=>l.includes("(cal*)"))?'<div class="note">* after calibration</div>':""}`:""}
     <div class="sh">Parts</div><div style="white-space:pre-wrap;min-height:30px">${esc(reportParts(m))}</div>
     <div class="sh">Comments</div><div style="white-space:pre-wrap;min-height:30px">${esc(m.comments)}</div>
@@ -793,11 +802,11 @@ function drawReport(doc,m,o){
   sec("Meter Information");
   [["Size:",m.size,"Serial Number:",m.serial],["Manufacturer:",m.mfr,"Unit of Measure:",m.registration],["Model:",m.model,"Location:",m.location||"None Listed"],["Type:",tl(m.type),"",""]]
     .forEach((rw,i)=>{if(i)y+=14;kv(rw[0],rw[1],L);if(rw[2])kv(rw[2],rw[3],320)});
-  if(!o.hideReads){sec("Register Readings");
+  sec("Register Readings");
   const rc=comp?[230,330,430]:[230];
   B(10);doc.text(comp?"Single Register":"Reading",rc[0],y,{align:"right"});if(comp){doc.text("Low",rc[1],y,{align:"right"});doc.text("High",rc[2],y,{align:"right"})}
   [["Beginning",m.reads.begin,m.reads.lowBegin,m.reads.highBegin],["Ending",m.reads.end,m.reads.lowEnd,m.reads.highEnd]].forEach(rw=>{y+=14;N(10.5);doc.text(rw[0],L,y);
-    doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});}
+    doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});
   sec("Test Results");
   const cols=[];let x=250;const grp=w=>{cols.push({w,k:"gpm",x});x+=62;cols.push({w,k:"pct",x});x+=14;if(pf){cols.push({w,k:"pf",x});x+=44}x+=36};
   grp("before");if(m.calibrated)grp("after");
@@ -806,6 +815,9 @@ function drawReport(doc,m,o){
   r.before.forEach((bt,i)=>{if(bt.internal)return;y+=14;N(10.5);doc.text(doc.splitTextToSize(bt.label,160)[0],L,y);cols.forEach(c=>{const t=(c.w==="after"?r.after:r.before)[i];
     if(c.k==="pf"){if(t.pass!==null)doc.text(t.pass?"Pass":"Fail",c.x,y)}else{const v=c.k==="gpm"?t.gpm:t.pct;if(v!==null)doc.text(f2(v),c.x,y,{align:"right"})}})});
   if(pf&&r.overall!=="incomplete"){y+=22;B(11);doc.text(r.overall==="pass"?"Meter meets AWWA standards.":"Meter does not meet AWWA standards.",L,y)}
+  const cr=calcRows(m,o);if(cr.length){sec("Test Calculations");const cx=[250,330,410,490,558];B(9.5);doc.text("Test",L,y);["Start Read","End Read","Registered","Test Volume","Accuracy %"].forEach((h,i)=>doc.text(h,cx[i],y,{align:"right"}));
+    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,150)[0],L,y);[fx(c.start),fx(c.end),fx(c.reg),fx(c.vol),c.pct===null?"":f2(c.pct)].forEach((v,i)=>doc.text(v,cx[i],y,{align:"right"}))});
+    y+=12;doc.setFont("helvetica","italic");doc.setFontSize(8.5);doc.text(`Accuracy % = registered ÷ test volume × 100${m.registration?" ("+m.registration+")":""}`,L,y)}
   const ml=maLines(m);if(ml.length){sec("4-20mA Output");N(10.5);doc.text("4-20mA signal tested and verified accurate:",L,y);ml.forEach(l=>{y+=13;doc.text(l,L+16,y)});
     if(ml.some(l=>l.includes("(cal*)"))){y+=13;doc.setFont("helvetica","italic");doc.setFontSize(9);doc.text("* after calibration",L+16,y)}}
   const FOOT=748;
@@ -839,10 +851,10 @@ async function pdfFor(list){
 }
 function exportRows(list,o){
   list=list.map(m=>normalize(clone(m)));
-  const anyComp=list.some(m=>m.type==="Compound"),anyCal=list.some(m=>m.calibrated),pf=o.showPassFail!==false,anyReads=!o.hideReads&&list.some(m=>!m.pctDirect),anyCustom=list.some(m=>m.custom);
+  const anyComp=list.some(m=>m.type==="Compound"),anyCal=list.some(m=>m.calibrated),pf=o.showPassFail!==false,anyReads=list.some(m=>!m.pctDirect),anyCustom=list.some(m=>m.custom);
   const N=Math.max(1,...list.map(m=>points(m).filter(p=>!p.internal).length));
   const head=["Client","QBO Estimate","PO","Work Order","Serial Number","Size","Manufacturer","Model","Meter Type","Unit of Measure","Meter Location","Instructions","Date In","Date Out","Shop/Field","Disposition","Test Date","Tested By","Beginning Read","Ending Read"];
-  if(anyComp&&!o.hideReads)head.push("Low Begin","Low End","High Begin","High End");
+  if(anyComp)head.push("Low Begin","Low End","High Begin","High End");
   const grp=pre=>{for(let i=0;i<N;i++){const p=pre+(anyCustom?`Test ${i+1}`:STD[i].label);if(anyCustom)head.push(p+" Name");head.push(p+" Flow Rate (GPM)");if(pf)head.push(p+" AWWA Low %",p+" AWWA High %");if(anyReads)head.push(p+" Beg Read",p+" End Read",p+" Test Volume");head.push(p+" Accuracy %");if(pf)head.push(p+" Pass/Fail")}};
   const width=(anyCustom?1:0)+1+(pf?2:0)+(anyReads?3:0)+1+(pf?1:0);
   grp("");if(anyCal)grp("After ");
@@ -850,14 +862,13 @@ function exportRows(list,o){
   const rd=v=>v===null?null:Math.round(v*100)/100;
   const rows=list.map(m=>{const r=meterResult(m);
     const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,num(m.reads.begin),num(m.reads.end)];
-    if(anyComp&&!o.hideReads)row.push(num(m.reads.lowBegin),num(m.reads.lowEnd),num(m.reads.highBegin),num(m.reads.highEnd));
+    if(anyComp)row.push(num(m.reads.lowBegin),num(m.reads.lowEnd),num(m.reads.highBegin),num(m.reads.highEnd));
     const cells=(which,tests)=>{for(let i=0;i<N;i++){const t=tests&&tests[i];if(!t){for(let k=0;k<width;k++)row.push(null);continue}
       const raw=(m[which]||[])[t._i]||{};if(anyCustom)row.push(t.label);row.push(t.gpm);if(pf)row.push(t.lim?t.lim[0]:null,t.lim?t.lim[1]:null);
       if(anyReads)row.push(m.pctDirect||isDual(m)?null:num(raw.start),m.pctDirect||isDual(m)?null:num(raw.end),m.pctDirect?null:testVol(raw,m));row.push(rd(t.pct));if(pf)row.push(t.pass===null?"":t.pass?"Pass":"Fail")}};
     cells("before",r.before.filter(t=>!t.internal));if(anyCal)cells("after",m.calibrated?r.after.filter(t=>!t.internal):null);
     if(pf)row.push(r.overall==="pass"?"Pass":r.overall==="fail"?"Fail":"");
     row.push(reportParts(m),m.comments||"");if(anyMa)row.push(maLines(m).join("; "));return row});
-  if(o.hideReads){const drop=new Set(["Beginning Read","Ending Read"].map(h=>head.indexOf(h)));const keep=(r)=>r.filter((_,i)=>!drop.has(i));return [keep(head),...rows.map(keep)]}
   return [head,...rows];
 }
 function selectedOrAll(oid){const ms=metersOf(oid);const s=ms.filter(m=>S.sel.has(m.id));return s.length?s:ms}
@@ -1143,7 +1154,7 @@ document.addEventListener("click",async e=>{
         if(autoMatch(client,m)){client=m[0].name;toast("Using the QuickBooks name: "+client)}
         else if(m.length&&!a.dataset.anyway){$("#nj-hint").innerHTML=clientHint(client)+`<div class="row"><button class="btn small" data-act="create-job" ${a.dataset.meter?'data-meter="1"':""} data-anyway="1">Create with “${esc(client)}” anyway</button></div>`;toast("Check the client name first.");return}}
       const st=$("#nj-status").value;
-      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,showPassFail:$("#nj-pf").value==="1",hideReads:$("#nj-hr").value==="1",createdAt:Date.now()};
+      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,showPassFail:$("#nj-pf").value==="1",showMath:$("#nj-sm").value==="1",createdAt:Date.now()};
       if($("#nj-field")&&$("#nj-field").checked){if($("#nj-batch").checked){toast("Choose either Field job or Batch job, not both.");return}o.fieldJob=true}
       if($("#nj-batch")&&$("#nj-batch").checked){const bn=$("#nj-bname").value.trim();if(!bn){toast("Give the batch job a name, like Aqua Batch 4.");$("#nj-bname").focus();return}o.batch={name:bn,entered:0,pass:0,fail:0}}
       fillFromQbo(o,false);
@@ -1232,7 +1243,7 @@ document.addEventListener("change",async e=>{
   if(t.dataset.f&&editing&&/^(before|after)\.\d+\.(start|end)$/.test(t.dataset.f)){chainReads(t.dataset.f)}
   if(t.dataset.f&&editing&&t.tagName==="SELECT"&&!("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.value);scheduleSave();return}
   if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);scheduleSave();render();return}
-  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="hideReads"?t.value==="1":t.value};
+  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
       if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n)}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
@@ -1296,7 +1307,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.18.1";
+const APP_VERSION="1.18.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
