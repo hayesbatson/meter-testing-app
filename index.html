@@ -777,8 +777,7 @@ function reportHTML(m,o){
       ${r.before.map((b,i)=>b.internal?"":tRow(b,i)).join("")}</table>
     ${stmt?`<div class="stmt">${stmt}</div>`:""}
     ${(()=>{const cr=calcRows(m,o);return cr.length?`<div class="sh">Test Calculations</div><table><tr><th>Test</th><th class="r">Start Read</th><th class="r">End Read</th><th class="r">Registered</th><th class="r">Test Volume</th><th class="r">Accuracy %</th></tr>
-      ${cr.map(c=>`<tr><td>${esc(c.label)}</td><td class="r">${fx(c.start)}</td><td class="r">${fx(c.end)}</td><td class="r">${fx(c.reg)}</td><td class="r">${fx(c.vol)}</td><td class="r">${c.pct===null?"":f2(c.pct)}</td></tr>`).join("")}</table>
-      <div class="note">Accuracy % = registered ÷ test volume × 100${m.registration?` (${esc(m.registration)})`:""}</div>`:""})()}
+      ${cr.map(c=>`<tr><td>${esc(c.label)}</td><td class="r">${fx(c.start)}</td><td class="r">${fx(c.end)}</td><td class="r">${fx(c.reg)}</td><td class="r">${fx(c.vol)}</td><td class="r">${c.pct===null?"":f2(c.pct)}</td></tr>`).join("")}</table>`:""})()}
     ${maLines(m).length?`<div class="sh">4-20mA Output</div><div>4-20mA signal tested and verified accurate:</div>${maLines(m).map(l=>`<div style="padding-left:18px">${esc(l)}</div>`).join("")}${maLines(m).some(l=>l.includes("(cal*)"))?'<div class="note">* after calibration</div>':""}`:""}
     <div class="sh">Parts</div><div style="white-space:pre-wrap;min-height:30px">${esc(reportParts(m))}</div>
     <div class="sh">Comments</div><div style="white-space:pre-wrap;min-height:30px">${esc(m.comments)}</div>
@@ -816,8 +815,7 @@ function drawReport(doc,m,o){
     if(c.k==="pf"){if(t.pass!==null)doc.text(t.pass?"Pass":"Fail",c.x,y)}else{const v=c.k==="gpm"?t.gpm:t.pct;if(v!==null)doc.text(f2(v),c.x,y,{align:"right"})}})});
   if(pf&&r.overall!=="incomplete"){y+=22;B(11);doc.text(r.overall==="pass"?"Meter meets AWWA standards.":"Meter does not meet AWWA standards.",L,y)}
   const cr=calcRows(m,o);if(cr.length){sec("Test Calculations");const cx=[250,330,410,490,558];B(9.5);doc.text("Test",L,y);["Start Read","End Read","Registered","Test Volume","Accuracy %"].forEach((h,i)=>doc.text(h,cx[i],y,{align:"right"}));
-    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,150)[0],L,y);[fx(c.start),fx(c.end),fx(c.reg),fx(c.vol),c.pct===null?"":f2(c.pct)].forEach((v,i)=>doc.text(v,cx[i],y,{align:"right"}))});
-    y+=12;doc.setFont("helvetica","italic");doc.setFontSize(8.5);doc.text(`Accuracy % = registered ÷ test volume × 100${m.registration?" ("+m.registration+")":""}`,L,y)}
+    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,150)[0],L,y);[fx(c.start),fx(c.end),fx(c.reg),fx(c.vol),c.pct===null?"":f2(c.pct)].forEach((v,i)=>doc.text(v,cx[i],y,{align:"right"}))});}
   const ml=maLines(m);if(ml.length){sec("4-20mA Output");N(10.5);doc.text("4-20mA signal tested and verified accurate:",L,y);ml.forEach(l=>{y+=13;doc.text(l,L+16,y)});
     if(ml.some(l=>l.includes("(cal*)"))){y+=13;doc.setFont("helvetica","italic");doc.setFontSize(9);doc.text("* after calibration",L+16,y)}}
   const FOOT=748;
@@ -1307,7 +1305,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.18.2";
+const APP_VERSION="1.18.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
