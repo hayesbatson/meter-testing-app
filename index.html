@@ -366,9 +366,29 @@ const rigMode=m=>!!(m&&m.volMode==="rig");
 function testVol(t,m){if(!t)return null;if(rigMode(m)){const a=num(t.rs),b=num(t.re);return a===null||b===null?null:b-a}return num(t.vol)}
 function testReg(t,m){if(!t)return null;if(isDual(m)){const v=["ls","le","hs","he"].map(k=>num(t[k]));if(v.some(x=>x===null))return null;return (v[1]-v[0])+(v[3]-v[2])}
   const a=num(t.start),b=num(t.end);return a===null||b===null?null:b-a}
+/* units (v1.19.1): the tech types reads in the meter's own unit of measure; the test volume is in the scale's unit (gallons, cubic feet or pounds).
+   Both are converted to US gallons before comparing. Meters saved before v1.19.1 have no volUnit and are treated as before (no conversion). */
+const LB_PER_GAL=8.337; // pounds of water per US gallon (about 60 °F)
+function galPer(u){const x=String(u||"").trim().toLowerCase().replace(/\s+/g," ");if(!x)return 1;
+  if(/imp/.test(x))return 1.20095;
+  if(/m³|m3|cubic met|cu\.? ?m(eter|etre)?s?$|^cbm$/.test(x))return 264.172;
+  if(/cu\.? ?f|cubic f|ft³|ft3|^cf$|^ccf$/.test(x))return /^ccf$/.test(x)?748.052:7.48052;
+  if(/acre/.test(x))return 325851;
+  if(/^l$|lit(er|re)/.test(x))return 0.264172;
+  if(/^lbs?$|pound/.test(x))return 1/LB_PER_GAL;
+  if(/gal|usg/.test(x))return 1;
+  return null}
+const VOL_UNITS=[["gal","Gallons"],["cuft","Cubic feet"],["lb","Pounds (scale)"]];
+const volUnitName=u=>(VOL_UNITS.find(x=>x[0]===u)||[,""])[1];
+const volGalPer=u=>u==="cuft"?7.48052:u==="lb"?1/LB_PER_GAL:1;
+const unitsOn=m=>!!(m&&m.volUnit); // new meters only
+const meterGalPer=m=>unitsOn(m)?galPer(m.registration):1;
+const isGalUnit=m=>meterGalPer(m)===1;
+function regGal(t,m){const r=testReg(t,m),f=meterGalPer(m);return r===null||f===null?null:r*f}
+function volGal(t,m){const v=testVol(t,m);return v===null?null:unitsOn(m)?v*volGalPer(m.volUnit):v}
 function testPct(t,calc,m){
   if(!t)return null;
-  if(calc){const r=testReg(t,m),v=testVol(t,m);if(r===null||!v)return null;return r/v*100}
+  if(calc){const r=regGal(t,m),v=volGal(t,m);if(r===null||!v)return null;return r/v*100}
   return num(t.pct);
 }
 function evalTests(m,which){
@@ -569,7 +589,11 @@ function viewMeter(id){
   const regHead=isDual(m)?"<th>Low side start</th><th>Low side end</th><th>High side start</th><th>High side end</th>":"<th>Meter start</th><th>Meter end</th>";
   const volHead=rigMode(m)?"<th>Rig start</th><th>Rig end</th><th>Test volume</th>":"<th>Test volume</th>";
   const testHead=`<tr><th>Test</th><th>GPM</th>${!m.pctDirect?regHead+volHead+"<th>Percent</th>":"<th>Percent</th>"}<th class="res">AWWA</th></tr>`;
-  const volLink=m.pctDirect?"":`<div class="row" style="gap:16px">${rigMode(m)?`<span class="note">Test volume = rig end − rig start.</span><button type="button" class="linkbtn" data-act="volmode" data-v="vol">Enter test volume instead</button>`:`<button type="button" class="linkbtn" data-act="volmode" data-v="rig">Enter test rig start and end reads instead</button>`}${isDual(m)?`<span class="note">Meter registered = (low end − low start) + (high end − high start). Enter every read, even if a register didn't move.</span>`:""}</div>`;
+  const unitNote=m.pctDirect||!unitsOn(m)?"":(()=>{const f=meterGalPer(m);const vu=`<label class="row" style="gap:6px;font-size:14px">Test volume measured in <select id="f-volUnit" data-f="volUnit" data-rerender style="width:auto">${VOL_UNITS.map(([k,l])=>`<option value="${k}" ${m.volUnit===k?"selected":""}>${l}</option>`).join("")}</select></label>`;
+    const msg=f===null?`<span class="note" style="color:var(--fail)">Unit of measure “${esc(m.registration)}” isn't one the app can convert (gallons, imperial gallons, cubic feet, m³, liters, acre-feet). Accuracy can't be worked out.</span>`
+      :f!==1||m.volUnit!=="gal"?`<span class="note">Reads are in ${esc(m.registration||"gallons")}${f!==1?` (1 = ${+f.toPrecision(6)} gal)`:""}; the test volume is in ${volUnitName(m.volUnit).toLowerCase()}. Both are converted to US gallons to work out accuracy.</span>`:"";
+    return `<div class="row" style="gap:16px;flex-wrap:wrap">${vu}${msg}</div>`})();
+  const volLink=m.pctDirect?"":unitNote+`<div class="row" style="gap:16px">${rigMode(m)?`<span class="note">Test volume = rig end − rig start.</span><button type="button" class="linkbtn" data-act="volmode" data-v="vol">Enter test volume instead</button>`:`<button type="button" class="linkbtn" data-act="volmode" data-v="rig">Enter test rig start and end reads instead</button>`}${isDual(m)?`<span class="note">Meter registered = (low end − low start) + (high end − high start). Enter every read, even if a register didn't move.</span>`:""}</div>`;
   const ptEditor=m.custom?`<div class="callout info">Custom test points: name each test and set its accuracy limits. Up to ${MAXPTS} tests. Tick <b>Internal only</b> to keep a test off the client report, PDF and Excel; it also doesn't count toward the overall pass/fail.</div>
     <div class="tablewrap"><table class="pts"><thead><tr><th></th><th>Test name</th><th>Low %</th><th>High %</th><th>Internal only</th><th></th></tr></thead><tbody>
     ${(m.points||[]).map((p,i)=>`<tr><td class="n">${i+1}</td><td><input id="f-pt-${i}-name" data-f="points.${i}.name" value="${esc(p.name)}" placeholder="e.g. Low register, 1.5 GPM"></td>
@@ -771,9 +795,12 @@ function reportParts(m){const w=(m.work&&typeof m.work==="object")?m.work:{};con
 /* "Test calculations" for the client report (job option): each test's meter reads, registered amount, test volume and accuracy = registered ÷ volume × 100 */
 function calcRows(m,o){if(!o||!o.showMath||m.pctDirect||isStrap(m))return [];const out=[];const pts=points(m);
   const add=(which,pre)=>(m[which]||[]).forEach((t,i)=>{const pt=pts[i];if(!pt||pt.internal||!t)return;const reg=testReg(t,m),vol=testVol(t,m);if(reg===null&&vol===null)return;
-    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),reg,vol,pct:reg!==null&&vol?reg/vol*100:null})});
+    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),reg,regG:regGal(t,m),volG:volGal(t,m),pct:testPct(t,true,m)})});
   add("before",m.calibrated?"Before: ":"");if(m.calibrated)add("after","After: ");return out}
-const fx=v=>v===null||v===undefined?"":(Math.round(v*1000)/1000).toLocaleString(undefined,{maximumFractionDigits:3});
+const fx=v=>v===null||v===undefined?"":(Math.round(v*10000)/10000).toLocaleString(undefined,{maximumFractionDigits:4});
+/* Test Calculations columns: reads in the meter's unit; registered also in gallons when the meter reads in another unit; test volume in gallons */
+function calcCols(m){const u=String(m.registration||"").trim(),g=!isGalUnit(m)&&meterGalPer(m)!==null;
+  return [["Test",c=>c.label],[`Start Read${u?` (${u})`:""}`,c=>fx(c.start)],[`End Read${u?` (${u})`:""}`,c=>fx(c.end)],[`Registered${g?` (${u})`:""}`,c=>fx(c.reg)],...(g?[["Registered (gal)",c=>fx(c.regG)]]:[]),[`Test Volume${g||unitsOn(m)?" (gal)":""}`,c=>fx(c.volG)],["Accuracy %",c=>c.pct===null?"":f2(c.pct)]]}
 function reportHTML(m,o){
   const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
   const pfc=t=>pf?`<td>${t.pass===null?"":t.pass?"Pass":"Fail"}</td>`:"";
@@ -802,8 +829,8 @@ function reportHTML(m,o){
       <tr><th>Test</th><th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}${m.calibrated?`<th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}`:""}</tr>
       ${r.before.map((b,i)=>b.internal?"":tRow(b,i)).join("")}</table>
     ${stmt?`<div class="stmt">${stmt}</div>`:""}
-    ${(()=>{const cr=calcRows(m,o);return cr.length?`<div class="sh">Test Calculations</div><table><tr><th>Test</th><th class="r">Start Read</th><th class="r">End Read</th><th class="r">Registered</th><th class="r">Test Volume</th><th class="r">Accuracy %</th></tr>
-      ${cr.map(c=>`<tr><td>${esc(c.label)}</td><td class="r">${fx(c.start)}</td><td class="r">${fx(c.end)}</td><td class="r">${fx(c.reg)}</td><td class="r">${fx(c.vol)}</td><td class="r">${c.pct===null?"":f2(c.pct)}</td></tr>`).join("")}</table>`:""})()}
+    ${(()=>{const cr=calcRows(m,o);if(!cr.length)return "";const cols=calcCols(m);return `<div class="sh">Test Calculations</div><table><tr>${cols.map(([h],i)=>`<th${i?' class="r"':""}>${esc(h)}</th>`).join("")}</tr>
+      ${cr.map(c=>`<tr>${cols.map(([,f],i)=>`<td${i?' class="r"':""}>${esc(f(c))}</td>`).join("")}</tr>`).join("")}</table>`})()}
     ${maLines(m).length?`<div class="sh">4-20mA Output</div><div>4-20mA signal tested and verified accurate:</div>${maLines(m).map(l=>`<div style="padding-left:18px">${esc(l)}</div>`).join("")}${maLines(m).some(l=>l.includes("(cal*)"))?'<div class="note">* after calibration</div>':""}`:""}
     <div class="sh">Parts</div><div style="white-space:pre-wrap;min-height:30px">${esc(reportParts(m))}</div>
     <div class="sh">Comments</div><div style="white-space:pre-wrap;min-height:30px">${esc(m.comments)}</div>
@@ -812,6 +839,7 @@ function reportHTML(m,o){
   </div>`;
 }
 function drawReport(doc,m,o){
+  {if(!doc._supFix){const t0=doc.text.bind(doc),fix=v=>typeof v==="string"?v.replace(/³/g,"3").replace(/²/g,"2"):Array.isArray(v)?v.map(fix):v;doc.text=(v,...r)=>t0(fix(v),...r);doc._supFix=true}} // PDF fonts have no ³ (m³ → m3)
   m=normalize(clone(m));const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
   const L=54;let y=56;
   const B=(s)=>{doc.setFont("helvetica","bold");doc.setFontSize(s)},N=(s)=>{doc.setFont("helvetica","normal");doc.setFontSize(s)};
@@ -840,8 +868,9 @@ function drawReport(doc,m,o){
   r.before.forEach((bt,i)=>{if(bt.internal)return;y+=14;N(10.5);doc.text(doc.splitTextToSize(bt.label,160)[0],L,y);cols.forEach(c=>{const t=(c.w==="after"?r.after:r.before)[i];
     if(c.k==="pf"){if(t.pass!==null)doc.text(t.pass?"Pass":"Fail",c.x,y)}else{const v=c.k==="gpm"?t.gpm:t.pct;if(v!==null)doc.text(f2(v),c.x,y,{align:"right"})}})});
   if(pf&&r.overall!=="incomplete"){y+=22;B(11);doc.text(r.overall==="pass"?"Meter meets AWWA standards.":"Meter does not meet AWWA standards.",L,y)}
-  const cr=calcRows(m,o);if(cr.length){sec("Test Calculations");const cx=[250,330,410,490,558];B(9.5);doc.text("Test",L,y);["Start Read","End Read","Registered","Test Volume","Accuracy %"].forEach((h,i)=>doc.text(h,cx[i],y,{align:"right"}));
-    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,150)[0],L,y);[fx(c.start),fx(c.end),fx(c.reg),fx(c.vol),c.pct===null?"":f2(c.pct)].forEach((v,i)=>doc.text(v,cx[i],y,{align:"right"}))});}
+  const cr=calcRows(m,o);if(cr.length){sec("Test Calculations");const cols=calcCols(m),nc=cols.length-1,x0=nc>5?190:230,step=(558-x0)/(nc-1);const cx=cols.slice(1).map((_,i)=>x0+i*step);
+    B(8.5);doc.text("Test",L,y);cols.slice(1).forEach(([h],i)=>doc.text(h,cx[i],y,{align:"right"}));
+    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,x0-L-60)[0],L,y);cols.slice(1).forEach(([,f],i)=>doc.text(f(c),cx[i],y,{align:"right"}))});}
   const ml=maLines(m);if(ml.length){sec("4-20mA Output");N(10.5);doc.text("4-20mA signal tested and verified accurate:",L,y);ml.forEach(l=>{y+=13;doc.text(l,L+16,y)});
     if(ml.some(l=>l.includes("(cal*)"))){y+=13;doc.setFont("helvetica","italic");doc.setFontSize(9);doc.text("* after calibration",L+16,y)}}
   const FOOT=748;
@@ -1077,7 +1106,7 @@ function viewPerf(){
 /* ---------- actions ---------- */
 async function createMeter(oid){
   const o=S.orders.get(oid)||{};const tmp="new"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-  const m={id:tmp,orderId:oid,wo:nextWo(),serial:"",size:"",mfr:"",model:"",type:"",registration:"",location:"",instructions:"",setting:"Shop",dateIn:o.received||today(),dateOut:"",testDate:today(),tech:S.myTech||"",
+  const m={id:tmp,orderId:oid,wo:nextWo(),serial:"",size:"",mfr:"",model:"",type:"",registration:"",volUnit:"gal",location:"",instructions:"",setting:"Shop",dateIn:o.received||today(),dateOut:"",testDate:today(),tech:S.myTech||"",
     reads:{},pctDirect:false,volMode:"rig",custom:false,calibrated:false,before:[],after:[],parts:"",comments:"",photos:[],status:"in_progress",question:"",answer:"",createdAt:Date.now(),updatedAt:Date.now()};
   normalize(m);S.newMeters.set(tmp,m);
   go("meter-"+tmp);
@@ -1266,6 +1295,7 @@ document.addEventListener("change",async e=>{
   const t=e.target;
   if(t.dataset.f&&editing&&/^(before|after)\.\d+\.(start|end)$/.test(t.dataset.f)){chainReads(t.dataset.f)}
   if(t.dataset.f&&editing&&t.tagName==="SELECT"&&!("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.value);scheduleSave();return}
+  if(t.dataset.f&&editing&&t.dataset.f==="registration"&&unitsOn(editing.draft)){setTimeout(()=>{if(editing&&route().v==="meter"){render();updateLive()}},0)}
   if(t.dataset.f&&editing&&t.dataset.f==="size"){applyFlowSug(editing.draft);setTimeout(()=>{if(editing&&route().v==="meter")render()},0)}
   if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);applyFlowSug(editing.draft);scheduleSave();render();return}
   if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
@@ -1332,7 +1362,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.19.0";
+const APP_VERSION="1.19.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2309,7 +2339,7 @@ async function reqCreateJob(r,btn){
       for(const m of s.meters){const serials=String(m.serials||"").split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);const q=Math.max(1,num(m.qty)||1);
         const type=REQ_TYPE[m.type]||"";const cmt=[m.gpm?`Customer: meter operates at ${m.gpm} GPM.`:"",!type&&m.type&&m.type!=="Not sure"?`Customer's meter type: ${m.type}.`:"",m.notes?`Customer's notes: ${m.notes}`:""].filter(Boolean).join("\n");
         for(let k=0;k<q;k++){btn.textContent=`Creating meter ${made+1} of ${total}…`;
-          const mt={orderId:oid,wo:nextWo(),serial:serials[k]||"",size:m.size||"",mfr:m.brand||"",model:m.model||"",type,registration:"",location:m.location||"",instructions:m.service==="clean"?"Clean, repair and test":"Test only",setting:"Shop",dateIn:"",dateOut:"",testDate:"",tech:"",
+          const mt={orderId:oid,wo:nextWo(),serial:serials[k]||"",size:m.size||"",mfr:m.brand||"",model:m.model||"",type,registration:"",volUnit:"gal",location:m.location||"",instructions:m.service==="clean"?"Clean, repair and test":"Test only",setting:"Shop",dateIn:"",dateOut:"",testDate:"",tech:"",
             reads:{},pctDirect:false,volMode:"rig",custom:false,calibrated:false,before:[],after:[],parts:"",comments:cmt,photos:[],status:"in_progress",question:"",answer:""};
           normalize(mt);await createRec("meters",mt);made++}}
     }
