@@ -200,6 +200,20 @@ const G = env => ({
     if (!l) throw new Error("list " + name);
     return (listCache[name] = l.id);
   },
+  /* certificates a new customer uploaded on their request (only files the request itself recorded) */
+  requestCerts: async id => {
+    if (!/^\d{1,9}$/.test(String(id))) return [];
+    const item = await getItem(env, String(id));
+    const d = safeParse(item && item.fields && item.fields.Data) || {};
+    const want = new Set((((d.submission || {}).newCust || {}).certs || []).map(f => f.path));
+    return (d.files || []).filter(f => want.has(f.path) && String(f.path).startsWith(`requests/R${id}/`));
+  },
+  download: async path => {
+    const { site } = await resolveIds(env);
+    const r = await fetch(`https://graph.microsoft.com/v1.0/sites/${site}/drive/root:/MeterTestingApp/${String(path).split("/").map(encodeURIComponent).join("/")}:/content`, { headers: { Authorization: "Bearer " + await appToken(env) } });
+    if (!r.ok) throw new Error("download " + r.status);
+    return new Uint8Array(await r.arrayBuffer());
+  },
 });
 async function resolveIds(env) {
   if (ids.site && ids.list) return ids;

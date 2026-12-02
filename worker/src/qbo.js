@@ -239,6 +239,7 @@ export async function handleQbo(req, env, g, url, json) {
       return json({ customers: rows.map(mapCustomer) });
     }
     if (path === "/customer" && req.method === "POST") return json(...await createCustomer(env, g, user, await req.json().catch(() => null)));
+    if (path === "/customer/attach" && req.method === "POST") return json(...await attachToExisting(env, g, user, await req.json().catch(() => null)));
     let m = path.match(/^\/estimate\/(\d+)$/);
     if (m && req.method === "GET") return json(summarizeEstimate((await qb(env, g, `/estimate/${m[1]}`)).Estimate));
     if (path === "/estimate" && req.method === "POST") {
@@ -280,8 +281,7 @@ const APPROVERS_DEFAULT = "connor@midamericameter.com,hayes@midamericameter.com"
 const cut = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001F]/g, " ").trim().slice(0, n);
 const qbAddr = a => a && (a.street1 || a.city) ? { Line1: cut(a.street1, 500), Line2: cut(a.street2, 500) || undefined, City: cut(a.city, 255), CountrySubDivisionCode: cut(a.state, 255), PostalCode: cut(a.zip, 30), Country: "USA" } : undefined;
 async function createCustomer(env, g, user, b) {
-  const approvers = String(env.CUSTOMER_APPROVERS || APPROVERS_DEFAULT).toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
-  if (!approvers.includes(user.email)) return [{ error: "Only Connor or Hayes can approve new customers." }, 403];
+  if (!isApprover(env, user)) return [{ error: "Only Connor or Hayes can approve new customers." }, 403];
   if (!b || typeof b !== "object") return [{ error: "Nothing to add." }, 400];
   const name = cut(b.name, 100).replace(/:/g, " ").replace(/\s+/g, " ");
   if (!name) return [{ error: "Enter the customer's name." }, 400];
@@ -305,5 +305,57 @@ async function createCustomer(env, g, user, b) {
   }
   const j = await qb(env, g, "/customer", { method: "POST", json: c });
   console.log(JSON.stringify({ qbo: "customer-created", id: j.Customer.Id, by: user.email }));
-  return [{ ok: true, customer: mapCustomer(j.Customer), termNote }, 200];
+  const att = await attachDocs(env, g, j.Customer.Id, b);
+  return [{ ok: true, customer: mapCustomer(j.Customer), termNote, ...att }, 200];
+}
+const isApprover = (env, user) => String(env.CUSTOMER_APPROVERS || APPROVERS_DEFAULT).toLowerCase().split(",").map(x => x.trim()).includes(user.email);
+async function attachToExisting(env, g, user, b) {
+  if (!isApprover(env, user)) return [{ error: "Only Connor or Hayes can approve new customers." }, 403];
+  const cust = b && await findCustomer(env, g, cut(b.name, 100));
+  if (!cust) return [{ error: `“${b && b.name}” isn't a customer in QuickBooks.` }, 404];
+  return [{ ok: true, ...await attachDocs(env, g, cust.Id, b) }, 200];
+}
+
+/* ---------- attachments on the customer record (QuickBooks "Attachments") ---------- */
+const QB_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]); // QuickBooks doesn't accept HEIC
+async function attachDocs(env, g, customerId, b) {
+  const attached = [], skipped = [];
+  const files = [];
+  if (b.formPdf && typeof b.formPdf === "string" && b.formPdf.length < 8_000_000) {
+    try { files.push({ name: cut(b.formName || "New customer form.pdf", 100), type: "application/pdf", bytes: unb64(b.formPdf) }); } catch (e) { skipped.push({ name: "New customer form", why: "couldn't be read" }); }
+  }
+  let certs = [];
+  if (b.requestId) { try { certs = await g.requestCerts(b.requestId); } catch (e) { skipped.push({ name: "Certificates", why: "couldn't be read from SharePoint" }); } }
+  for (const f of certs) {
+    if (!QB_TYPES.has(f.type)) { skipped.push({ name: f.name, why: "QuickBooks doesn't accept this file type; it's in SharePoint with the request" }); continue; }
+    try { files.push({ name: f.name, type: f.type, bytes: await g.download(f.path) }); } catch (e) { skipped.push({ name: f.name, why: "couldn't be read from SharePoint" }); }
+  }
+  for (const f of files) {
+    try { await qbUpload(env, g, customerId, f); attached.push(f.name); }
+    catch (e) { skipped.push({ name: f.name, why: e.message || "QuickBooks didn't accept it" }); }
+  }
+  return { attached, skipped };
+}
+async function qbUpload(env, g, customerId, f, retried) {
+  const c = await getConn(env, g, false, !!retried);
+  if (!c) throw new Error("QuickBooks isn't connected.");
+  const boundary = "mta" + b64url(crypto.getRandomValues(new Uint8Array(12)));
+  const meta = JSON.stringify({ AttachableRef: [{ EntityRef: { type: "Customer", value: String(customerId) } }], FileName: f.name, ContentType: f.type });
+  const safe = f.name.replace(/"/g, "");
+  const head = enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file_metadata_01"\r\nContent-Type: application/json\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file_content_01"; filename="${safe}"\r\nContent-Type: ${f.type}\r\n\r\n`);
+  const tail = enc.encode(`\r\n--${boundary}--\r\n`);
+  const body = new Uint8Array(head.length + f.bytes.length + tail.length);
+  body.set(head, 0); body.set(f.bytes, head.length); body.set(tail, head.length + f.bytes.length);
+  const r = await fetch(`${apiBase(env)}/v3/company/${c.realmId}/upload?minorversion=${MINOR}`, {
+    method: "POST", headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/json", "Content-Type": `multipart/form-data; boundary=${boundary}` }, body,
+  });
+  if (r.status === 401 && !retried) return qbUpload(env, g, customerId, f, true);
+  const j = await r.json().catch(() => ({}));
+  const fault = j.Fault || (j.AttachableResponse && j.AttachableResponse[0] && j.AttachableResponse[0].Fault);
+  if (!r.ok || fault) {
+    const e0 = fault && fault.Error && fault.Error[0];
+    console.error(JSON.stringify({ qbo: "upload", status: r.status, message: e0 && (e0.Detail || e0.Message), intuit_tid: r.headers.get("intuit_tid") || "" }));
+    throw new Error(e0 ? (e0.Detail || e0.Message) : "QuickBooks error " + r.status);
+  }
+  return j;
 }

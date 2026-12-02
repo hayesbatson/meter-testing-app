@@ -1366,7 +1366,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.21.0";
+const APP_VERSION="1.21.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2352,7 +2352,8 @@ function reqNewCustPanel(r){const s=r.submission,nc=s.newCust;const a=r.custAppr
       <div class="grid g3"><div><div class="note">Bank reference</div>${esc(nc.bank&&nc.bank.name)}<br>${esc(nc.bank&&nc.bank.contact)}${nc.bank&&nc.bank.contact?"<br>":""}${esc(nc.bank&&nc.bank.phone)}</div>
         <div><div class="note">Authorized signer</div>${esc(nc.signer&&nc.signer.name)}${nc.signer&&nc.signer.title?", "+esc(nc.signer.title):""}<br><span class="note">${nc.authorized?"Confirmed they're authorized to apply and that we may contact references.":"Didn't confirm authorization."}</span></div></div>`:""}
     <div><div class="note" style="margin-bottom:4px">Checks</div>${checks.map(c=>`<div class="callout ${c.lvl==="bad"?"warn":c.lvl==="ok"?"info":c.lvl==="warn"?"warn":"info"}" style="margin:4px 0;${c.lvl==="bad"?"border-color:var(--fail);color:var(--fail)":""}">${c.text}</div>`).join("")}</div>
-    ${a?`<div class="note">${a.action==="created"?`Added to QuickBooks as <b>${esc(a.name)}</b>${a.terms==="net30"?" with Net 30 terms":""}`:`Matched to the existing QuickBooks customer <b>${esc(a.name)}</b>`} by ${esc(a.by)} on ${fmtDay(a.at)}.${a.termNote?" "+esc(a.termNote):""}</div>`:reqApproveBox(r,checks)}
+    ${a?`<div class="note">${a.action==="created"?`Added to QuickBooks as <b>${esc(a.name)}</b>${a.terms==="net30"?" with Net 30 terms":""}`:`Matched to the existing QuickBooks customer <b>${esc(a.name)}</b>`} by ${esc(a.by)} on ${fmtDay(a.at)}.${a.termNote?" "+esc(a.termNote):""}
+      ${(a.attached||[]).length?`<br>Attached in QuickBooks: ${a.attached.map(esc).join(", ")}.`:""}${(a.skipped||[]).length?`<br><span style="color:var(--fail)">Not attached: ${a.skipped.map(x=>`${esc(x.name)} (${esc(x.why)})`).join("; ")}.</span>`:""}${a.attachError?`<br><span style="color:var(--fail)">Documents weren't attached: ${esc(a.attachError)}</span>`:""}</div>`:reqApproveBox(r,checks)}
   </div></div>`}
 function reqApproveBox(r,checks){const s=r.submission||{},nc=s.newCust||{};
   if(r.status!=="submitted")return "";
@@ -2364,28 +2365,68 @@ function reqApproveBox(r,checks){const s=r.submission||{},nc=s.newCust||{};
     ${A.mode==="new"?`<label class="f">Customer name in QuickBooks<input id="rqa-name" data-rqa="name" value="${esc(A.name)}"></label>
       ${nc.net30?`<label class="f">Payment terms<select id="rqa-terms" data-rqa="terms"><option value="" ${A.terms?"":"selected"}>Leave as is (credit card) for now</option><option value="net30" ${A.terms==="net30"?"selected":""}>Net 30 (references checked)</option></select></label>`:""}`
       :`<label class="f">Existing customer<input id="rqa-existing" data-rqa="existing" data-ac="clients" autocomplete="off" value="${esc(A.existing)}" placeholder="Type to search QuickBooks customers"></label>`}</div>
-    <div class="note">${A.mode==="new"?`Adds the customer to QuickBooks with the billing contact, invoice email, addresses${nc.taxExempt?", resale number":""} and a note with the details above. Then you can create the job.`:"Uses the existing QuickBooks customer for this request and its job; nothing is added to QuickBooks."} To turn the request down, use <b>Cancel request</b> above.</div>
+    <div class="note">${A.mode==="new"?`Adds the customer to QuickBooks with the billing contact, invoice email, addresses${nc.taxExempt?", resale number":""} and a note with the details above, and attaches a PDF of their new-customer form${(nc.certs||[]).length?" and their certificate":""} to the customer's Attachments. Then you can create the job.`:`Uses the existing QuickBooks customer for this request and its job, and attaches the new-customer form PDF${(nc.certs||[]).length?" and certificate":""} to that customer's Attachments.`} To turn the request down, use <b>Cancel request</b> above.</div>
     <div class="row"><button class="btn primary" data-act="req-approve">${A.mode==="new"?"Approve and add to QuickBooks":"Approve with this customer"}</button></div></div>`}
+/* the customer's new-account details as a PDF (attached to the QuickBooks customer and saved with the request) */
+function newCustPdf(r,ap){const s=r.submission||{},nc=s.newCust||{};
+  if(!window.jspdf)return null;const doc=new window.jspdf.jsPDF({unit:"pt",format:"letter"});
+  const L=54,R=558,W=R-L;let y=56;
+  const B=z=>{doc.setFont("helvetica","bold");doc.setFontSize(z)},N=z=>{doc.setFont("helvetica","normal");doc.setFontSize(z)};
+  const room=h=>{if(y+h>740){doc.addPage();y=56}};
+  const lw=230,lh=lw*LOGO_RATIO;try{doc.addImage(LOGO,"JPEG",L-6,y-22,lw,lh)}catch(e){B(15);doc.text(CO.name,L,y)}
+  B(9.5);doc.text(CO.name,R,y-8,{align:"right"});N(9.5);[CO.street,CO.city,CO.phone].forEach((t,i)=>doc.text(t,R,y+4+i*12,{align:"right"}));
+  y+=lh+6;B(17);doc.text("New Customer Account",306,y,{align:"center"});
+  y+=16;N(9.5);doc.setTextColor(90);doc.text(`Submitted online with customer request ${reqRef(r)} on ${r.submittedAt?fmtDay(r.submittedAt)+" "+fmtTime(r.submittedAt):""}`,306,y,{align:"center"});doc.setTextColor(0);
+  const sec=t=>{room(40);y+=22;B(11.5);doc.text(t,L,y);doc.setDrawColor(150);doc.line(L,y+4,R,y+4);y+=17};
+  const kv=(k,v)=>{const lines=doc.splitTextToSize(String(v==null||v===""?"—":v),W-130);room(lines.length*13+2);N(10);doc.setTextColor(80);doc.text(k,L,y);doc.setTextColor(0);doc.text(lines,L+130,y);y+=lines.length*13+2};
+  const ad=a=>reqAddrText(a)||"";
+  sec("Company");kv("Company",s.company);kv("Contact",[s.contact,s.phone,s.email].filter(Boolean).join(", "));if(s.po)kv("PO #",s.po);
+  kv("Industry",nc.industry==="Other"?nc.industryOther||"Other":nc.industry);
+  sec("Addresses");kv("Return meters to",ad(s.shipTo));kv("Bill to",ad(s.billTo)||"Same as return address");
+  sec("Billing");kv("Accounts payable",nc.apName);kv("Email for invoices",nc.apEmail);kv("AP phone",nc.apPhone);
+  sec("Sales tax");kv("Tax status",nc.taxExempt?"Tax-exempt / buying for resale":"Taxable");if(nc.taxExempt){kv("Exempt / resale #",nc.exemptNo);kv("Certificate",(nc.certs||[]).map(f=>f.name).join("\n")||"Not uploaded")}
+  sec("Payment terms");kv("Requested",nc.net30?"Net 30 (credit application below)":"Credit card (3% card fee)");
+  if(nc.net30){(nc.refs||[]).forEach((x,i)=>kv(`Trade reference ${i+1}`,[x.company,x.contact,x.phone,x.email].filter(Boolean).join("\n")));
+    kv("Bank reference",[nc.bank&&nc.bank.name,nc.bank&&nc.bank.contact,nc.bank&&nc.bank.phone].filter(Boolean).join("\n"));
+    kv("Authorized signer",[nc.signer&&nc.signer.name,nc.signer&&nc.signer.title].filter(Boolean).join(", "));
+    kv("Authorization",nc.authorized?"Confirmed online: authorized to apply for credit for this company, and Mid America Meter may contact these references.":"Not confirmed")}
+  if(ap){sec("Mid America Meter use");kv("Approved by",`${ap.by} on ${fmtDay(ap.at)}`);kv("QuickBooks customer",ap.name);if(nc.net30)kv("Terms set",ap.terms==="net30"?"Net 30":"Not yet (credit card)")}
+  return doc}
+const pdfB64=doc=>doc.output("datauristring").split(",")[1];
+/* builds the form PDF, keeps a copy with the request in SharePoint, and returns what the service attaches in QuickBooks */
+function reqFormPayload(r,ap){const doc=newCustPdf(r,ap);if(!doc)return {noPdf:true};const formName=`New customer form ${reqRef(r)}.pdf`;
+  Store.putFile(`requests/${reqRef(r)}/${formName}`,doc.output("blob")).catch(()=>{});
+  return {formPdf:pdfB64(doc),formName}}
+async function reqAttach(r,ap,call){
+  try{const j=await call();const sk=[...(ap.noPdf?[{name:"New customer form",why:"the PDF tool didn't load; reload the app"}]:[]),...(j.skipped||[])];const a2={...ap};delete a2.noPdf;
+    await saveReq(r,{custApproval:{...a2,attached:j.attached||[],skipped:sk}});
+    toast(`${(j.attached||[]).length} document${(j.attached||[]).length===1?"":"s"} attached to ${ap.name} in QuickBooks${(j.skipped||[]).length?`; ${j.skipped.length} not attached (see the request)`:""}`)}
+  catch(e){try{await saveReq(r,{custApproval:{...ap,attachError:e.message}})}catch(x){}toast("Approved, but the documents couldn't be attached in QuickBooks: "+e.message)}
+  render()}
 async function reqApprove(r,btn){const A=reqAppr;if(!A||A.id!==r.id)return;const s=r.submission||{},nc=s.newCust||{};const by=S.myTech||(account&&account.name)||userName();
   if(!custApprover()){toast("Only Connor or Hayes can approve new customers.");return}
   let fresh=r;try{fresh={...await Store.get("requests",r.id),id:r.id}}catch(e){}
   if(fresh.custApproval){toast("This customer was already approved.");render();return}
   if(A.mode==="existing"){const c=qboFor(A.existing);if(!c){toast("Pick a customer from the QuickBooks list.");const f=$("#rqa-existing");if(f)f.focus();return}
-    try{await saveReq(fresh,{customer:c.name,custApproval:{action:"linked",name:c.name,at:Date.now(),by}});reqAppr=null;toast(`Approved: this request now uses ${c.name}`)}catch(e){toast("Couldn't save: "+e.message)}render();return}
+    const ap={action:"linked",name:c.name,at:Date.now(),by};
+    try{await saveReq(fresh,{customer:c.name,custApproval:ap});reqAppr=null;toast(`Approved: this request now uses ${c.name}. Attaching the documents in QuickBooks…`)}catch(e){toast("Couldn't save: "+e.message);render();return}
+    render();if(r.submission&&r.submission.newCust){const f=reqFormPayload(fresh,ap);reqAttach(fresh,{...ap,noPdf:!!f.noPdf},()=>qbCall("/customer/attach",{method:"POST",json:{name:c.name,requestId:r.id,formPdf:f.formPdf,formName:f.formName}}))}return}
   const name=String(A.name||"").trim();if(!name){toast("Enter the customer's name.");return}
   if(qboFor(name)){toast(`“${name}” is already in QuickBooks. Choose “It's an existing customer”.`);return}
   if(!confirmClick(btn,"Click again to add to QuickBooks"))return;
   btn.disabled=true;btn.textContent="Adding…";
+  const ap0={action:"created",name,terms:A.terms,at:Date.now(),by};const form=nc&&Object.keys(nc).length?reqFormPayload(fresh,ap0):{};
   const notes=[`Added from Meter Testing App request ${reqRef(r)} on ${fmtDay(Date.now())}, approved by ${by}.`,
     `Contact: ${[s.contact,s.phone,s.email].filter(Boolean).join(", ")}`,
     nc.apName||nc.apEmail?`Accounts payable: ${[nc.apName,nc.apPhone,nc.apEmail].filter(Boolean).join(", ")}`:"",
     nc.industry?`Industry: ${nc.industry==="Other"?nc.industryOther||"Other":nc.industry}`:"",
     nc.taxExempt?`Tax-exempt / resale #: ${nc.exemptNo}${(nc.certs||[]).length?" (certificate in the Meter Testing App SharePoint site)":" (no certificate received yet)"}`:"",
     nc.net30?`Applied for net 30${A.terms==="net30"?"; approved":"; not approved yet"}.`:"Pays by credit card."].filter(Boolean).join("\n");
-  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:s.company||name,contact:nc.apName||s.contact,email:nc.apEmail||s.email,phone:nc.apPhone||s.phone,bill:s.billTo||s.shipTo,ship:s.shipTo,resaleNum:nc.taxExempt?nc.exemptNo:"",notes,terms:A.terms}});
+  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:s.company||name,contact:nc.apName||s.contact,email:nc.apEmail||s.email,phone:nc.apPhone||s.phone,bill:s.billTo||s.shipTo,ship:s.shipTo,resaleNum:nc.taxExempt?nc.exemptNo:"",notes,terms:A.terms,requestId:r.id,...form}});
     const cn=j.customer&&j.customer.name||name;
-    await saveReq(fresh,{customer:cn,custApproval:{action:"created",name:cn,qboId:j.customer&&j.customer.id,terms:A.terms,termNote:j.termNote||"",at:Date.now(),by}});
-    reqAppr=null;toast(`${cn} added to QuickBooks${j.termNote?". "+j.termNote:""}`);
+    const sk=[...(form.noPdf?[{name:"New customer form",why:"the PDF tool didn't load; reload the app"}]:[]),...(j.skipped||[])];
+    await saveReq(fresh,{customer:cn,custApproval:{...ap0,name:cn,qboId:j.customer&&j.customer.id,termNote:j.termNote||"",attached:j.attached||[],skipped:sk}});
+    reqAppr=null;toast(`${cn} added to QuickBooks${(j.attached||[]).length?` with ${j.attached.length} attachment${j.attached.length>1?"s":""}`:""}${sk.length?`; ${sk.length} file${sk.length>1?"s":""} not attached (see the request)`:""}${j.termNote?". "+j.termNote:""}`);
     syncQbCustomers(false).then(softRender).catch(()=>{});
   }catch(e){btn.disabled=false;btn.textContent="Approve and add to QuickBooks";toast("Couldn't add the customer: "+e.message)}
   render()}
