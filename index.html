@@ -299,16 +299,19 @@ const DEFAULT_LIMITS={
   Turbine:L3(98.5,101.5), Propeller:L3(98,102),
   Compound:{max:[98.5,101.5],int:[90,103],min:[95,101]},
   Electromagnetic:L3(98.5,101.5), Ultrasonic:L3(98.5,101.5)};
-/* Suggested test flow rates (GPM) from AWWA M6 (5th ed.) Table 5-3, by meter type and inlet size: [maximum, intermediate, minimum].
-   Turbine = Class II in-line; turbine and propeller list two rates (high and low), compound lists only the maximum (the rest vary by manufacturer).
-   Techs can type over any of them. Electromagnetic and ultrasonic aren't in M6 Table 5-3. */
+/* Suggested test flow rates (GPM) by meter type and inlet size: [maximum, intermediate, minimum].
+   From "MAM accuracy limits and flow rates.xlsx" (Connor, Dec 2, 2026): AWWA M6 (5th ed.) Table 5-3 where M6 has them;
+   MAM's own rates where M6 doesn't (turbine/propeller intermediate, compound intermediate and minimum, electromagnetic, ultrasonic).
+   Turbine = Class II in-line; for turbine and propeller M6's low rate is the Minimum. Techs can type over any of them. */
 const M6FLOW={
   Displacement:{0.5:[8,2,0.25],0.625:[15,2,0.25],0.75:[25,3,0.5],1:[40,4,0.75],1.5:[50,8,1.5],2:[100,15,2]},
   "Multi-jet":{0.625:[15,1,0.25],0.75:[25,2,0.5],1:[35,3,0.75],1.5:[70,5,1.5],2:[100,8,2]},
   Singlejet:{0.625:[15,2,0.25],0.75:[25,3,0.5],1:[40,4,0.75],1.5:[50,8,0.5],2:[100,15,0.5],3:[160,20,0.5],4:[250,40,0.75],6:[500,60,1.5]},
-  Turbine:{1.5:[100,null,4],2:[160,null,4],3:[350,null,8],4:[630,null,15],6:[1400,null,30],8:[2400,null,50],10:[3800,null,75],12:[5000,null,120]},
-  Propeller:{2:[100,null,35],3:[250,null,40],4:[500,null,50],6:[1200,null,90],8:[1500,null,100],10:[2000,null,125],12:[2800,null,150]},
-  Compound:{2:[160,null,null],3:[320,null,null],4:[500,null,null],6:[1000,null,null],8:[1600,null,null],10:[2300,null,null]}};
+  Turbine:{1.5:[100,25,4],2:[160,50,4],3:[350,100,8],4:[630,150,15],6:[1400,300,30],8:[2400,450,50],10:[3800,550,75],12:[5000,700,120]},
+  Propeller:{2:[100,75,35],3:[250,100,40],4:[500,250,50],6:[1200,300,90],8:[1500,500,100],10:[2000,500,125],12:[2800,500,150]},
+  Compound:{2:[160,50,5],3:[320,100,10],4:[500,150,15],6:[1000,250,25],8:[1600,450,40],10:[2300,500,75]},
+  Electromagnetic:{0.625:[15,0.4,0.2],0.75:[25,1,0.5],1:[40,1.5,0.75],1.5:[60,4,2],2:[100,5,2.5],3:[200,15,7.5],4:[400,20,10],6:[800,40,20],8:[1000,80,40],10:[1000,150,75],12:[1000,250,90]},
+  Ultrasonic:{0.625:[15,0.4,0.2],0.75:[25,1,0.5],1:[40,1.5,0.75],1.5:[60,4,2],2:[100,5,2.5],3:[200,15,7.5],4:[400,20,10],6:[800,40,20],8:[1000,80,40],10:[1000,150,75],12:[1000,250,90]}};
 function flowSug(m){if(!m||m.custom)return null;const t=M6FLOW[m.type];if(!t)return null;const k=sizeKey(m.size);if(!k)return null;return t[parseFloat(k.split("x")[0])]||null}
 /* fill blank flow boxes with the suggestion; boxes still holding the previous suggestion follow a size/type change; typed values are left alone */
 function applyFlowSug(m){const sug=flowSug(m),prev=m.gpmSug||[];let changed=false;
@@ -580,8 +583,8 @@ function viewMeter(id){
   const pts=points(m);
   const testRows=which=>pts.map((pt,i)=>{const t=(m[which]||[])[i]||{};
     const sug=i<3?flowSug(m):null,sv=sug&&sug[i]!=null?sug[i]:null;
-    const cell=(k)=>`<td><input id="f-${which}-${i}-${k}" data-f="${which}.${i}.${k}" value="${esc(t[k]??"")}" inputmode="decimal" class="num mono" ${k==="gpm"&&sv!=null?`placeholder="${sv}" title="AWWA M6 suggests ${sv} GPM"`:""}></td>`;
-    return `<tr><td class="rate"><b id="lbl-${which}-${i}">${esc(pt.label)}</b>${pt.internal?'<span class="chip none" style="margin-left:4px">internal only</span>':""}<span id="rng-${which}-${i}">${rangeTxt(pt.lim)}</span>${sv!=null?`<span class="note" style="display:block">AWWA: ${sv.toLocaleString()} GPM</span>`:""}</td>${cell("gpm")}
+    const cell=(k)=>`<td><input id="f-${which}-${i}-${k}" data-f="${which}.${i}.${k}" value="${esc(t[k]??"")}" inputmode="decimal" class="num mono" ${k==="gpm"&&sv!=null?`placeholder="${sv}" title="Suggested ${sv} GPM"`:""}></td>`;
+    return `<tr><td class="rate"><b id="lbl-${which}-${i}">${esc(pt.label)}</b>${pt.internal?'<span class="chip none" style="margin-left:4px">internal only</span>':""}<span id="rng-${which}-${i}">${rangeTxt(pt.lim)}</span>${sv!=null?`<span class="note" style="display:block">Suggested: ${sv.toLocaleString()} GPM</span>`:""}</td>${cell("gpm")}
       ${!m.pctDirect?(isDual(m)?cell("ls")+cell("le")+cell("hs")+cell("he"):cell("start")+cell("end"))
         +(rigMode(m)?cell("rs")+cell("re")+`<td><input id="f-${which}-${i}-vcalc" readonly class="num mono" data-vcalc="${which}-${i}" tabindex="-1" aria-label="Test volume"></td>`:cell("vol"))
         +`<td><input id="f-${which}-${i}-calc" readonly class="num mono" data-calc="${which}-${i}" tabindex="-1"></td>`:cell("pct")}
@@ -1362,7 +1365,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.19.1";
+const APP_VERSION="1.19.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
