@@ -249,6 +249,22 @@ export async function handleQbo(req, env, g, url, json) {
       else if (name) { const c = await findCustomer(env, g, name); if (c) rows = await queryAll(env, g, `select * from Estimate where CustomerRef = '${qstr(c.Id)}'`); }
       return json({ estimates: rows.map(summarizeEstimate) });
     }
+    let am = path.match(/^\/estimate\/(\d+)\/attach$/);
+    if (am && req.method === "POST") {
+      const b = await req.json().catch(() => null);
+      if (!b || !QB_TYPES.has(b.type) || typeof b.data !== "string" || b.data.length > 14_000_000) return json({ error: "Attach a PDF or a JPG/PNG picture up to 10 MB." }, 400);
+      await qbUpload(env, g, "Estimate", am[1], { name: cut(b.name || "PO", 100), type: b.type, bytes: unb64(b.data) });
+      return json({ ok: true });
+    }
+    let sm = path.match(/^\/estimate\/(\d+)\/status$/);
+    if (sm && req.method === "POST") {
+      const b = await req.json().catch(() => null);
+      const st = b && ["Pending", "Accepted", "Closed", "Rejected"].find(x => x === b.status);
+      if (!st) return json({ error: "Unknown status." }, 400);
+      const cur = (await qb(env, g, `/estimate/${sm[1]}`)).Estimate;
+      const j = await qb(env, g, "/estimate", { method: "POST", json: { Id: cur.Id, SyncToken: cur.SyncToken, sparse: true, TxnStatus: st } });
+      return json(summarizeEstimate(j.Estimate));
+    }
     let pm = path.match(/^\/estimate\/(\d+)\/pdf$/);
     if (pm && req.method === "GET") return json(await estimatePdf(env, g, pm[1]));
     let m = path.match(/^\/estimate\/(\d+)$/);
@@ -269,16 +285,17 @@ export async function handleQbo(req, env, g, url, json) {
         return { DetailType: "SalesItemLineDetail", Amount: Math.round(qty * p * 100) / 100, Description: String(l.desc || "").slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: p, TaxCodeRef: { value: "NON" } } };
       });
       const note = String(b.memo || "").slice(0, 4000);
+      const poSet = b.po ? await poFields(env, g, String(b.po)) : {};
       if (b.id) {
         const cur = (await qb(env, g, `/estimate/${encodeURIComponent(b.id)}`)).Estimate;
         if (b.syncToken != null && String(cur.SyncToken) !== String(b.syncToken) && !b.force) return json({ changed: true, current: summarizeEstimate(cur) }, 409);
-        const j = await qb(env, g, "/estimate", { method: "POST", json: { Id: cur.Id, SyncToken: cur.SyncToken, sparse: true, CustomerRef: { value: cust.Id }, Line, PrivateNote: note } });
+        const j = await qb(env, g, "/estimate", { method: "POST", json: { Id: cur.Id, SyncToken: cur.SyncToken, sparse: true, CustomerRef: { value: cust.Id }, Line, PrivateNote: note, ...poSet } });
         return json(summarizeEstimate(j.Estimate));
       }
       // MAM numbers estimates itself: use the highest numeric estimate number so far + 1
       const recent = await qb(env, g, "/query?query=" + encodeURIComponent("select DocNumber from Estimate orderby MetaData.CreateTime desc STARTPOSITION 1 MAXRESULTS 1000"));
       const nums = ((recent.QueryResponse || {}).Estimate || []).map(e => String(e.DocNumber || "").trim()).filter(d => /^\d{1,12}$/.test(d)).map(Number);
-      const est = { CustomerRef: { value: cust.Id }, Line, PrivateNote: note };
+      const est = { CustomerRef: { value: cust.Id }, Line, PrivateNote: note, ...poSet };
       if (nums.length) est.DocNumber = String(Math.max(...nums) + 1);
       const j = await qb(env, g, "/estimate", { method: "POST", json: est });
       return json(summarizeEstimate(j.Estimate));
@@ -344,16 +361,16 @@ async function attachDocs(env, g, customerId, b) {
     try { files.push({ name: f.name, type: f.type, bytes: await g.download(f.path) }); } catch (e) { skipped.push({ name: f.name, why: "couldn't be read from SharePoint" }); }
   }
   for (const f of files) {
-    try { await qbUpload(env, g, customerId, f); attached.push(f.name); }
+    try { await qbUpload(env, g, "Customer", customerId, f); attached.push(f.name); }
     catch (e) { skipped.push({ name: f.name, why: e.message || "QuickBooks didn't accept it" }); }
   }
   return { attached, skipped };
 }
-async function qbUpload(env, g, customerId, f, retried) {
+async function qbUpload(env, g, entityType, entityId, f, retried) {
   const c = await getConn(env, g, false, !!retried);
   if (!c) throw new Error("QuickBooks isn't connected.");
   const boundary = "mta" + b64url(crypto.getRandomValues(new Uint8Array(12)));
-  const meta = JSON.stringify({ AttachableRef: [{ EntityRef: { type: "Customer", value: String(customerId) } }], FileName: f.name, ContentType: f.type });
+  const meta = JSON.stringify({ AttachableRef: [{ EntityRef: { type: entityType, value: String(entityId) } }], FileName: f.name, ContentType: f.type });
   const safe = f.name.replace(/"/g, "");
   const head = enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="file_metadata_01"\r\nContent-Type: application/json\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file_content_01"; filename="${safe}"\r\nContent-Type: ${f.type}\r\n\r\n`);
   const tail = enc.encode(`\r\n--${boundary}--\r\n`);
@@ -362,7 +379,7 @@ async function qbUpload(env, g, customerId, f, retried) {
   const r = await fetch(`${apiBase(env)}/v3/company/${c.realmId}/upload?minorversion=${MINOR}`, {
     method: "POST", headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/json", "Content-Type": `multipart/form-data; boundary=${boundary}` }, body,
   });
-  if (r.status === 401 && !retried) return qbUpload(env, g, customerId, f, true);
+  if (r.status === 401 && !retried) return qbUpload(env, g, entityType, entityId, f, true);
   const j = await r.json().catch(() => ({}));
   const fault = j.Fault || (j.AttachableResponse && j.AttachableResponse[0] && j.AttachableResponse[0].Fault);
   if (!r.ok || fault) {
@@ -382,4 +399,25 @@ async function estimatePdf(env, g, id, retried) {
   if (r.status === 401 && !retried) return estimatePdf(env, g, id, true);
   if (!r.ok) { const e = new Error("QuickBooks couldn't make the estimate PDF (" + r.status + ")"); e.status = 502; throw e; }
   return { pdf: b64big(new Uint8Array(await r.arrayBuffer())) };
+}
+
+/* QuickBooks sales-form custom fields (Account and Settings › Sales › Custom fields): find the one named like "PO Number" */
+let poDef = { at: 0, def: null };
+async function poFields(env, g, po) {
+  const val = cut(po, 31);
+  if (Date.now() - poDef.at > 3600e3) {
+    poDef = { at: Date.now(), def: null };
+    try {
+      const p = (await qb(env, g, "/preferences")).Preferences || {};
+      const groups = ((p.SalesFormsPrefs || {}).CustomField) || [];
+      const all = groups.flatMap(x => x.CustomField || []);
+      for (const i of [1, 2, 3]) {
+        const name = (all.find(x => x.Name === `SalesFormsPrefs.SalesCustomName${i}`) || {}).StringValue || "";
+        const on = (all.find(x => x.Name === `SalesFormsPrefs.UseSalesCustom${i}`) || {}).BooleanValue;
+        if (on && /^\s*p\.?\s*o\.?\s*(number|no\.?|#)?\s*$/i.test(name)) { poDef.def = { id: String(i), name }; break; }
+      }
+    } catch (e) {}
+  }
+  if (poDef.def) return { CustomField: [{ DefinitionId: poDef.def.id, Name: poDef.def.name, Type: "StringType", StringValue: val }] };
+  return { CustomerMemo: { value: "PO # " + cut(po, 100) } };
 }
