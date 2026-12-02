@@ -1395,14 +1395,15 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.23.0";
+const APP_VERSION="1.23.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const userName=()=>MOCK?"mock.user@midamericameter.com":(account&&(account.username||account.name))||"";
-async function getToken(scopes=SCOPES){
+async function getToken(scopes=SCOPES,silent){
   try{return (await msalApp.acquireTokenSilent({scopes,account})).accessToken}
   catch(e){
+    if(silent){const err=new Error("needs approval");err.code="consent";throw err}
     if(window.msal&&e instanceof msal.InteractionRequiredAuthError){await msalApp.acquireTokenRedirect({scopes,account});await sleep(30000)}
     throw e;
   }
@@ -1410,7 +1411,7 @@ async function getToken(scopes=SCOPES){
 async function gfetch(path,opt={}){
   const url=path.startsWith("https://")?path:"https://graph.microsoft.com/v1.0"+path;
   for(let attempt=0;attempt<6;attempt++){
-    const headers={Authorization:"Bearer "+await getToken(opt.scopes),...(opt.headers||{})};
+    const headers={Authorization:"Bearer "+await getToken(opt.scopes,opt.silent),...(opt.headers||{})};
     let body=opt.body;if(opt.json!==undefined){headers["Content-Type"]="application/json";body=JSON.stringify(opt.json)}
     let r;
     try{r=await fetch(url,{method:opt.method||"GET",headers,body})}
@@ -1492,11 +1493,11 @@ const GraphStore={
   async get(coll,id){const it=await gfetch(`${listItems(coll)}/${id}?$expand=fields($select=Title,Data)`);let d={};try{d=JSON.parse((it.fields&&it.fields.Data)||"{}")}catch(e){}return {...d,id:String(it.id)}},
   async sendMail(m){const rc=a=>a.map(x=>({emailAddress:{address:x}}));
     await gfetch(`/users/${encodeURIComponent(m.from)}/sendMail`,{method:"POST",scopes:MAIL_SCOPES,json:{message:{subject:m.subject,body:{contentType:"Text",content:m.body},toRecipients:rc(m.to),ccRecipients:rc(m.cc),from:{emailAddress:{address:m.from}},attachments:m.attachments},saveToSentItems:true}})},
-  async listInbox(addr,since){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+  async listInbox(addr,since,silent){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
     const sel="id,internetMessageId,subject,from,sender,receivedDateTime,bodyPreview,webLink,inferenceClassification";
     const q=h=>`${base}/mailFolders/inbox/messages?$top=50&$filter=${encodeURIComponent("receivedDateTime ge "+since)}&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=${sel}${h?",internetMessageHeaders":""}`;
-    try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES}))||{}).value||[]}
-    catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES}))||{}).value||[];throw e}},
+    try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[]}
+    catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];throw e}},
   async folderUrl(path){const it=await gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}`);return it.webUrl},
   async putFile(path,blob){return gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}:/content`,{method:"PUT",body:blob,headers:{"Content-Type":blob.type||"application/octet-stream"}})},
   async getFile(path){
@@ -2711,7 +2712,7 @@ function viewDesk(){
     <div class="row spread"><h1>Sales desk</h1><div class="row"><input id="desk-search" type="search" placeholder="Find a customer, contact or SA number" value="${esc(deskSearch)}" style="width:300px"></div></div>
     ${found}
     <div class="note">Every customer call or email starts here: <b>Check for new inquiries</b> picks up customer emails; <b>Enter new inquiry</b> is for phone calls and anything else.</div>
-    ${inboxPanel()}
+    ${(inboxAutoCheck(),inboxPanel())}
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
@@ -2895,12 +2896,14 @@ function inboxGuess(addr){const a=String(addr||"").toLowerCase();const d=mailDom
   let c=QBO.list.find(x=>(x.emails||[]).some(e=>e.toLowerCase()===a));if(c)return {name:c.name,how:"email"};
   if(d&&!FREE_MAIL.has(d)){c=QBO.list.find(x=>(x.emails||[]).some(e=>mailDomain(e)===d));if(c)return {name:c.name,how:"domain"}}
   return null}
-async function inboxCheck(btn){
-  INBOX.state="loading";INBOX.errors=[];if(btn){btn.disabled=true;btn.textContent="Checking…"}render();
+const INBOX_AUTO_MIN=30; // the Sales desk checks by itself when the last check is older than this
+function inboxAutoCheck(){if(!isAdmin()||INBOX.state==="loading"||INBOX.needsConsent)return;if(Date.now()-(INBOX.at||0)<INBOX_AUTO_MIN*60e3)return;setTimeout(()=>{if(route().v==="desk")inboxCheck(null,true)},50)}
+async function inboxCheck(btn,auto){
+  INBOX.state="loading";INBOX.errors=[];INBOX.auto=!!auto;if(btn){btn.disabled=true;btn.textContent="Checking…"}if(!auto)INBOX.needsConsent=false;render();
   const since=new Date(Date.now()-INBOX_DAYS*864e5).toISOString();const boxes=[...inboxBoxes().filter(b=>b.on).map(b=>({addr:b.addr,label:b.label})),{addr:"",label:"Your mailbox"}];
   const byId=new Map();let filtered=0;const handled=inboxHandled();
   for(const b of boxes){
-    try{const list=await Store.listInbox(b.addr,since);
+    try{const list=await Store.listInbox(b.addr,since,auto);
       for(const m of list){const from=((m.from||m.sender||{}).emailAddress)||{};const addr=String(from.address||"").toLowerCase();const key=m.internetMessageId||m.id;
         if(byId.has(key)){byId.get(key).boxes.push(b.label);continue}
         const hdr=(m.internetMessageHeaders||[]).some(h=>/^list-unsubscribe$/i.test(h.name));
@@ -2909,9 +2912,15 @@ async function inboxCheck(btn){
         const text=(m.subject||"")+" "+(m.bodyPreview||"");const guess=inboxGuess(addr);
         byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],subject:m.subject||"(no subject)",preview:String(m.bodyPreview||"").slice(0,220),fromName:from.name||"",from:addr,at:Date.parse(m.receivedDateTime)||0,
           webLink:m.webLink||"",guess,likely:(INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text)})}}
-    catch(e){INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
+    catch(e){if(e.code==="consent"){INBOX.needsConsent=true;INBOX.state="idle";INBOX.errors=[];render();return}
+      INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
   const all=[...byId.values()].filter(x=>!x.skip).sort((a,b)=>b.at-a.at);
   INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render()}
+async function inboxMarkAll(btn){const all=[...INBOX.items,...INBOX.other];if(!all.length)return;
+  if(!confirmClick(btn,`Click again to clear all ${all.length}`))return;
+  const by=S.myTech||(account&&account.name)||userName();const cfg=S.inboxCfg||{handled:{}};const h={...(cfg.handled||{})};
+  all.forEach(m=>{h[m.key]={at:Date.now(),by,action:"reviewed"}});S.inboxCfg={...cfg,handled:h};INBOX.items=[];INBOX.other=[];
+  try{await putConfig("inbox",S.inboxCfg);toast(`${all.length} email${all.length===1?"":"s"} marked as reviewed. Only new emails will show from now on.`)}catch(e){toast("Couldn't save: "+e.message)}render()}
 async function inboxMark(key,action,ref){const by=S.myTech||(account&&account.name)||userName();
   const cfg=S.inboxCfg||{handled:{}};const h={...(cfg.handled||{})};h[key]={at:Date.now(),by,action,ref:ref||""};
   const cut=Date.now()-60*864e5;Object.keys(h).forEach(k=>{if((h[k].at||0)<cut)delete h[k]}); // keep two months
@@ -2923,16 +2932,18 @@ function inboxRow(m){return `<div class="fu"><div class="row spread" style="alig
     <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}</div></div></div>
     <div class="row" style="margin-top:6px"><button class="btn small primary" data-act="ib-start" data-k="${esc(m.key)}">Enter as new inquiry</button><button class="btn small" data-act="ib-skip" data-k="${esc(m.key)}">Not an inquiry</button>${m.webLink?`<a class="btn small" href="${esc(m.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div></div>`}
 function inboxPanel(){const I=INBOX;
-  return `<div class="panel"><div class="hd"><h2>New inquiries ${I.items.length?`<span class="count">${I.items.length}</span>`:""}</h2><div class="row"><button class="btn small" data-act="ib-check" ${I.state==="loading"?"disabled":""}>${I.state==="loading"?"Checking…":"Check for new inquiries"}</button><button class="btn primary small" data-act="inq-start">Enter new inquiry</button></div></div><div class="bd stack" style="gap:8px">
-    ${I.state==="idle"?`<span class="muted">Check the ${esc(inboxBoxes().filter(b=>b.on).map(b=>b.label).join(", "))} mailboxes and yours for customer emails, or enter a phone call with Enter new inquiry.</span>`:""}
+  return `<div class="panel"><div class="hd"><h2>New inquiries ${I.items.length?`<span class="count">${I.items.length}</span>`:""}</h2><div class="row">${I.state==="ready"&&I.items.length+I.other.length>1?`<button class="btn small" data-act="ib-all" title="Clears the list: use after you've looked through it">Mark all as reviewed</button>`:""}<button class="btn small" data-act="ib-check" ${I.state==="loading"?"disabled":""}>${I.state==="loading"?"Checking…":"Check for new inquiries"}</button><button class="btn primary small" data-act="inq-start">Enter new inquiry</button></div></div><div class="bd stack" style="gap:8px">
+    ${I.needsConsent?`<div class="callout info">Click <b>Check for new inquiries</b> once and approve Microsoft's request to read mail. After that the Sales desk checks by itself.</div>`:""}
+    ${I.state==="idle"&&!I.needsConsent?`<span class="muted">Check the ${esc(inboxBoxes().filter(b=>b.on).map(b=>b.label).join(", "))} mailboxes and yours for customer emails, or enter a phone call with Enter new inquiry.</span>`:""}
     ${I.state==="loading"?'<span class="muted">Checking the mailboxes…</span>':""}
     ${I.errors.length?`<div class="callout warn">${I.errors.map(esc).join("<br>")}</div>`:""}
     ${I.state==="ready"?`${I.items.map(inboxRow).join("")||'<span class="muted">No new customer emails.</span>'}
       ${I.other.length?`<details><summary class="note" style="cursor:pointer">${I.other.length} other email${I.other.length===1?"":"s"} that don't look like inquiries</summary><div class="stack" style="gap:8px;margin-top:8px">${I.other.map(inboxRow).join("")}</div></details>`:""}
-      <div class="note">Checked ${fmtTime(I.at)}: Inbox only, last ${INBOX_DAYS} days. ${I.filtered} automated, marketing or internal email${I.filtered===1?"":"s"} left out; junk mail isn't read.</div>`:""}
+      <div class="note">Checked ${fmtTime(I.at)}${I.auto?" automatically":""} (the Sales desk re-checks when you open it after ${INBOX_AUTO_MIN} minutes): Inbox only, last ${INBOX_DAYS} days. ${I.filtered} automated, marketing or internal email${I.filtered===1?"":"s"} left out; junk mail isn't read.</div>`:""}
   </div></div>`}
 async function inboxAction(act,a){
   if(act==="ib-check"){await inboxCheck(a);return true}
+  if(act==="ib-all"){await inboxMarkAll(a);return true}
   const m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);if(!m)return true;
   if(act==="ib-skip"){await inboxMark(m.key,"not an inquiry");toast("Marked not an inquiry");render();return true}
   if(act==="ib-start"){await inboxMark(m.key,"inquiry");inqStart({customer:m.guess?m.guess.name:"",contact:m.fromName,email:m.from,source:{subject:m.subject,from:m.from,at:m.at,webLink:m.webLink,box:m.boxes.join(", ")}});
