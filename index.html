@@ -1154,7 +1154,7 @@ document.addEventListener("click",async e=>{
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
     if(act==="cust-sale"){const n=a.dataset.c,cc=qboFor(n)||{};saleDraft={customer:n,contact:cc.contact||"",email:(cc.emails||[])[0]||"",phone:formatPhone(phoneMain(cc.phone||"")),lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};go("sale-new");return}
     if(act==="desk-jobs"){jobFilter=a.dataset.st;go("jobs");return}
-    if(act==="desk-save-settings"){const dv=num($("#sd-days").value);S.settings.followDays=dv&&dv>0?Math.round(dv):FOLLOW_DAYS_DEFAULT;S.settings.salesEmail=String($("#sd-from").value||"").trim();
+    if(act==="desk-save-settings"){const by={};FOLLOW_TYPES.forEach(([t,,d])=>{const v=num(($("#sd-days-"+t)||{}).value);by[t]=v&&v>0?Math.round(v):d});S.settings.followDaysBy=by;S.settings.salesEmail=String($("#sd-from").value||"").trim();
       try{await putConfig("settings",S.settings);toast("Sales desk settings saved")}catch(err){toast("Couldn't save: "+err.message)}render();return}
     if(act&&act.startsWith("qb-")&&await qbAction(act,a))return;
     if(act==="ob-retry"){obFlush();return}
@@ -1392,7 +1392,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.22.0";
+const APP_VERSION="1.22.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2565,7 +2565,9 @@ async function reqAction(act,a){
    service (a Service Authorization the customer fills in), setup (Customer Setup only, for buyers or field work), sale (a product estimate made in the app).
    Follow-ups: r.follow / o.follow = {next, log:[{at,by,how,text}], stopped:{at,by,why}} on inquiries and jobs. */
 const FOLLOW_DAYS_DEFAULT=3;
-const followDays=()=>Math.max(1,num(S.settings.followDays)||FOLLOW_DAYS_DEFAULT);
+const FOLLOW_TYPES=[["service","Service authorization not filled in",3],["setup","Customer setup not finished",2],["job","Testing/repair estimate not approved",3],["sale","Product estimate not approved",5]];
+const daysFor=t=>{const d=FOLLOW_TYPES.find(x=>x[0]===t);const v=num(((S.settings.followDaysBy||{})[t]));return Math.max(1,Math.round(v||(d?d[2]:FOLLOW_DAYS_DEFAULT)))};
+const followDays=()=>FOLLOW_DAYS_DEFAULT;
 const salesFrom=()=>String(S.settings.salesEmail||"").trim()||emailCfg("shopEmail");
 const reqKind=r=>r&&r.kind==="setup"?"setup":r&&r.kind==="sale"?"sale":"service";
 const KIND_LABEL={service:"Service authorization",setup:"Customer setup",sale:"Product estimate"};
@@ -2589,18 +2591,25 @@ async function loadEstStatuses(force){
   EST.loading=false;softRender()}
 
 /* everything waiting on the customer, with when to follow up */
-function followItems(){const out=[];const span=followDays()*864e5;const now=Date.now();
-  const mk=(src,rec,o)=>{const f=rec.follow||{};const last=Math.max(o.since||0,rec.remindedAt||0,...(f.log||[]).map(x=>x.at||0));return {src,id:rec.id,rec,last,due:f.next||last+span,log:f.log||[],...o}};
+/* one follow-up item from an inquiry or a job (closed ones too, for the Closed list) */
+function fuMake(src,rec,o){const f=rec.follow||{};const ft=o.ft;const last=Math.max(o.since||0,rec.remindedAt||0,...(f.log||[]).map(x=>x.at||0));
+  return {src,id:rec.id,rec,last,due:f.next||last+daysFor(ft)*864e5,log:f.log||[],closed:f.stopped||null,...o}}
+function fuDescribe(src,rec){if(src==="order"){const o=rec;return {ft:"job",type:"estimate",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:(o.qbo&&o.qbo.sentAt)||o.updatedAt||Date.now(),
+    what:`Estimate ${(o.qbo&&o.qbo.docNumber)||o.estimate||""} waiting for approval`,ref:jobName(o),est:o.qbo,sent:true}}
+  const r=rec,k=reqKind(r);if(k==="sale")return {ft:"sale",type:"estimate",customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:(r.qbo&&r.qbo.sentAt)||r.createdAt||Date.now(),
+    what:`Product estimate ${(r.qbo&&r.qbo.docNumber)||""} waiting for approval`,ref:reqRef(r),est:r.qbo,sent:true};
+  return {ft:k,type:k,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.sentAt||r.createdAt||Date.now(),
+    what:k==="setup"?"Customer setup not filled in yet":"Service authorization not filled in yet",ref:reqRef(r),sent:!!r.sentAt}}
+function closedItems(){const out=[];
+  if(REQ.state==="ready")REQ.list.forEach(r=>{if(r.follow&&r.follow.stopped)out.push(fuMake("req",r,fuDescribe("req",r)))});
+  S.orders.forEach(o=>{if(o.follow&&o.follow.stopped)out.push(fuMake("order",o,fuDescribe("order",o)))});
+  return out.sort((a,b)=>(b.closed.at||0)-(a.closed.at||0))}
+function followItems(){const out=[];const now=Date.now();
+  const mk=(src,rec)=>fuMake(src,rec,fuDescribe(src,rec));
   if(REQ.state==="ready")REQ.list.forEach(r=>{const f=r.follow||{};if(f.stopped)return;const k=reqKind(r);
-    if((k==="service"||k==="setup")&&r.status==="sent"&&!(r.expires&&now>r.expires))
-      out.push(mk("req",r,{type:k,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.sentAt||r.createdAt||now,
-        what:k==="setup"?"Customer setup not filled in yet":"Service authorization not filled in yet",ref:reqRef(r),sent:!!r.sentAt}));
-    if(k==="sale"&&r.status==="estimate"&&r.qbo&&!estDone(r.qbo.id))
-      out.push(mk("req",r,{type:"estimate",customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.qbo.sentAt||r.createdAt||now,
-        what:`Product estimate ${r.qbo.docNumber||""} waiting for approval`,ref:reqRef(r),est:r.qbo,sent:true}))});
-  S.orders.forEach(o=>{const f=o.follow||{};if(f.stopped||!o.qbo||!o.qbo.id||jobStatus(o)!=="Waiting for approval"||estDone(o.qbo.id))return;
-    out.push(mk("order",o,{type:"estimate",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:o.qbo.sentAt||o.updatedAt||now,
-      what:`Estimate ${o.qbo.docNumber||o.estimate||""} waiting for approval`,ref:jobName(o),est:o.qbo,sent:true}))});
+    if((k==="service"||k==="setup")&&r.status==="sent"&&!(r.expires&&now>r.expires))out.push(mk("req",r));
+    if(k==="sale"&&r.status==="estimate"&&r.qbo&&!estDone(r.qbo.id))out.push(mk("req",r))});
+  S.orders.forEach(o=>{const f=o.follow||{};if(f.stopped||!o.qbo||!o.qbo.id||jobStatus(o)!=="Waiting for approval"||estDone(o.qbo.id))return;out.push(mk("order",o))});
   return out.sort((a,b)=>a.due-b.due)}
 const fuKey=i=>i.src+":"+i.id;
 const fuFind=k=>followItems().find(i=>fuKey(i)===k);
@@ -2627,26 +2636,31 @@ function fuRow(i){const now=Date.now();const late=i.due<now-864e5;const k=fuKey(
       <div class="note">${esc(i.contact||"")}${i.phone?` · <a href="tel:${esc(String(i.phone).replace(/[^\d+x]/g,""))}">${esc(i.phone)}</a>`:""}${i.email?" · "+esc(i.email):""}</div>
       <div class="note">${i.type==="estimate"?"Estimate sent":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
     <div class="row" style="flex-wrap:nowrap"><span class="jstat ${i.due<=endOfToday()?"warn":"info"}">${i.due<=endOfToday()?(late?"Overdue":"Due today"):"Due "+fmtDay(i.due)}</span></div></div>
-    <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Stop following up</button>
+    <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Close</button>
       ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${i.est&&i.est.id?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
     ${open?fuBoxHtml(i):""}</div>`}
 function fuBoxHtml(i){const b=fuBox;
   if(b.mode==="email")return `<div class="stack fu-box"><div class="grid g2"><label class="f">To<input id="fu-to" data-fu="to" value="${esc(b.to)}"></label><label class="f">Subject<input id="fu-subject" data-fu="subject" value="${esc(b.subject)}"></label></div>
     <label class="f">Message<textarea id="fu-body" data-fu="body" rows="9">${esc(b.body)}</textarea></label>
     ${b.attachable?`<label class="toggle"><input type="checkbox" id="fu-attach" data-fu="attach" ${b.attach?"checked":""}> Attach the estimate PDF from QuickBooks</label>`:""}
+    <label class="f" style="max-width:240px">Follow up again on <span class="note">(${b.days||""} days)</span><input type="date" id="fu-date" data-fu="date" value="${esc(b.date||"")}"></label>
     <div class="row"><button class="btn primary" data-act="fu-send">Send from ${esc(salesFrom())}</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
   if(b.mode==="call")return `<div class="stack fu-box"><label class="f">What happened? <span class="note">e.g. left a voicemail, they'll send it Friday</span><textarea id="fu-note" data-fu="note" rows="3">${esc(b.note)}</textarea></label>
-    <label class="f" style="max-width:220px">Follow up again on<input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
+    <label class="f" style="max-width:240px">Follow up again on <span class="note">(${b.days||""} days)</span><input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
     <div class="row"><button class="btn primary" data-act="fu-call">Save</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
   if(b.mode==="snooze")return `<div class="stack fu-box"><label class="f" style="max-width:220px">Follow up on<input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
     <div class="row"><button class="btn primary" data-act="fu-snooze">Snooze</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
-  return `<div class="stack fu-box"><label class="f">Why stop? <span class="note">e.g. went with someone else, not sending meters after all</span><input id="fu-why" data-fu="why" value="${esc(b.why)}"></label>
-    <div class="note">${i.type==="estimate"?"The estimate stays in QuickBooks as it is.":"The link keeps working. To turn it off, open it and choose Cancel."}</div>
-    <div class="row"><button class="btn primary" data-act="fu-stop">Stop following up</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`}
+  return `<div class="stack fu-box"><label class="f">Why close it? <span class="note">optional, e.g. went with someone else, not sending meters after all</span><input id="fu-why" data-fu="why" value="${esc(b.why)}"></label>
+    <div class="note">No more follow-ups for this item. ${i.type==="estimate"?"The estimate stays in QuickBooks as it is.":"The link keeps working; to turn it off, open it and choose Cancel."} Closed items are listed under <b>Closed follow-ups</b> on the Sales desk, where you can reopen them.</div>
+    <div class="row"><button class="btn primary" data-act="fu-stop">Close</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`}
 
+let deskClosed=false;
 async function fuAction(act,a){
+  if(act==="fu-closed"){deskClosed=!deskClosed;render();if(deskClosed){const el=$("#closed-fu");if(el)el.scrollIntoView({behavior:"smooth"})}return true}
+  if(act==="fu-reopen"){const it=closedItems().find(x=>fuKey(x)===a.dataset.k);if(!it)return true;
+    try{await fuLog(it,{how:"note",text:"Reopened"},Date.now(),{stopped:null});toast("Reopened: it's back on the follow-up list"+(followItems().some(x=>fuKey(x)===fuKey(it))?"":", but there's nothing to follow up any more (the customer already acted, or the link expired)"))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-open"){const i=fuFind(a.dataset.k);if(!i)return true;const mode=a.dataset.mode;
-    fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+followDays()*864e5)};
+    fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+daysFor(i.ft)*864e5),days:daysFor(i.ft)};
     if(mode==="email"){const d=fuDraft(i);Object.assign(fuBox,{to:i.email||"",subject:d.subject,body:d.body,attachable:!!d.attach&&!!(i.est&&i.est.id),attach:!!d.attach})}
     render();return true}
   if(act==="fu-close"){fuBox=null;render();return true}
@@ -2656,11 +2670,12 @@ async function fuAction(act,a){
     try{const attachments=[];
       if(b.attachable&&b.attach){const p=await qbCall(`/estimate/${encodeURIComponent(i.est.id)}/pdf`);attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${i.est.docNumber||i.est.id}.pdf`,contentType:"application/pdf",contentBytes:p.pdf})}
       await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
-      await fuLog(i,{how:"email",to:to.join(", "),text:b.subject},Date.now()+followDays()*864e5);fuBox=null;toast("Emailed "+to.join(", ")+`. Next follow-up in ${followDays()} days.`)}
+      const nx=Date.parse(b.date+"T09:00");const next=isNaN(nx)?Date.now()+daysFor(i.ft)*864e5:nx;
+      await fuLog(i,{how:"email",to:to.join(", "),text:b.subject},next);fuBox=null;toast("Emailed "+to.join(", ")+`. Next follow-up ${fmtDay(next)}.`)}
     catch(e){a.disabled=false;a.textContent="Send from "+salesFrom();toast("Couldn't send: "+e.message);return true}render();return true}
   if(act==="fu-call"){const at=Date.parse(b.date+"T09:00");try{await fuLog(i,{how:"call",text:String(b.note||"").trim()},isNaN(at)?null:at);fuBox=null;toast("Call logged")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-snooze"){const at=Date.parse(b.date+"T09:00");if(isNaN(at)){toast("Pick a date.");return true}try{await fuLog(i,{how:"note",text:"Snoozed to "+fmtDay(at)},at);fuBox=null;toast("Snoozed to "+fmtDay(at))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
-  if(act==="fu-stop"){const by=S.myTech||(account&&account.name)||userName();try{await fuLog(i,{how:"note",text:"Stopped following up"+(b.why?": "+b.why:"")},null,{stopped:{at:Date.now(),by,why:String(b.why||"").trim()}});fuBox=null;toast("Removed from follow-ups")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="fu-stop"){const by=S.myTech||(account&&account.name)||userName();try{await fuLog(i,{how:"note",text:"Closed"+(b.why?": "+b.why:"")},null,{stopped:{at:Date.now(),by,why:String(b.why||"").trim()}});fuBox=null;toast("Closed. It's under Closed follow-ups on the Sales desk.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 
 /* ---------- the Sales desk page ---------- */
@@ -2688,9 +2703,13 @@ function viewDesk(){
     <div class="note">Every call or email from a customer starts with <b>New inquiry</b>. Below: what's waiting on you, and who to follow up with.</div>
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
-    <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Waiting on the customer for ${followDays()}+ days${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
+    <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
       ${due.map(fuRow).join("")||'<span class="muted">No follow-ups due today.</span>'}</div></div>
-    ${later.length?`<details class="panel"><summary class="hd" style="cursor:pointer"><h2>Coming up (${later.length})</h2></summary><div class="bd stack" style="gap:8px">${later.map(fuRow).join("")}</div></details>`:""}
+    <div class="panel"><div class="hd"><h2>Coming up ${later.length?`(${later.length})`:""}</h2><span class="note">Not due yet, soonest first</span></div><div class="bd stack" style="gap:8px">${later.map(fuRow).join("")||'<span class="muted">Nothing else waiting on customers.</span>'}</div></div>
+    ${(()=>{const cl=closedItems();return `<div class="panel" id="closed-fu"><div class="hd"><h2>Closed follow-ups (${cl.length})</h2><button class="btn small" data-act="fu-closed">${deskClosed?"Hide":"Show"}</button></div>${deskClosed?`<div class="bd stack" style="gap:8px">${cl.map(i=>`<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(i.customer||"")}">${esc(i.customer)}</a></b> · ${esc(i.what.replace(" waiting for approval","").replace(" not filled in yet",""))} <span class="note">${esc(i.ref)}</span></div>
+      <div class="note">Closed ${fmtDay(i.closed.at)}${i.closed.by?" by "+esc(i.closed.by):""}${i.closed.why?": “"+esc(i.closed.why)+"”":""} · ${i.log.filter(x=>x.how==="email"||x.how==="call").length} contact${i.log.filter(x=>x.how==="email"||x.how==="call").length===1?"":"s"} logged</div>
+      ${i.log.length?`<details><summary class="note" style="cursor:pointer">History</summary><div class="note">${i.log.map(x=>`${fmtDay(x.at)} ${esc(x.how)}${x.by?" ("+esc(x.by)+")":""}${x.text?": "+esc(x.text):""}`).join("<br>")}</div></details>`:""}</div>
+      <div class="row">${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}<button class="btn small" data-act="fu-reopen" data-k="${esc(fuKey(i))}">Reopen</button></div></div></div>`).join("")||'<span class="muted">Nothing closed yet.</span>'}</div>`:""}</div>`})()}
     <div class="panel"><div class="hd"><h2>Jobs</h2><a class="btn small" href="#requests">All service authorizations and setup links</a></div><div class="bd row">${counts.map(([st,n])=>`<button class="btn small" data-act="desk-jobs" data-st="${esc(st)}">${esc(st)}: <b>${n}</b></button>`).join("")}<a class="btn small" href="#jobs">All jobs</a></div></div>
   </div>`}
 
@@ -2802,7 +2821,7 @@ async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=S
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));if(!rec)return false;
   if(act==="sale-email"){const i=followItems().find(x=>x.src==="req"&&String(x.id)===String(rec.id));const it=i||{src:"req",id:rec.id,rec,type:"estimate",contact:rec.contact,email:rec.email,est:rec.qbo,log:[]};
     const dr=fuDraft(it);dr.subject=`Estimate ${rec.qbo.docNumber||""} from Mid America Meter`;dr.body=dr.body.replace("I'm following up on","Here's");
-    fuBox={key:"sale:"+rec.id,mode:"email",to:rec.email||"",subject:dr.subject,body:dr.body,attachable:true,attach:true,saleRec:rec};render();return true}
+    fuBox={key:"sale:"+rec.id,mode:"email",to:rec.email||"",subject:dr.subject,body:dr.body,attachable:true,attach:true,saleRec:rec,days:daysFor("sale"),date:dayInput(Date.now()+daysFor("sale")*864e5)};render();return true}
   if(act==="sale-won"||act==="sale-lost"){try{await saveReq(rec,{status:act==="sale-won"?"won":"lost",closedAt:Date.now(),closedBy:by});toast(act==="sale-won"?"Marked accepted. Turn it into an invoice or sales order in QuickBooks.":"Marked not going ahead")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 /* the product-estimate email box reuses the follow-up box; sending it logs on the estimate */
@@ -2810,7 +2829,7 @@ async function saleSendEmail(a){const b=fuBox;const rec=b.saleRec;const to=Strin
   a.disabled=true;a.textContent="Sending…";
   try{const attachments=[];if(b.attach){const p=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/pdf`);attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${rec.qbo.docNumber||rec.qbo.id}.pdf`,contentType:"application/pdf",contentBytes:p.pdf})}
     await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
-    await fuLog({src:"req",id:rec.id,rec,type:"estimate"},{how:"email",to:to.join(", "),text:b.subject},Date.now()+followDays()*864e5);fuBox=null;toast("Estimate emailed to "+to.join(", "))}
+    await fuLog({src:"req",id:rec.id,rec,type:"estimate",ft:"sale"},{how:"email",to:to.join(", "),text:b.subject},(()=>{const nx=Date.parse(b.date+"T09:00");return isNaN(nx)?Date.now()+daysFor("sale")*864e5:nx})());fuBox=null;toast("Estimate emailed to "+to.join(", "))}
   catch(e){a.disabled=false;a.textContent="Send";toast("Couldn't send: "+e.message);return}render()}
 
 /* ---------- customer page: everything about one customer ---------- */
@@ -2840,7 +2859,9 @@ function custHub(name){const c=qboFor(name);const reqs=REQ.state==="ready"?REQ.l
 
 /* ---------- settings ---------- */
 function salesDeskPanel(){return `<div class="panel"><div class="hd"><h2>Sales desk</h2><button class="btn primary small" data-act="desk-save-settings">Save</button></div><div class="bd stack">
-  <div class="grid g2"><label class="f">Follow up after this many days with no reply<input id="sd-days" value="${esc(followDays())}" inputmode="numeric"></label>
+  <div class="note"><b>Days with no reply before a follow-up is due.</b> After each email or call the next follow-up defaults to the same number of days, and you can change the date.</div>
+  <div class="grid g2">${FOLLOW_TYPES.map(([t,l])=>`<label class="f">${esc(l)}<input id="sd-days-${t}" value="${esc(daysFor(t))}" inputmode="numeric" style="max-width:120px"></label>`).join("")}</div>
+  <div class="grid g2">
   <label class="f">Send follow-up emails from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(emailCfg("shopEmail"))}"></label></div>
   <div class="note">Follow-ups go out from this mailbox (blank = ${esc(emailCfg("shopEmail"))}). To use sales@, each person who sends needs "Send As" permission on that mailbox in Microsoft 365.</div></div></div>`}
 
