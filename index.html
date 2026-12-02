@@ -1365,7 +1365,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.19.2";
+const APP_VERSION="1.20.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1877,9 +1877,11 @@ async function syncQbCustomers(auto){
   await Store.putFile("customers/qbo-customers.json",new Blob([JSON.stringify(d)],{type:"application/json"}));setQbo(d);
   if(ADDR.state==="ready")await seedFromQbo().catch(()=>{});
   return d.customers.length}
-async function autoQbSync(){ // once a day, the first person to open the app refreshes the customer list from QuickBooks
-  if(MOCK||!qbOn()||qbCfg().env!=="production"||QBO.state==="loading")return; // never fill the real customer list from Intuit's test companyconst age=Date.now()-(Date.parse(QBO.imported||"")||0);
-  if(age<20*3600e3)return;try{const n=await syncQbCustomers(true);softRender();console.log("QuickBooks customers updated:",n)}catch(e){console.warn("QuickBooks customer update skipped:",e.message)}}
+async function autoQbSync(){ // once a day, the first person to open the app refreshes the customer list and the item list (names, prices, active) from QuickBooks
+  if(MOCK||!qbOn()||qbCfg().env!=="production")return; // never fill the real lists from Intuit's test company
+  const DAY=20*3600e3;
+  if(QBO.state!=="loading"&&Date.now()-(Date.parse(QBO.imported||"")||0)>=DAY){try{const n=await syncQbCustomers(true);softRender();console.log("QuickBooks customers updated:",n)}catch(e){console.warn("QuickBooks customer update skipped:",e.message)}}
+  if(Date.now()-(qbCfg().itemsAt||0)>=DAY){try{const n=await qbLoadItems();softRender();console.log("QuickBooks items updated:",n)}catch(e){console.warn("QuickBooks item update skipped:",e.message)}}}
 const money=n=>"$"+(Math.round(n*100)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const qbItem=id=>qbCfg().items.find(i=>String(i.id)===String(id));
 /* estimate lines with QuickBooks prices, for one meter (shown to techs on the meter page) */
@@ -1892,7 +1894,7 @@ const qbItemName=id=>{const it=qbCfg().items.find(i=>String(i.id)===String(id));
 function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const by=new Map(),missing=new Set();
   const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));by.set(k,l)};
   ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};
-    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
+    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(id&&c.items.length&&!qbItem(id)){missing.add(`“${it}” for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter"} (WO ${m.wo}) points to a QuickBooks item that's no longer active: pick a new item on the QuickBooks page`);return}if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
     (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
   const lines=[...by.values()].map(l=>({itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${l.wos.length?` · WO ${l.wos.join(", ")}`:""}`}));
   return {lines,missing:[...missing]}}
@@ -1930,13 +1932,15 @@ function viewQbo(){const st=QB.status,c=qbCfg(),r=route();
        <div class="row"><button class="btn primary" data-act="qb-connect">${st.needsReconnect||st.wrongEnv?"Reconnect":"Connect"} to QuickBooks</button></div>
        <div class="note">You'll sign in to QuickBooks${test?" (Intuit's test company for now)":""} and approve the Meter Testing App. Only people signed in to this app can connect it.</div>`;
   const on=st&&st.connected;const work=S.lists.workItems||DEFAULT_LISTS.workItems;
-  const opts=sel=>`<option value="">Not linked</option>`+c.items.map(i=>`<option value="${esc(i.id)}" ${String(sel)===String(i.id)?"selected":""}>${esc(i.name)}${i.type&&i.type!=="Service"?" ("+esc(i.type)+")":""}</option>`).join("");
+  const opts=sel=>`<option value="">Not linked</option>`+(sel&&!c.items.some(i=>String(i.id)===String(sel))?`<option value="${esc(sel)}" selected>⚠ No longer active in QuickBooks (item ${esc(sel)})</option>`:"")+c.items.map(i=>`<option value="${esc(i.id)}" ${String(sel)===String(i.id)?"selected":""}>${esc(i.name)}${i.type&&i.type!=="Service"?" ("+esc(i.type)+")":""}</option>`).join("");
   return `<div class="stack" style="max-width:900px"><h1>QuickBooks</h1>
     ${msg?`<div class="callout ${msg[0]==="ok"?"info":"warn"}">${msg[1]}</div>`:""}
     <div class="panel"><div class="hd"><h2>Connection</h2></div><div class="bd stack">${statusHTML}</div></div>
     ${on?`<div class="panel"><div class="hd"><h2>Work needed → QuickBooks items</h2><div class="row"><button class="btn small primary" data-act="qb-autofill">Fill in from item names</button><button class="btn small" data-act="qb-items">Reload items from QuickBooks</button></div></div><div class="bd stack">${datalists()}
       ${QB.gaps&&QB.gaps.length?`<details class="callout warn"><summary>${QB.gaps.length} size and type combinations have no QuickBooks test item (many probably don't exist). Click to see them.</summary><div style="margin-top:6px">${esc(QB.gaps.join(", "))}. If a meter like that comes in, its estimate waits until a row is added here.</div></details>`:""}
-      <div class="note">Each Work needed checkbox becomes an estimate line. When the price depends on the meter, add rows by size and type. ${c.items.length.toLocaleString()} items loaded${c.itemsAt?" "+fmtDay(c.itemsAt):""}.</div>
+      <div class="note">Each Work needed checkbox becomes an estimate line. When the price depends on the meter, add rows by size and type. ${c.items.length.toLocaleString()} active items, updated automatically once a day${c.itemsAt?" (last "+new Date(c.itemsAt).toLocaleString()+")":""}. Use Reload after changing items in QuickBooks to see the change right away.</div>
+      ${(()=>{if(!c.items.length)return "";const ids=new Set(c.items.map(i=>String(i.id)));const dead=[...c.rules.filter(r=>r.itemId&&!ids.has(String(r.itemId))).map(r=>`${r.work}: ${[r.size,r.make,r.type].filter(Boolean).join(" ")||"any meter"}`),...Object.entries(c.map).filter(([,v])=>v&&!ids.has(String(v))).map(([w])=>`${w}: any other meter`)];
+        return dead.length?`<div class="callout warn"><b>${dead.length} row${dead.length===1?"":"s"} ${dead.length===1?"points":"point"} to a QuickBooks item that's no longer active</b> (marked ⚠ below): ${esc(dead.join("; "))}. Pick the new item, or estimates for those meters will wait.</div>`:""})()}
       ${work.map(w=>{const rows=c.rules.map((r,i)=>[r,i]).filter(([r])=>r.work===w);
         return `<div class="stack" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><div class="row spread"><b>${esc(w)}</b><button class="btn small" data-act="qb-rule-add" data-work="${esc(w)}">Add a size / type row</button></div>
         <table class="list"><thead><tr><th style="width:150px">Meter size</th><th style="width:170px">Meter type</th><th style="width:170px">Make</th><th>QuickBooks item</th><th></th></tr></thead><tbody>
