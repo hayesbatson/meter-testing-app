@@ -443,7 +443,7 @@ function render(){
   const r=route();
   const reviewN=[...S.meters.values()].filter(m=>m.status==="ready"||m.status==="question").length;
   const deskN=REQ.state==="ready"?deskCount():0;
-  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["customers","Customers"],["jobs","Jobs &amp; meters"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],["setup","Limits &amp; lists"]]
+  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["customers","Customers"],["jobs","Jobs &amp; meters"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["setup","Settings"]]:[])]
     .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
   $("#nav").hidden=mode!=="ready";
@@ -457,6 +457,7 @@ function render(){
   else if(r.v==="email")app.innerHTML=viewEmail(r.id);
   else if(r.v==="report"){app.innerHTML=viewReport(r.id);fillPhotos()}
   else if(r.v==="review")app.innerHTML=viewReview();
+  else if((r.v==="setup"||r.v==="qbo")&&!isAdmin())app.innerHTML=`<div class="panel" style="max-width:560px;margin:30px auto"><div class="bd stack"><h1>Settings</h1><p class="muted" style="margin:0">Only Connor and Hayes can change settings. Ask one of them if something needs to change.</p></div></div>`;
   else if(r.v==="setup")app.innerHTML=viewSetup();
   else if(r.v==="qbo")app.innerHTML=viewQbo();
   else if(r.v==="fphoto")app.innerHTML=viewFieldPhotos(r.id);
@@ -732,7 +733,7 @@ function workPanel(o,ms){const tot=workSummary(ms);if(!tot.size)return qbOn()?`<
   return `<div class="panel"><div class="hd"><h2>Work needed (for the estimate)</h2><button class="btn small" data-act="work-copy" data-id="${o.id}">Copy list</button></div>
     <div class="bd grid g2" style="align-items:start"><div><div class="note" style="margin-bottom:6px">Totals for the job</div><table class="list"><thead><tr><th>Item</th><th class="num">Qty</th></tr></thead><tbody>${[...tot].map(([k,q])=>`<tr><td>${esc(k)}</td><td class="num">${q}</td></tr>`).join("")}</tbody></table></div>
     <div><div class="note" style="margin-bottom:6px">By meter</div><table class="list"><thead><tr><th>WO</th><th>Serial</th><th>Work</th></tr></thead><tbody>${per.map(m=>`<tr><td><span class="wo">${esc(m.wo)}</span></td><td class="mono">${esc(m.serial)}</td><td style="white-space:normal">${esc([...(m.work.items||[]),...(m.work.parts||[]).map(p=>`${p.name}${(num(p.qty)||1)>1?" ×"+p.qty:""}`)].join(", "))}</td></tr>`).join("")}</tbody></table></div></div>
-    ${qbOn()?qbEstimateBox(o,ms):`<div class="bd note" style="padding-top:0">Copy list puts the totals and the per-meter detail on the clipboard to paste into the QuickBooks estimate. Connect QuickBooks (Limits &amp; lists → QuickBooks) to create the estimate directly.</div>`}</div>`}
+    ${qbOn()?qbEstimateBox(o,ms):`<div class="bd note" style="padding-top:0">Copy list puts the totals and the per-meter detail on the clipboard to paste into the QuickBooks estimate. Connect QuickBooks (Settings → QuickBooks) to create the estimate directly.</div>`}</div>`}
 function workText(o,ms){const tot=workSummary(ms);return [`${o.client} · ${jobName(o)}`,"",...[...tot].map(([k,q])=>`${q}\t${k}`),"",...ms.filter(m=>m.work&&((m.work.items||[]).length||(m.work.parts||[]).length)).map(m=>`WO ${m.wo} ${m.serial}: ${[...(m.work.items||[]),...(m.work.parts||[]).map(p=>`${p.name}${(num(p.qty)||1)>1?" x"+p.qty:""}`)].join(", ")}`)].join("\n")}
 /* ---------- job notes (office ↔ techs) ---------- */
 function notesList(o,compact){const ns=[...(o.notes||[])].sort((a,b)=>b.at-a.at);
@@ -961,7 +962,7 @@ function viewSetup(){
   const rows=TYPES.map(t=>{const l=S.limits[t]||{};return `<tr><td><b>${esc(tl(t))}</b></td>${STD.map(r=>{const v=l[r.k]||["",""];
     return `<td><div class="row" style="gap:4px;flex-wrap:nowrap"><input id="lim-${t}-${r.k}-0" data-lim="${t}|${r.k}|0" class="num mono" style="width:76px" value="${v[0]}" inputmode="decimal"><span class="muted">–</span><input id="lim-${t}-${r.k}-1" data-lim="${t}|${r.k}|1" class="num mono" style="width:76px" value="${v[1]}" inputmode="decimal"></div></td>`}).join("")}</tr>`}).join("");
   const lists=[["clients","Clients"],["techs","Techs"],["sizes","Sizes"],["manufacturers","Manufacturers"],["models","Models"],["registrations","Units of measure"],["locations","Meter locations"],["instructions","Instructions"],["activities","Time activities"],["workItems","Work needed checkboxes"],["parts","Parts"]];
-  return `<div class="stack"><h1>Limits &amp; lists</h1>
+  return `<div class="stack"><h1>Settings</h1>
    <div class="panel"><div class="hd"><h2>AWWA accuracy limits for standard 3-point tests (percent)</h2><button class="btn primary small" data-act="save-limits">Save limits</button></div>
     <div class="bd stack"><div class="callout info">From your accuracy limits sheet. Pass/fail depends only on meter type and test (max, intermediate, min). Size and flow rate are recorded but don't change the limits. Custom tests set their own limits on each meter.</div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Meter type</th><th>Maximum rate</th><th>Intermediate rate</th><th>Minimum rate</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -1149,12 +1150,13 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("req-")&&await reqAction(act,a))return;
     if(act==="fu-send"&&fuBox&&fuBox.saleRec){await saleSendEmail(a);return}
     if(act&&act.startsWith("fu-")&&await fuAction(act,a))return;
+    if(act&&act.startsWith("ib-")&&await inboxAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
     if(act==="cust-sale"){const n=a.dataset.c,cc=qboFor(n)||{};saleDraft={customer:n,contact:cc.contact||"",email:(cc.emails||[])[0]||"",phone:formatPhone(phoneMain(cc.phone||"")),lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};go("sale-new");return}
     if(act==="desk-jobs"){jobFilter=a.dataset.st;go("jobs");return}
-    if(act==="desk-save-settings"){const by={};FOLLOW_TYPES.forEach(([t,,d])=>{const v=num(($("#sd-days-"+t)||{}).value);by[t]=v&&v>0?Math.round(v):d});S.settings.followDaysBy=by;S.settings.salesEmail=String($("#sd-from").value||"").trim();
+    if(act==="desk-save-settings"){const by={};FOLLOW_TYPES.forEach(([t,,d])=>{const v=num(($("#sd-days-"+t)||{}).value);by[t]=v&&v>0?Math.round(v):d});S.settings.followDaysBy=by;S.settings.inboxBoxes=inboxBoxes().map((b,i)=>({...b,on:!!($("#ib-box-"+i)||{}).checked}));S.settings.salesEmail=String($("#sd-from").value||"").trim();
       try{await putConfig("settings",S.settings);toast("Sales desk settings saved")}catch(err){toast("Couldn't save: "+err.message)}render();return}
     if(act&&act.startsWith("qb-")&&await qbAction(act,a))return;
     if(act==="ob-retry"){obFlush();return}
@@ -1391,8 +1393,9 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   siteHost:"midamericameter365.sharepoint.com",sitePath:"/sites/Metertestingapp",
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
+const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.22.1";
+const APP_VERSION="1.23.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1489,6 +1492,11 @@ const GraphStore={
   async get(coll,id){const it=await gfetch(`${listItems(coll)}/${id}?$expand=fields($select=Title,Data)`);let d={};try{d=JSON.parse((it.fields&&it.fields.Data)||"{}")}catch(e){}return {...d,id:String(it.id)}},
   async sendMail(m){const rc=a=>a.map(x=>({emailAddress:{address:x}}));
     await gfetch(`/users/${encodeURIComponent(m.from)}/sendMail`,{method:"POST",scopes:MAIL_SCOPES,json:{message:{subject:m.subject,body:{contentType:"Text",content:m.body},toRecipients:rc(m.to),ccRecipients:rc(m.cc),from:{emailAddress:{address:m.from}},attachments:m.attachments},saveToSentItems:true}})},
+  async listInbox(addr,since){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+    const sel="id,internetMessageId,subject,from,sender,receivedDateTime,bodyPreview,webLink,inferenceClassification";
+    const q=h=>`${base}/mailFolders/inbox/messages?$top=50&$filter=${encodeURIComponent("receivedDateTime ge "+since)}&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=${sel}${h?",internetMessageHeaders":""}`;
+    try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES}))||{}).value||[]}
+    catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES}))||{}).value||[];throw e}},
   async folderUrl(path){const it=await gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}`);return it.webUrl},
   async putFile(path,blob){return gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}:/content`,{method:"PUT",body:blob,headers:{"Content-Type":blob.type||"application/octet-stream"}})},
   async getFile(path){
@@ -1522,6 +1530,7 @@ const MockStore={
   async get(coll,id){return clone(this.data[coll].get(id))},
   async folderUrl(path){return "#"},
   sent:[],async sendMail(m){this.sent.push(m)},
+  inbox:{},async listInbox(addr){return (this.inbox||{})[addr||"me"]||[]},
   async putFile(path,blob){const id="f"+this.n++;this.files.set(path,{id,blob});this.files.set(id,{id,blob});return {id,webUrl:"#"}},
   async getFile(path){const f=this.files.get(path);if(!f){const e=new Error("Not found");e.status=404;throw e}return new Response(f.blob)},
   async getJson(path){const f=this.files.get("json:"+path);return f?{data:JSON.parse(f.text),etag:f.etag}:{data:null,etag:null}},
@@ -1561,6 +1570,7 @@ async function loadAll(){
     if(c.key==="lists"&&c.lists)S.lists={...DEFAULT_LISTS,...c.lists};
     if(c.key==="batchCust")S.batchCust=c.cust||{};
     if(c.key==="qbo")S.qbCfg={map:{},items:[],itemsAt:0,connected:false,...c};
+    if(c.key==="inbox")S.inboxCfg={handled:{},...c};
     if(c.key==="settings")S.settings={...S.settings,...c,techLinks:c.techLinks||{}}});
   S.loadedO=S.loadedM=true;
   const linked=(S.settings.techLinks||{})[userName().toLowerCase()];
@@ -1703,7 +1713,7 @@ function viewHist(wo){
     <div class="paperwrap">${reportHTML(m,o)}</div></div>`;
 }
 
-/* ---------- setup & data (on the Limits & lists page) ---------- */
+/* ---------- setup & data (on the Settings page) ---------- */
 function viewDataPanel(){
   return emailSettingsPanel()+salesDeskPanel()+requestFormPanel()+carriersPanel()+viewDataPanel2();
 }
@@ -1846,7 +1856,7 @@ function fillFromQbo(n,overwrite){
 const QB={status:null,loading:false,err:"",items:null};
 const qbCfg=()=>{const c=S.qbCfg||(S.qbCfg={map:{},items:[],itemsAt:0,connected:false});if(!Array.isArray(c.rules))c.rules=[];return c};
 const qbOn=()=>!!(qbCfg().connected&&reqApi());
-async function qbCall(path,opt={}){const api=reqApi();if(!api)throw new Error("The online service isn't set up yet (Limits & lists → Customer forms).");
+async function qbCall(path,opt={}){const api=reqApi();if(!api)throw new Error("The online service isn't set up yet (Settings → Customer forms).");
   const headers={Authorization:"Bearer "+(MOCK?"mock":await getToken())};let body;if(opt.json!==undefined){headers["Content-Type"]="application/json";body=JSON.stringify(opt.json)}
   let r;try{r=await fetch(`https://${api}/qbo${path}`,{method:opt.method||"GET",headers,body})}catch(e){throw new Error("Can't reach the online service. Check the internet connection and try again.")}
   const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.error||("Error "+r.status));e.status=r.status;e.data=j;throw e}return j}
@@ -1949,7 +1959,7 @@ function viewQbo(){const st=QB.status,c=qbCfg(),r=route();
   if(!QB.status&&!QB.loading&&!QB.err)setTimeout(loadQbStatus,0);
   const msg={connected:["ok","QuickBooks is connected."],cancelled:["warn","The QuickBooks connection was cancelled."],expired:["warn","That connection attempt timed out. Click Connect again."],failed:["warn","QuickBooks didn't finish connecting. Click Connect again."]}[r.id];
   const test=st&&st.env!=="production";
-  const statusHTML=!reqApi()?`<div class="callout warn">Set up the online service first (Limits &amp; lists → Customer forms).</div>`
+  const statusHTML=!reqApi()?`<div class="callout warn">Set up the online service first (Settings → Customer forms).</div>`
     :QB.err?`<div class="callout warn">Couldn't check QuickBooks: ${esc(QB.err)}</div>`
     :!st?`<div class="note">Checking…</div>`
     :st.connected?`<div>Connected to <b>${esc(st.company||"QuickBooks")}</b>${test?' <span class="jstat warn">Intuit test company</span>':""}. Connected ${st.connectedAt?fmtDay(st.connectedAt):""}${st.connectedBy?" by "+esc(st.connectedBy):""}.</div>
@@ -2283,7 +2293,7 @@ function viewRequests(){
   const list=REQ.list.filter(r=>reqFilter==="all"||(reqFilter==="open"?["sent","submitted"].includes(r.status):reqFilter==="remind"?reqNeedsRemind(r):r.status===reqFilter)).sort((a,b)=>(b.submittedAt||b.createdAt||0)-(a.submittedAt||a.createdAt||0));
   return `<div class="stack">
     <div class="row spread"><h1>Service authorizations and setup links</h1><div class="row"><select id="req-filter" style="width:auto">${[["open","Open"],["submitted","Submitted"],["sent","Waiting for customer"],["remind","Needs a reminder"],["converted","Job created"],["done","Customer set up"],["all","All"]].map(([v,t])=>`<option value="${v}" ${reqFilter===v?"selected":""}>${t}</option>`).join("")}</select><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>
-    ${reqApi()?"":`<div class="callout warn">The request form's online service isn't connected yet, so customers can't open the links. Finish the setup under <a href="#setup">Limits &amp; lists → Customer forms</a>. You can still create them now.</div>`}
+    ${reqApi()?"":`<div class="callout warn">The request form's online service isn't connected yet, so customers can't open the links. Finish the setup under <a href="#setup">Settings → Customer forms</a>. You can still create them now.</div>`}
     <div class="panel"><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Customer</th><th>Contact</th><th>Status</th><th class="num">Meters</th><th>Sent</th><th>Submitted</th></tr></thead><tbody>
     ${list.map(r=>`<tr class="click" data-go="req-${r.id}"><td class="mono">${reqRef(r)}</td><td><b>${esc(r.customer)}</b><div class="note">${esc(KIND_LABEL[reqKind(r)])}</div></td><td>${esc(r.contact)}<div class="note">${esc(r.email)}</div></td><td>${reqChip(r)}${reqNeedsRemind(r)?`<div><span class="jstat warn">No reply · ${reqQuietDays(r)} days</span></div>`:""}</td><td class="num">${r.submission?reqMeters(r):'<span class="muted">—</span>'}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td><td>${r.submittedAt?fmtDay(r.submittedAt):'<span class="muted">—</span>'}</td></tr>`).join("")||`<tr><td colspan="7"><div class="empty">Nothing here. Start from <b>New inquiry</b> when a customer calls or emails.</div></td></tr>`}
     </tbody></table></div></div></div>`;
@@ -2331,7 +2341,7 @@ function viewReq(id){
       ${(r.reminders||[]).length?`<div class="note">Reminder${r.reminders.length>1?"s":""} sent: ${r.reminders.map(x=>`${fmtDay(x.at)}${x.by?" by "+esc(x.by):""}`).join("; ")}.</div>`:""}
       ${reqNeedsRemind(r)?`<div class="callout warn">No reply in ${reqQuietDays(r)} days. Send a reminder, or call ${esc(r.contact||"the customer")}${r.phone?" at "+esc(r.phone):""}.</div>`:""}
       ${r.sentAt?`<div class="note">Emailed to ${esc(r.sentTo||r.email)} on ${fmtDay(r.sentAt)} ${fmtTime(r.sentAt)}${r.sentBy?" by "+esc(r.sentBy):""}.</div>`:`<div class="note">Email it from shop@ here, or copy the link into your own Outlook email.</div>`}
-      ${reqApi()?"":`<div class="callout warn">Customers can't open the link until the online form service is connected (Limits &amp; lists → Customer forms).</div>`}
+      ${reqApi()?"":`<div class="callout warn">Customers can't open the link until the online form service is connected (Settings → Customer forms).</div>`}
       ${reqMail?reqMailBox(r):""}
     </div></div>`:""}
     ${s?`<div class="panel"><div class="hd"><h2>What the customer sent${s&&s.authorizeService?' <span class="jstat approved">Authorized</span>':""}</h2><span class="note">${r.submitCount>1?`Updated ${r.submitCount-1} time${r.submitCount>2?"s":""} · `:""}${fmtDay(r.submittedAt)} ${fmtTime(r.submittedAt)}</span></div>
@@ -2698,9 +2708,10 @@ function viewDesk(){
     found=`<div class="panel"><div class="bd stack" style="gap:4px">${names.map(n=>`<a href="#cust-${encodeURIComponent(n)}"><b>${esc(n)}</b></a>${qboFor(n)?"":' <span class="note">not in QuickBooks</span>'}`).join("<br>")}${refs.map(r=>`<br><a href="#req-${r.id}">${reqRef(r)} · ${esc(r.customer)} · ${esc(KIND_LABEL[reqKind(r)])}</a>`).join("")}${!names.length&&!refs.length?`<span class="muted">Nothing matches. Choose New inquiry for a new customer.</span>`:""}</div></div>`}
   const counts=["Needs evaluation","Waiting for approval","Ready to ship"].map(st=>[st,[...S.orders.values()].filter(o=>jobStatus(o)===st).length]);
   return `<div class="stack">
-    <div class="row spread"><h1>Sales desk</h1><div class="row"><input id="desk-search" type="search" placeholder="Find a customer, contact or SA number" value="${esc(deskSearch)}" style="width:300px"><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>
+    <div class="row spread"><h1>Sales desk</h1><div class="row"><input id="desk-search" type="search" placeholder="Find a customer, contact or SA number" value="${esc(deskSearch)}" style="width:300px"></div></div>
     ${found}
-    <div class="note">Every call or email from a customer starts with <b>New inquiry</b>. Below: what's waiting on you, and who to follow up with.</div>
+    <div class="note">Every customer call or email starts here: <b>Check for new inquiries</b> picks up customer emails; <b>Enter new inquiry</b> is for phone calls and anything else.</div>
+    ${inboxPanel()}
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
@@ -2727,6 +2738,7 @@ function viewInq(){
     <td><select id="inqm-${i}-type" data-inqm="${i}|type">${["","Not sure","Displacement (disk/piston)","Multi-jet","Single-jet","Turbine","Propeller","Compound","Electromagnetic","Ultrasonic","Fire service","Other"].map(t=>`<option ${m.type===t?"selected":""} value="${esc(t)}">${t||"Type…"}</option>`).join("")}</select></td>
     <td><input id="inqm-${i}-brand" data-inqm="${i}|brand" value="${esc(m.brand)}" list="dl-mfr"></td><td><select id="inqm-${i}-service" data-inqm="${i}|service"><option value="test" ${m.service!=="clean"?"selected":""}>Test only</option><option value="clean" ${m.service==="clean"?"selected":""}>Clean, test &amp; repair</option></select></td><td><button class="btn small" data-act="inq-mrm" data-i="${i}">✕</button></td></tr>`;
   return `<div class="stack" style="max-width:900px"><div><div class="crumb"><a href="#desk">Sales desk</a></div><h1>New inquiry</h1></div>
+    ${d.source?`<div class="callout info">From an email to ${esc(d.source.box||"")}: <b>${esc(d.source.subject)}</b> · ${esc(d.source.from)} · ${fmtDay(d.source.at)}${d.source.webLink?` · <a href="${esc(d.source.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div>`:""}
     <div class="panel"><div class="hd"><h2>1. Who is it?</h2></div><div class="bd stack">
       <div class="grid g2"><label class="f">Customer<input id="inq-customer" data-inq="customer" data-ac="custs" autocomplete="off" value="${esc(d.customer)}" placeholder="Type to search, or a new customer's name"></label>
         <label class="f">Contact name<input id="inq-contact" data-inq="contact" value="${esc(d.contact)}"></label>
@@ -2744,11 +2756,11 @@ function viewInq(){
       ${d.choice==="field"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button></div>`:""}
       ${d.choice==="sale"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button></div>`:""}
     </div></div>${datalists()}</div>`}
-function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],...(pre||{})};if(inqDraft.customer)inqPrefill(true);go("inq")}
+function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],...(pre||{})};if(inqDraft.customer)inqPrefill(!(pre&&pre.source));go("inq")}
 function inqPrefill(force){const d=inqDraft;const pf=reqPrefillFromCustomer(d.customer);["contact","email","phone"].forEach(k=>{if((force||!d[k])&&pf[k])d[k]=pf[k]})}
 async function inqMakeRecord(kind,extra){const d=inqDraft;const by=S.myTech||(account&&account.name)||userName();const customer=d.customer.trim();const ad=reqAddresses(customer);
   const rec={kind,token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),po:String(d.po||"").trim(),
-    messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),newCustomer:kind==="setup"?true:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||d.contact.trim()}:null,...(extra||{})};
+    messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),sourceEmail:d.source||null,newCustomer:kind==="setup"?true:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||d.contact.trim()}:null,...(extra||{})};
   stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);return r}
 async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
   if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
@@ -2863,7 +2875,72 @@ function salesDeskPanel(){return `<div class="panel"><div class="hd"><h2>Sales d
   <div class="grid g2">${FOLLOW_TYPES.map(([t,l])=>`<label class="f">${esc(l)}<input id="sd-days-${t}" value="${esc(daysFor(t))}" inputmode="numeric" style="max-width:120px"></label>`).join("")}</div>
   <div class="grid g2">
   <label class="f">Send follow-up emails from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(emailCfg("shopEmail"))}"></label></div>
+  ${inboxSettingsHtml()}
   <div class="note">Follow-ups go out from this mailbox (blank = ${esc(emailCfg("shopEmail"))}). To use sales@, each person who sends needs "Send As" permission on that mailbox in Microsoft 365.</div></div></div>`}
+
+/* ---------- New inquiries: check the shared mailboxes (and the signed-in person's own) for customer emails ----------
+   Reads Inbox only (Junk is skipped), the last 14 days. Leaves out our own domains, automated senders, bulk mail
+   (List-Unsubscribe), Focused Inbox "Other", and emails someone already handled (MTA Config "inbox"). */
+const INBOX_DEFAULT=[{addr:"shop@midamericameter.com",label:"Shop",on:true},{addr:"sales@midamericameter.com",label:"Sales",on:true},{addr:"info@midamericameter.com",label:"Select Products",on:true},{addr:"office@midamericameter.com",label:"Office",on:true},{addr:"accounting@midamericameter.com",label:"Accounting",on:false}];
+const INBOX_DAYS=14;
+const OUR_DOMAINS=["midamericameter.com","selectproductsamerica.com"];
+const AUTO_SENDER=/(^|[._-])(no-?reply|do-?not-?reply|notifications?|notify|mailer-daemon|postmaster|bounces?|newsletters?|marketing|alerts?|updates?|news|digest|billing|invoices?|receipts?)([._-]|@)/i;
+const INQ_WORDS=/\b(meters?|testing|test|calibrat\w*|repair\w*|quote|quotation|pricing|prices?|estimates?|purchase|order|PO|RFQ|bid|turbine|compound|propeller|magnetic|mag meter|ultrasonic|neptune|sensus|badger|master meter|elster|octave|mueller|kamstrup|flow|gpm|register|strainer|gasket)\b/i;
+const NOT_INQ=/\b(invoice|statement|remittance|payment (received|confirmation)|receipt|tracking|shipped|delivery notification|webinar|unsubscribe|password|verify your|security alert)\b/i;
+const INBOX={state:"idle",items:[],other:[],filtered:0,errors:[],at:0};
+const inboxBoxes=()=>(Array.isArray(S.settings.inboxBoxes)&&S.settings.inboxBoxes.length?S.settings.inboxBoxes:INBOX_DEFAULT);
+const inboxHandled=()=>((S.inboxCfg||{}).handled)||{};
+function inboxGuess(addr){const a=String(addr||"").toLowerCase();const d=mailDomain(a);
+  if(QBO.state!=="ready")return null;
+  let c=QBO.list.find(x=>(x.emails||[]).some(e=>e.toLowerCase()===a));if(c)return {name:c.name,how:"email"};
+  if(d&&!FREE_MAIL.has(d)){c=QBO.list.find(x=>(x.emails||[]).some(e=>mailDomain(e)===d));if(c)return {name:c.name,how:"domain"}}
+  return null}
+async function inboxCheck(btn){
+  INBOX.state="loading";INBOX.errors=[];if(btn){btn.disabled=true;btn.textContent="Checking…"}render();
+  const since=new Date(Date.now()-INBOX_DAYS*864e5).toISOString();const boxes=[...inboxBoxes().filter(b=>b.on).map(b=>({addr:b.addr,label:b.label})),{addr:"",label:"Your mailbox"}];
+  const byId=new Map();let filtered=0;const handled=inboxHandled();
+  for(const b of boxes){
+    try{const list=await Store.listInbox(b.addr,since);
+      for(const m of list){const from=((m.from||m.sender||{}).emailAddress)||{};const addr=String(from.address||"").toLowerCase();const key=m.internetMessageId||m.id;
+        if(byId.has(key)){byId.get(key).boxes.push(b.label);continue}
+        const hdr=(m.internetMessageHeaders||[]).some(h=>/^list-unsubscribe$/i.test(h.name));
+        const auto=!addr||OUR_DOMAINS.includes(mailDomain(addr))||AUTO_SENDER.test(addr)||hdr||m.inferenceClassification==="other";
+        if(auto||handled[key]){if(auto)filtered++;byId.set(key,{skip:true,boxes:[b.label]});continue}
+        const text=(m.subject||"")+" "+(m.bodyPreview||"");const guess=inboxGuess(addr);
+        byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],subject:m.subject||"(no subject)",preview:String(m.bodyPreview||"").slice(0,220),fromName:from.name||"",from:addr,at:Date.parse(m.receivedDateTime)||0,
+          webLink:m.webLink||"",guess,likely:(INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text)})}}
+    catch(e){INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
+  const all=[...byId.values()].filter(x=>!x.skip).sort((a,b)=>b.at-a.at);
+  INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render()}
+async function inboxMark(key,action,ref){const by=S.myTech||(account&&account.name)||userName();
+  const cfg=S.inboxCfg||{handled:{}};const h={...(cfg.handled||{})};h[key]={at:Date.now(),by,action,ref:ref||""};
+  const cut=Date.now()-60*864e5;Object.keys(h).forEach(k=>{if((h[k].at||0)<cut)delete h[k]}); // keep two months
+  S.inboxCfg={...cfg,handled:h};INBOX.items=INBOX.items.filter(x=>x.key!==key);INBOX.other=INBOX.other.filter(x=>x.key!==key);
+  try{await putConfig("inbox",S.inboxCfg)}catch(e){toast("Couldn't save: "+e.message)}}
+function inboxRow(m){return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
+    <div><b>${esc(m.fromName||m.from)}</b> <span class="note">${esc(m.from)}</span>${m.guess?` · <a href="#cust-${encodeURIComponent(m.guess.name)}">${esc(m.guess.name)}</a> <span class="jstat approved">${m.guess.how==="email"?"Existing customer":"Same company domain"}</span>`:` <span class="jstat info">Not a known customer</span>`}</div>
+    <div><b>${esc(m.subject)}</b></div><div class="note">${esc(m.preview)}</div>
+    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}</div></div></div>
+    <div class="row" style="margin-top:6px"><button class="btn small primary" data-act="ib-start" data-k="${esc(m.key)}">Enter as new inquiry</button><button class="btn small" data-act="ib-skip" data-k="${esc(m.key)}">Not an inquiry</button>${m.webLink?`<a class="btn small" href="${esc(m.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div></div>`}
+function inboxPanel(){const I=INBOX;
+  return `<div class="panel"><div class="hd"><h2>New inquiries ${I.items.length?`<span class="count">${I.items.length}</span>`:""}</h2><div class="row"><button class="btn small" data-act="ib-check" ${I.state==="loading"?"disabled":""}>${I.state==="loading"?"Checking…":"Check for new inquiries"}</button><button class="btn primary small" data-act="inq-start">Enter new inquiry</button></div></div><div class="bd stack" style="gap:8px">
+    ${I.state==="idle"?`<span class="muted">Check the ${esc(inboxBoxes().filter(b=>b.on).map(b=>b.label).join(", "))} mailboxes and yours for customer emails, or enter a phone call with Enter new inquiry.</span>`:""}
+    ${I.state==="loading"?'<span class="muted">Checking the mailboxes…</span>':""}
+    ${I.errors.length?`<div class="callout warn">${I.errors.map(esc).join("<br>")}</div>`:""}
+    ${I.state==="ready"?`${I.items.map(inboxRow).join("")||'<span class="muted">No new customer emails.</span>'}
+      ${I.other.length?`<details><summary class="note" style="cursor:pointer">${I.other.length} other email${I.other.length===1?"":"s"} that don't look like inquiries</summary><div class="stack" style="gap:8px;margin-top:8px">${I.other.map(inboxRow).join("")}</div></details>`:""}
+      <div class="note">Checked ${fmtTime(I.at)}: Inbox only, last ${INBOX_DAYS} days. ${I.filtered} automated, marketing or internal email${I.filtered===1?"":"s"} left out; junk mail isn't read.</div>`:""}
+  </div></div>`}
+async function inboxAction(act,a){
+  if(act==="ib-check"){await inboxCheck(a);return true}
+  const m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);if(!m)return true;
+  if(act==="ib-skip"){await inboxMark(m.key,"not an inquiry");toast("Marked not an inquiry");render();return true}
+  if(act==="ib-start"){await inboxMark(m.key,"inquiry");inqStart({customer:m.guess?m.guess.name:"",contact:m.fromName,email:m.from,source:{subject:m.subject,from:m.from,at:m.at,webLink:m.webLink,box:m.boxes.join(", ")}});
+    if(m.guess)inqPrefill(false);return true}
+  return false}
+function inboxSettingsHtml(){return `<div class="stack" style="gap:6px"><b>Mailboxes checked for new inquiries</b> <span class="note">plus the mailbox of whoever clicks Check for new inquiries</span>
+  <div class="row">${inboxBoxes().map((b,i)=>`<label class="toggle"><input type="checkbox" id="ib-box-${i}" ${b.on?"checked":""}> ${esc(b.label)} <span class="note">${esc(b.addr)}</span></label>`).join("")}</div></div>`}
+const isAdmin=()=>custApprover();
 
 /* ---------- address book (SharePoint list "MTA Addresses"): the main source of ship-to addresses ---------- */
 const ADDR={state:"idle",list:[],err:""};
