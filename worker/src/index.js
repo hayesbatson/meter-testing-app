@@ -10,6 +10,10 @@ const MAX_BODY = 200_000;      // bytes
 const MAX_METER_ROWS = 100;
 const MAX_QTY = 2000;
 const STR = 500, LONG = 4000;  // max string lengths
+const MAX_FILE = 10 * 1024 * 1024; // certificate uploads: 10 MB each
+const MAX_FILES = 10;              // per request
+const FILE_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "image/heif": "heif" };
+const INDUSTRIES = ["Municipality / utility", "Industrial / commercial", "Distributor / reseller", "Utility contractor", "Submeter company", "Manufactured home park", "Other"];
 
 let tokenCache = { value: "", exp: 0 };
 let ids = { site: "", list: "" };
@@ -21,7 +25,7 @@ export default {
     const cors = {
       "Access-Control-Allow-Origin": allowed.includes(origin) ? origin : allowed[0],
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-File-Name",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin",
     };
@@ -35,9 +39,9 @@ export default {
       try { return await handleQbo(req, env, G(env), url, json); }
       catch (e) { return json({ error: "Something went wrong reaching QuickBooks. Try again in a minute." }, 502); }
     }
-    const m = url.pathname.match(/^\/r\/(\d{1,9})\.([A-Za-z0-9_-]{20,64})$/);
+    const m = url.pathname.match(/^\/r\/(\d{1,9})\.([A-Za-z0-9_-]{20,64})(\/file)?$/);
     if (!m) return json({ error: "Not found" }, 404);
-    const [, itemId, token] = m;
+    const [, itemId, token, isFile] = m;
 
     try {
       const item = await getItem(env, itemId);
@@ -46,6 +50,11 @@ export default {
       if (data.status === "cancelled") return json({ error: "This request was cancelled. Contact Mid America Meter if you still need to send meters." }, 410);
       const expired = data.expires && Date.now() > data.expires;
 
+      if (isFile) {
+        if (req.method !== "POST") return json({ error: "Not allowed" }, 405);
+        if (expired || data.status === "converted" || !data.newCustomer) return json({ error: "Files can't be added to this request." }, 409);
+        return await uploadFile(env, req, itemId, json);
+      }
       if (req.method === "GET") return json(publicView(data, itemId, expired));
 
       if (req.method === "POST") {
@@ -53,7 +62,7 @@ export default {
         if (data.status === "converted") return json({ error: "Mid America Meter has already received this request, so it can't be changed here. Please call or email them with any changes." }, 409);
         const text = await req.text();
         if (text.length > MAX_BODY) return json({ error: "That's too much information for one request. Split it into two, or contact Mid America Meter." }, 413);
-        const sub = cleanSubmission(safeParse(text));
+        const sub = cleanSubmission(safeParse(text), data, itemId);
         if (!sub) return json({ error: "Some of the information couldn't be read. Check the form and try again." }, 400);
         if (!sub.meters.length) return json({ error: "Add at least one meter." }, 400);
         const now = Date.now();
@@ -79,6 +88,7 @@ function publicView(d, itemId, expired) {
     prefill: {
       company: d.customer || "", contact: d.contact || "", email: d.email || "", phone: d.phone || "", po: d.po || "",
       billTo: d.billTo || null, shipTo: d.shipTo || null, message: d.messageToCustomer || "",
+      newCustomer: !!d.newCustomer,
     },
     submission: d.submission || null,
   };
@@ -90,7 +100,55 @@ function addr(a) {
   const o = { company: s(a.company), attn: s(a.attn), street1: s(a.street1), street2: s(a.street2), city: s(a.city), state: s(a.state, 20), zip: s(a.zip, 20) };
   return Object.values(o).some(Boolean) ? o : null;
 }
-function cleanSubmission(x) {
+/* new-customer account details (only for requests MAM marked as a new customer) */
+function cleanNewCust(x, data, itemId) {
+  if (!data.newCustomer || !x || typeof x !== "object") return null;
+  const em = v => { const t = s(v, 200); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t) ? t : ""; };
+  const known = new Map((data.files || []).map(f => [f.path, f]));
+  const certs = (Array.isArray(x.certs) ? x.certs : []).map(f => known.get(f && f.path)).filter(Boolean).slice(0, MAX_FILES);
+  const net30 = !!x.net30;
+  const refs = (Array.isArray(x.refs) ? x.refs : []).slice(0, 3).map(r => ({ company: s(r && r.company), contact: s(r && r.contact), phone: s(r && r.phone, 60), email: em(r && r.email) }));
+  return {
+    apName: s(x.apName), apPhone: s(x.apPhone, 60), apEmail: em(x.apEmail),
+    industry: INDUSTRIES.includes(x.industry) ? x.industry : "", industryOther: s(x.industryOther, 200),
+    taxExempt: !!x.taxExempt, exemptNo: x.taxExempt ? s(x.exemptNo, 100) : "", certs: x.taxExempt ? certs : [],
+    net30,
+    refs: net30 ? refs : [],
+    bank: net30 ? { name: s(x.bank && x.bank.name), contact: s(x.bank && x.bank.contact), phone: s(x.bank && x.bank.phone, 60) } : null,
+    signer: net30 ? { name: s(x.signer && x.signer.name), title: s(x.signer && x.signer.title) } : null,
+    authorized: net30 && !!x.authorized,
+  };
+}
+async function uploadFile(env, req, itemId, json) {
+  const type = String(req.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  const ext = FILE_TYPES[type];
+  if (!ext) return json({ error: "Upload a PDF or a photo (JPG, PNG or HEIC)." }, 415);
+  const len = Number(req.headers.get("Content-Length") || 0);
+  if (len > MAX_FILE) return json({ error: "That file is larger than 10 MB." }, 413);
+  const body = await req.arrayBuffer();
+  if (!body.byteLength) return json({ error: "That file is empty." }, 400);
+  if (body.byteLength > MAX_FILE) return json({ error: "That file is larger than 10 MB." }, 413);
+  // re-read the request so a second upload never overwrites the first one's record
+  const item = await getItem(env, itemId);
+  const data = safeParse(item && item.fields && item.fields.Data) || {};
+  const files = Array.isArray(data.files) ? data.files : [];
+  if (files.length >= MAX_FILES) return json({ error: `You can upload up to ${MAX_FILES} files.` }, 409);
+  let raw = "";
+  try { raw = decodeURIComponent(req.headers.get("X-File-Name") || ""); } catch (e) {}
+  const base = raw.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^A-Za-z0-9 _.-]+/g, "").replace(/\.{2,}/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 60) || "certificate";
+  const name = `${new Date().toISOString().slice(0, 10)} ${base} ${files.length + 1}.${ext}`;
+  const path = `requests/R${itemId}/${name}`;
+  const { site } = await resolveIds(env);
+  const r = await fetch(`https://graph.microsoft.com/v1.0/sites/${site}/drive/root:/MeterTestingApp/${path.split("/").map(encodeURIComponent).join("/")}:/content?@microsoft.graph.conflictBehavior=rename`, {
+    method: "PUT", headers: { Authorization: "Bearer " + await appToken(env), "Content-Type": type }, body,
+  });
+  if (!r.ok) throw new Error("upload " + r.status);
+  const j = await r.json();
+  const f = { name: j.name || name, path, size: body.byteLength, type, url: j.webUrl || "", at: Date.now() };
+  await patchItem(env, itemId, { Data: JSON.stringify({ ...data, files: [...files, f] }) });
+  return json({ ok: true, file: { name: f.name, path: f.path, size: f.size } });
+}
+function cleanSubmission(x, data = {}, itemId = "") {
   if (!x || typeof x !== "object" || !Array.isArray(x.meters)) return null;
   const meters = x.meters.slice(0, MAX_METER_ROWS).map(m => ({
     qty: Math.max(1, Math.min(MAX_QTY, Math.round(Number(m && m.qty) || 1))),
@@ -101,6 +159,7 @@ function cleanSubmission(x) {
   return {
     company: s(x.company), contact: s(x.contact), phone: s(x.phone, 60), email: s(x.email, 200), po: s(x.po, 100),
     billTo: addr(x.billTo), shipTo: addr(x.shipTo), callFirst: !!x.callFirst, instructions: s(x.instructions, LONG), meters,
+    newCust: cleanNewCust(x.newCust, data, itemId),
   };
 }
 function safeParse(t) { try { return JSON.parse(t) } catch (e) { return null } }

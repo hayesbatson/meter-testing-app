@@ -32,10 +32,10 @@ async function verifyUser(req, env) {
   let claims;
   try { claims = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch (e) { return null; }
   if (claims.tid !== env.TENANT_ID) return null;
-  const r = await fetch("https://graph.microsoft.com/v1.0/me?$select=displayName,mail", { headers: { Authorization: "Bearer " + tok } });
+  const r = await fetch("https://graph.microsoft.com/v1.0/me?$select=displayName,mail,userPrincipalName", { headers: { Authorization: "Bearer " + tok } });
   if (!r.ok) return null; // Microsoft rejected the token
   const me = await r.json();
-  const u = { name: me.displayName || me.mail || "MAM user", exp: Math.min(Date.now() + 10 * 60_000, (claims.exp || 0) * 1000) };
+  const u = { name: me.displayName || me.mail || "MAM user", email: String(me.userPrincipalName || me.mail || "").toLowerCase(), exp: Math.min(Date.now() + 10 * 60_000, (claims.exp || 0) * 1000) };
   if (userCache.size > 200) userCache.clear();
   userCache.set(tok, u);
   return u;
@@ -238,6 +238,7 @@ export async function handleQbo(req, env, g, url, json) {
       const rows = await queryAll(env, g, "select * from Customer where Active = true");
       return json({ customers: rows.map(mapCustomer) });
     }
+    if (path === "/customer" && req.method === "POST") return json(...await createCustomer(env, g, user, await req.json().catch(() => null)));
     let m = path.match(/^\/estimate\/(\d+)$/);
     if (m && req.method === "GET") return json(summarizeEstimate((await qb(env, g, `/estimate/${m[1]}`)).Estimate));
     if (path === "/estimate" && req.method === "POST") {
@@ -272,4 +273,37 @@ export async function handleQbo(req, env, g, url, json) {
   } catch (e) {
     return json({ error: e.message || "QuickBooks error" }, e.status || 502);
   }
+}
+
+/* ---------- add an approved new customer (from a customer request) ---------- */
+const APPROVERS_DEFAULT = "connor@midamericameter.com,hayes@midamericameter.com";
+const cut = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001F]/g, " ").trim().slice(0, n);
+const qbAddr = a => a && (a.street1 || a.city) ? { Line1: cut(a.street1, 500), Line2: cut(a.street2, 500) || undefined, City: cut(a.city, 255), CountrySubDivisionCode: cut(a.state, 255), PostalCode: cut(a.zip, 30), Country: "USA" } : undefined;
+async function createCustomer(env, g, user, b) {
+  const approvers = String(env.CUSTOMER_APPROVERS || APPROVERS_DEFAULT).toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
+  if (!approvers.includes(user.email)) return [{ error: "Only Connor or Hayes can approve new customers." }, 403];
+  if (!b || typeof b !== "object") return [{ error: "Nothing to add." }, 400];
+  const name = cut(b.name, 100).replace(/:/g, " ").replace(/\s+/g, " ");
+  if (!name) return [{ error: "Enter the customer's name." }, 400];
+  if (await findCustomer(env, g, name)) return [{ error: `“${name}” is already a customer in QuickBooks. Choose it as an existing customer instead.`, exists: true }, 409];
+  const parts = cut(b.contact, 200).split(/\s+/).filter(Boolean);
+  const c = {
+    DisplayName: name, CompanyName: cut(b.company || name, 100),
+    GivenName: parts.length > 1 ? cut(parts.slice(0, -1).join(" "), 100) : cut(parts[0], 100) || undefined,
+    FamilyName: parts.length > 1 ? cut(parts[parts.length - 1], 100) : undefined,
+    PrimaryEmailAddr: /@/.test(b.email || "") ? { Address: cut(b.email, 100) } : undefined,
+    PrimaryPhone: b.phone ? { FreeFormNumber: cut(b.phone, 30) } : undefined,
+    BillAddr: qbAddr(b.bill), ShipAddr: qbAddr(b.ship),
+    ResaleNum: b.resaleNum ? cut(b.resaleNum, 16) : undefined,
+    Notes: cut(b.notes, 2000) || undefined,
+  };
+  let termNote = "";
+  if (b.terms === "net30") {
+    const t = await qb(env, g, "/query?query=" + encodeURIComponent("select Id, Name from Term where Active = true"));
+    const term = ((t.QueryResponse || {}).Term || []).find(x => /^net\s*30$/i.test(String(x.Name || "").trim()));
+    if (term) c.SalesTermRef = { value: term.Id }; else termNote = "QuickBooks has no “Net 30” term, so terms were left as they are.";
+  }
+  const j = await qb(env, g, "/customer", { method: "POST", json: c });
+  console.log(JSON.stringify({ qbo: "customer-created", id: j.Customer.Id, by: user.email }));
+  return [{ ok: true, customer: mapCustomer(j.Customer), termNote }, 200];
 }

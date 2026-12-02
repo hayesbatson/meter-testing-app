@@ -1287,6 +1287,7 @@ document.addEventListener("input",e=>{
   if(t.id==="csearch"){custSearch=t.value;render();return}
   if(t.dataset.rq&&reqDraft){reqDraft[t.dataset.rq]=t.value;return}
   if(t.dataset.rqm&&reqMail){reqMail[t.dataset.rqm]=t.value;return}
+  if(t.dataset.rqa&&reqAppr){reqAppr[t.dataset.rqa]=t.value;if(t.dataset.rqa==="mode")render();return}
   if(t.dataset.aimpC!==undefined&&AIMP){const r=AIMP.rows[+t.dataset.aimpC];if(r)r.customer=t.value;return}
   if(t.dataset.ab&&addrEdit&&t.type!=="checkbox"){addrEdit.data[t.dataset.ab]=t.value;return}
   if(t.dataset.cr&&S.carrierEdit){const [i,k]=t.dataset.cr.split("|");if(S.carrierEdit[+i])S.carrierEdit[+i][k]=t.value;return}
@@ -1336,7 +1337,7 @@ document.addEventListener("change",async e=>{
   if(t.dataset&&t.dataset.qbrule){const [i,f]=t.dataset.qbrule.split("|");const r=qbCfg().rules[+i];if(r){r[f]=t.value.trim();delete r.auto;try{await saveQbCfg()}catch(err){toast("Couldn't save: "+err.message)}}return}
   if(t.dataset&&t.dataset.qbmap!==undefined){const c=qbCfg();if(t.value)c.map[t.dataset.qbmap]=t.value;else delete c.map[t.dataset.qbmap];try{await saveQbCfg();toast(t.value?`“${t.dataset.qbmap}” → ${qbItemName(t.value)}`:"Link removed")}catch(err){toast("Couldn't save: "+err.message)}render();return}
   if(t.id==="rq-customer"&&reqDraft){reqDraft.customer=t.value;const pf=reqPrefillFromCustomer(t.value);["contact","email","phone"].forEach(k=>{if(!reqDraft[k]&&pf[k]){reqDraft[k]=pf[k];const el=$("#rq-"+k);if(el)el.value=pf[k]}});
-    const h=$("#rq-hint");if(h){const c=qboFor(t.value);const ad=reqAddresses(t.value);h.innerHTML=t.value.trim()?`<div class="note">${c?"QuickBooks customer.":"Not in QuickBooks; it will be added as a new customer name."} ${ad.shipTo?"Their default return address will be filled in on the form.":"No return address on file; they'll type it."}</div>`:""}return}
+    const h=$("#rq-hint");if(h){const c=qboFor(t.value);const ad=reqAddresses(t.value);h.innerHTML=t.value.trim()?`<div class="note">${c?"QuickBooks customer.":QBO.state==="ready"?"<b>New customer</b> (not in QuickBooks). The form will also ask for their billing contact, tax-exempt certificate and, if they want it, a net 30 application. Connor or Hayes approves them before the job is created and they're added to QuickBooks.":"Not in QuickBooks."} ${ad.shipTo?"Their default return address will be filled in on the form.":"No return address on file; they'll type it."}</div>`:""}return}
   if(t.id==="jfilter"){jobFilter=t.value;render();return}
   if(t.dataset.ret){const m=S.meters.get(t.dataset.ret);const o=m&&S.orders.get(m.orderId);if(!m)return;const want=t.checked?"return":"scrap";
     const n={...m,disposition:want===((o&&o.disposition)||"return")?"":want};S.meters.set(m.id,n);try{await put("meters",m.id,n)}catch(err){toast("Couldn't save: "+err.message)}render();return}
@@ -1365,7 +1366,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.20.0";
+const APP_VERSION="1.21.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2296,7 +2297,7 @@ function viewReq(id){
   if(reqMail&&reqMail.id!==r.id)reqMail=null;
   return `<div class="stack"><div><div class="crumb"><a href="#requests">Customer requests</a></div>
     <div class="row spread"><h1>${reqRef(r)} · ${esc(r.customer)} ${reqChip(r)}</h1>
-      <div class="row">${r.status==="submitted"?`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`:""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
+      <div class="row">${r.status==="submitted"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
     ${["sent","submitted"].includes(r.status)?`<div class="panel"><div class="hd"><h2>Link for ${esc(r.contact||r.customer)}</h2><span class="note">${expired?"Expired":"Works until"} ${r.expires?fmtDay(r.expires):""}</span></div><div class="bd stack">
       <div class="row" style="flex-wrap:nowrap"><input id="rq-link" readonly value="${esc(link)}" class="mono" style="flex:1;min-width:0" aria-label="Link for the customer"><button class="btn" data-act="req-copy">Copy link</button></div>
       <div class="row"><button class="btn ${r.sentAt?"":"primary"}" data-act="req-mail-open">${r.sentAt?"Email the link again":"Email the link"}</button>${expired?`<button class="btn" data-act="req-extend">Extend ${REQ_DAYS} days</button>`:`<button class="btn small" data-act="req-extend">Extend ${REQ_DAYS} days</button>`}${r.status==="sent"&&r.sentAt?`<button class="btn ${reqNeedsRemind(r)?"primary":"small"}" data-act="req-remind-open">Send a reminder</button>`:""}<button class="btn small" data-act="req-cancel">Cancel request</button></div>
@@ -2313,8 +2314,81 @@ function viewReq(id){
       <div class="tablewrap"><table class="list"><thead><tr><th class="num">Qty</th><th>Size</th><th>Type</th><th>Brand / model</th><th>GPM</th><th>Location</th><th>Service</th><th>Serials</th><th>Notes</th></tr></thead><tbody>${meterRows}</tbody></table></div>
       <div class="bd note">${total} meter${total===1?"":"s"} in all.${r.status==="submitted"?(total>BIG_REQUEST?` That's a batch-size job, so <b>Create job</b> makes the job without ${total} separate meter records; the meter list goes in a job note.`:` <b>Create job</b> makes the job (status Not received) with ${total} meter${total===1?"":"s"} filled in from this list.`):""}</div></div>`
     :`<div class="panel"><div class="bd note">The customer hasn't sent the form yet.${r.message?` Your note on their form: “${esc(r.message)}”`:""}</div></div>`}
+    ${r.newCustomer&&s?reqNewCustPanel(r):""}
   </div>`;
 }
+/* ---------- new customers from a request: details, checks and approval (Connor or Hayes) ---------- */
+let reqAppr=null;
+const CUST_APPROVERS_DEFAULT="connor@midamericameter.com,hayes@midamericameter.com";
+const custApprover=()=>MOCK||String(S.settings.custApprovers||CUST_APPROVERS_DEFAULT).toLowerCase().split(",").map(x=>x.trim()).includes(String(userName()).toLowerCase());
+const reqNeedsApproval=r=>!!(r.newCustomer&&!r.custApproval);
+const FREE_MAIL=new Set(["gmail.com","yahoo.com","outlook.com","hotmail.com","live.com","msn.com","aol.com","icloud.com","me.com","comcast.net","att.net","sbcglobal.net","charter.net","verizon.net","protonmail.com","proton.me","ymail.com","mail.com","gmx.com"]);
+const mailDomain=e=>(String(e||"").toLowerCase().match(/@([a-z0-9.-]+\.[a-z]{2,})\s*$/)||[])[1]||"";
+function lev(a,b){if(a===b)return 0;const m=a.length,n=b.length;if(Math.abs(m-n)>3)return 9;let p=[...Array(n+1).keys()];
+  for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]}
+function reqChecks(r){const s=r.submission||{},nc=s.newCust||{};const out=[];
+  if(QBO.state!=="ready")return [{lvl:"info",text:"The QuickBooks customer list isn't loaded, so duplicates couldn't be checked."}];
+  const names=new Map();[...qboMatches(s.company),...qboMatches(r.customer)].forEach(c=>names.set(c.name,c));
+  names.forEach(c=>out.push({lvl:"warn",text:`Similar name already in QuickBooks: <b>${esc(c.name)}</b>`,name:c.name}));
+  const doms=[...new Set([s.email,nc.apEmail].map(mailDomain).filter(d=>d&&!FREE_MAIL.has(d)))];
+  const theirs=new Map();QBO.list.forEach(c=>(c.emails||[]).forEach(e=>{const d=mailDomain(e);if(d&&!FREE_MAIL.has(d)){if(!theirs.has(d))theirs.set(d,[]);theirs.get(d).push(c.name)}}));
+  doms.forEach(d=>{
+    if(theirs.has(d))out.push({lvl:"warn",text:`Email domain <b>${esc(d)}</b> is already used by ${theirs.get(d).slice(0,3).map(n=>`<b>${esc(n)}</b>`).join(", ")}`,name:theirs.get(d)[0]});
+    [...theirs.keys(),"midamericameter.com"].forEach(t=>{if(t!==d&&Math.min(t.length,d.length)>=6&&lev(t,d)<=2)out.push({lvl:"bad",text:`⚠ Email domain <b>${esc(d)}</b> looks like <b>${esc(t)}</b>${theirs.has(t)?` (${esc(theirs.get(t)[0])})`:" (ours)"} but isn't the same. This is how fake purchase orders usually start: confirm by phone with a number you already have.`})})});
+  [s.email,nc.apEmail].filter(e=>e&&FREE_MAIL.has(mailDomain(e))).forEach(e=>out.push({lvl:"info",text:`${esc(e)} is a personal email address, not a company domain.`}));
+  (nc.refs||[]).forEach(x=>{const d=mailDomain(x.email);if(d&&doms.includes(d))out.push({lvl:"warn",text:`Reference <b>${esc(x.company)}</b> uses the customer's own email domain.`})});
+  if(!out.length)out.push({lvl:"ok",text:"No similar customer names or email domains in QuickBooks."});
+  return out}
+function reqNewCustPanel(r){const s=r.submission,nc=s.newCust;const a=r.custApproval;
+  if(!nc)return `<div class="panel"><div class="hd"><h2>New customer</h2></div><div class="bd stack"><div class="note">This customer isn't in QuickBooks, but the form didn't include new-customer details.</div>${a?"":reqApproveBox(r)}</div></div>`;
+  const files=(nc.certs||[]).map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join("<br>");
+  const checks=reqChecks(r);
+  return `<div class="panel"><div class="hd"><h2>New customer${nc.net30?" · net 30 application":""}</h2>${a?`<span class="jstat approved">Approved</span>`:`<span class="jstat warn">Needs approval</span>`}</div><div class="bd stack">
+    <div class="grid g3"><div><div class="note">Billing contact</div>${esc(nc.apName)}<br>${esc(nc.apPhone)}${nc.apPhone?"<br>":""}${esc(nc.apEmail)}</div>
+      <div><div class="note">Industry</div>${esc(nc.industry==="Other"?nc.industryOther||"Other":nc.industry)||'<span class="muted">—</span>'}</div>
+      <div><div class="note">Sales tax</div>${nc.taxExempt?`Exempt / resale # <b>${esc(nc.exemptNo)}</b><br>${files||'<span class="muted">No certificate uploaded</span>'}`:"Taxable"}</div>
+      <div><div class="note">Payment</div>${nc.net30?"<b>Applied for net 30</b>":"Credit card (3% fee)"}</div></div>
+    ${nc.net30?`<div class="tablewrap"><table class="list"><thead><tr><th>Trade reference</th><th>Contact</th><th>Phone</th><th>Email</th></tr></thead><tbody>${(nc.refs||[]).map(x=>`<tr><td>${esc(x.company)}</td><td>${esc(x.contact)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td></tr>`).join("")}</tbody></table></div>
+      <div class="grid g3"><div><div class="note">Bank reference</div>${esc(nc.bank&&nc.bank.name)}<br>${esc(nc.bank&&nc.bank.contact)}${nc.bank&&nc.bank.contact?"<br>":""}${esc(nc.bank&&nc.bank.phone)}</div>
+        <div><div class="note">Authorized signer</div>${esc(nc.signer&&nc.signer.name)}${nc.signer&&nc.signer.title?", "+esc(nc.signer.title):""}<br><span class="note">${nc.authorized?"Confirmed they're authorized to apply and that we may contact references.":"Didn't confirm authorization."}</span></div></div>`:""}
+    <div><div class="note" style="margin-bottom:4px">Checks</div>${checks.map(c=>`<div class="callout ${c.lvl==="bad"?"warn":c.lvl==="ok"?"info":c.lvl==="warn"?"warn":"info"}" style="margin:4px 0;${c.lvl==="bad"?"border-color:var(--fail);color:var(--fail)":""}">${c.text}</div>`).join("")}</div>
+    ${a?`<div class="note">${a.action==="created"?`Added to QuickBooks as <b>${esc(a.name)}</b>${a.terms==="net30"?" with Net 30 terms":""}`:`Matched to the existing QuickBooks customer <b>${esc(a.name)}</b>`} by ${esc(a.by)} on ${fmtDay(a.at)}.${a.termNote?" "+esc(a.termNote):""}</div>`:reqApproveBox(r,checks)}
+  </div></div>`}
+function reqApproveBox(r,checks){const s=r.submission||{},nc=s.newCust||{};
+  if(r.status!=="submitted")return "";
+  if(!custApprover())return `<div class="callout info">Connor or Hayes needs to approve this new customer before the job can be created.</div>`;
+  if(!reqAppr||reqAppr.id!==r.id){const dup=(checks||[]).find(c=>c.name);reqAppr={id:r.id,mode:"new",name:s.company||r.customer,existing:dup?dup.name:"",terms:""}}
+  const A=reqAppr;
+  return `<div class="stack" style="border-top:1px solid var(--line);padding-top:12px"><b>Approve this customer</b>
+    <div class="grid g2"><label class="f">In QuickBooks<select id="rqa-mode" data-rqa="mode"><option value="new" ${A.mode==="new"?"selected":""}>Add as a new customer</option><option value="existing" ${A.mode==="existing"?"selected":""}>It's an existing customer</option></select></label>
+    ${A.mode==="new"?`<label class="f">Customer name in QuickBooks<input id="rqa-name" data-rqa="name" value="${esc(A.name)}"></label>
+      ${nc.net30?`<label class="f">Payment terms<select id="rqa-terms" data-rqa="terms"><option value="" ${A.terms?"":"selected"}>Leave as is (credit card) for now</option><option value="net30" ${A.terms==="net30"?"selected":""}>Net 30 (references checked)</option></select></label>`:""}`
+      :`<label class="f">Existing customer<input id="rqa-existing" data-rqa="existing" data-ac="clients" autocomplete="off" value="${esc(A.existing)}" placeholder="Type to search QuickBooks customers"></label>`}</div>
+    <div class="note">${A.mode==="new"?`Adds the customer to QuickBooks with the billing contact, invoice email, addresses${nc.taxExempt?", resale number":""} and a note with the details above. Then you can create the job.`:"Uses the existing QuickBooks customer for this request and its job; nothing is added to QuickBooks."} To turn the request down, use <b>Cancel request</b> above.</div>
+    <div class="row"><button class="btn primary" data-act="req-approve">${A.mode==="new"?"Approve and add to QuickBooks":"Approve with this customer"}</button></div></div>`}
+async function reqApprove(r,btn){const A=reqAppr;if(!A||A.id!==r.id)return;const s=r.submission||{},nc=s.newCust||{};const by=S.myTech||(account&&account.name)||userName();
+  if(!custApprover()){toast("Only Connor or Hayes can approve new customers.");return}
+  let fresh=r;try{fresh={...await Store.get("requests",r.id),id:r.id}}catch(e){}
+  if(fresh.custApproval){toast("This customer was already approved.");render();return}
+  if(A.mode==="existing"){const c=qboFor(A.existing);if(!c){toast("Pick a customer from the QuickBooks list.");const f=$("#rqa-existing");if(f)f.focus();return}
+    try{await saveReq(fresh,{customer:c.name,custApproval:{action:"linked",name:c.name,at:Date.now(),by}});reqAppr=null;toast(`Approved: this request now uses ${c.name}`)}catch(e){toast("Couldn't save: "+e.message)}render();return}
+  const name=String(A.name||"").trim();if(!name){toast("Enter the customer's name.");return}
+  if(qboFor(name)){toast(`“${name}” is already in QuickBooks. Choose “It's an existing customer”.`);return}
+  if(!confirmClick(btn,"Click again to add to QuickBooks"))return;
+  btn.disabled=true;btn.textContent="Adding…";
+  const notes=[`Added from Meter Testing App request ${reqRef(r)} on ${fmtDay(Date.now())}, approved by ${by}.`,
+    `Contact: ${[s.contact,s.phone,s.email].filter(Boolean).join(", ")}`,
+    nc.apName||nc.apEmail?`Accounts payable: ${[nc.apName,nc.apPhone,nc.apEmail].filter(Boolean).join(", ")}`:"",
+    nc.industry?`Industry: ${nc.industry==="Other"?nc.industryOther||"Other":nc.industry}`:"",
+    nc.taxExempt?`Tax-exempt / resale #: ${nc.exemptNo}${(nc.certs||[]).length?" (certificate in the Meter Testing App SharePoint site)":" (no certificate received yet)"}`:"",
+    nc.net30?`Applied for net 30${A.terms==="net30"?"; approved":"; not approved yet"}.`:"Pays by credit card."].filter(Boolean).join("\n");
+  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:s.company||name,contact:nc.apName||s.contact,email:nc.apEmail||s.email,phone:nc.apPhone||s.phone,bill:s.billTo||s.shipTo,ship:s.shipTo,resaleNum:nc.taxExempt?nc.exemptNo:"",notes,terms:A.terms}});
+    const cn=j.customer&&j.customer.name||name;
+    await saveReq(fresh,{customer:cn,custApproval:{action:"created",name:cn,qboId:j.customer&&j.customer.id,terms:A.terms,termNote:j.termNote||"",at:Date.now(),by}});
+    reqAppr=null;toast(`${cn} added to QuickBooks${j.termNote?". "+j.termNote:""}`);
+    syncQbCustomers(false).then(softRender).catch(()=>{});
+  }catch(e){btn.disabled=false;btn.textContent="Approve and add to QuickBooks";toast("Couldn't add the customer: "+e.message)}
+  render()}
 function reqMailBox(r){const m=reqMail;
   return `<div class="panel" style="border-color:var(--accent)"><div class="bd stack"><div class="grid g2"><label class="f">To<input id="rqm-to" data-rqm="to" value="${esc(m.to)}"></label><label class="f">Subject<input id="rqm-subject" data-rqm="subject" value="${esc(m.subject)}"></label></div>
     <label class="f">Message<textarea id="rqm-body" data-rqm="body" rows="9">${esc(m.body)}</textarea></label>
@@ -2380,7 +2454,7 @@ async function reqAction(act,a){
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){toast("Enter the contact's email address.");$("#rq-email").focus();return true}
     a.disabled=true;const ad=reqAddresses(customer);
     const rec={token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer,contact:String(d.contact||"").trim(),email,phone:formatPhone(d.phone),po:String(d.po||"").trim(),
-      messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||String(d.contact||"").trim()}:null};
+      messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),newCustomer:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||String(d.contact||"").trim()}:null};
     try{stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);reqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Request created. Check the email below and send it, or copy the link.")}
     catch(err){a.disabled=false;toast("Couldn't create the request: "+err.message)}return true}
   const r=cur();if(!r&&!["req-save-settings","req-grant","req-test"].includes(act))return false;
@@ -2396,7 +2470,9 @@ async function reqAction(act,a){
   if(act==="req-extend"){try{await saveReq(r,{expires:Date.now()+REQ_DAYS*864e5});toast(`The link now works until ${fmtDay(Date.now()+REQ_DAYS*864e5)}`)}catch(err){toast("Couldn't save: "+err.message)}render();return true}
   if(act==="req-cancel"){if(!confirmClick(a,"Click again to cancel"))return true;try{await saveReq(r,{status:"cancelled",cancelledAt:Date.now(),cancelledBy:by});toast("Request cancelled. The link no longer works.")}catch(err){toast("Couldn't save: "+err.message)}render();return true}
   if(act==="req-job"){if(!confirmClick(a,`Click again to create the job`))return true;let fresh=r;try{fresh={...await Store.get("requests",r.id)}}catch(e){}
-    if(fresh.status!=="submitted"){toast("This request isn't waiting to be turned into a job.");return true}await reqCreateJob(fresh,a);return true}
+    if(fresh.status!=="submitted"){toast("This request isn't waiting to be turned into a job.");return true}
+    if(reqNeedsApproval(fresh)){toast("Approve the new customer first.");return true}await reqCreateJob(fresh,a);return true}
+  if(act==="req-approve"){await reqApprove(r,a);return true}
   if(act==="req-save-settings"){reqReadSettings();
     try{await putConfig("settings",S.settings);toast("Request form settings saved")}catch(err){toast("Couldn't save: "+err.message)}render();return true}
   if(act==="req-grant"){reqReadSettings();const id=S.settings.requestAppId||"";if(!/^[0-9a-f-]{36}$/i.test(id)){toast("Paste the request form app's ID (a long code with dashes) first.");return true}

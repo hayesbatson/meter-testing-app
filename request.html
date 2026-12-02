@@ -74,6 +74,11 @@ const REF=P.get("r")||"",API=(P.get("api")||"").replace(/[^A-Za-z0-9.-]/g,"");
 let view=null,form=null,mode="loading",err="";
 const blankMeter=()=>({qty:1,size:"",type:"",brand:"",model:"",gpm:"",location:"",serials:"",service:"test",notes:""});
 const blankAddr=()=>({company:"",attn:"",street1:"",street2:"",city:"",state:"",zip:""});
+const INDUSTRIES=["Municipality / utility","Industrial / commercial","Distributor / reseller","Utility contractor","Submeter company","Manufactured home park","Other"];
+const blankRef=()=>({company:"",contact:"",phone:"",email:""});
+const blankNew=()=>({apName:"",apPhone:"",apEmail:"",industry:"",industryOther:"",taxExempt:false,exemptNo:"",certs:[],net30:false,refs:[blankRef(),blankRef(),blankRef()],bank:{name:"",contact:"",phone:""},signer:{name:"",title:""},authorized:false});
+const EMAIL_RE=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+let uploading=0;
 
 async function load(){
   if(!/^\d+\.[A-Za-z0-9_-]{20,64}$/.test(REF)||!API){mode="error";err="This link is incomplete. Please use the full link from Mid America Meter's email, or call 763-478-8041.";return render()}
@@ -81,6 +86,8 @@ async function load(){
     view=j;const p=j.prefill,sub=j.submission;
     form=sub?JSON.parse(JSON.stringify(sub)):{company:p.company,contact:p.contact,phone:p.phone,email:p.email,po:p.po,billTo:p.billTo||blankAddr(),shipTo:p.shipTo||{...blankAddr(),company:p.company,attn:p.contact},callFirst:false,instructions:"",meters:[blankMeter()]};
     form.billTo=form.billTo||blankAddr();form.shipTo=form.shipTo||blankAddr();if(!form.meters.length)form.meters=[blankMeter()];
+    if(p.newCustomer){const n=blankNew();form.newCust={...n,...(form.newCust||{})};const nc=form.newCust;
+      nc.refs=[0,1,2].map(i=>({...blankRef(),...((nc.refs||[])[i]||{})}));nc.bank={...n.bank,...(nc.bank||{})};nc.signer={...n.signer,...(nc.signer||{})};nc.certs=nc.certs||[]}
     mode=sub&&!location.hash.includes("edit")?"done":(j.status==="received"||j.expired)?"done":"form";
   }catch(e){mode="error";err="We couldn't load your request. Check your internet connection and reload the page."}
   render();
@@ -110,6 +117,43 @@ function meterBlock(m,i){
       <label class="f">Serial numbers <span class="opt">(optional, one per line)</span><textarea id="m-${i}-serials" data-p="meters.${i}.serials" rows="3">${esc(m.serials)}</textarea></label>
       <label class="f">Notes about ${m.qty>1?"these meters":"this meter"} <span class="opt">(optional)</span><textarea id="m-${i}-notes" data-p="meters.${i}.notes" rows="3">${esc(m.notes)}</textarea></label></div>
   </div>`}
+function newCustBlock(){const n=form.newCust;
+  const refRow=(r,i)=>`<div class="meter"><h3>Trade reference ${i+1}</h3><div class="grid" style="margin-top:8px">${fld(`newCust.refs.${i}.company`,"Company",{req:true})}${fld(`newCust.refs.${i}.contact`,"Contact name",{req:true})}${fld(`newCust.refs.${i}.phone`,"Phone",{opt:true,type:"tel"})}${fld(`newCust.refs.${i}.email`,"Email",{req:true,type:"email"})}</div></div>`;
+  return `<div class="panel" id="newcust"><h2>New customer account</h2>
+    <p class="note" style="margin-top:6px">You're new to Mid America Meter, so we need a few details to set up your account. You only fill this in once.</p>
+    <h3 style="margin:14px 0 8px;font-size:16px">Billing contact</h3><div class="grid">
+      ${fld("newCust.apName","Accounts payable contact",{req:true})}${fld("newCust.apEmail","Email for invoices",{req:true,type:"email"})}${fld("newCust.apPhone","Accounts payable phone",{opt:true,type:"tel"})}</div>
+    <div class="grid" style="margin-top:12px"><label class="f"><span class="req">Industry</span><select id="newCust-industry" data-p="newCust.industry" data-rr required><option value="">Choose…</option>${INDUSTRIES.map(t=>`<option ${n.industry===t?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
+      ${n.industry==="Other"?fld("newCust.industryOther","Your industry",{req:true}):""}</div>
+    <h3 style="margin:18px 0 8px;font-size:16px">Sales tax</h3>
+    <label class="check"><input type="checkbox" id="newCust-taxExempt" data-p="newCust.taxExempt" data-rr ${n.taxExempt?"checked":""}><span>We're tax-exempt or buying for resale</span></label>
+    ${n.taxExempt?`<div class="grid" style="margin-top:10px">${fld("newCust.exemptNo","Tax-exempt or resale number",{req:true})}
+      <label class="f">Exemption or resale certificate <span class="opt">(PDF or photo, up to 10 MB)</span><input type="file" id="cert-file" accept="application/pdf,image/jpeg,image/png,image/heic,image/heif,.pdf,.jpg,.jpeg,.png,.heic" multiple></label></div>
+      <div id="certs" style="margin-top:8px">${certList()}</div>`:""}
+    <h3 style="margin:18px 0 8px;font-size:16px">Payment terms</h3>
+    <div class="radio" role="radiogroup" aria-label="Payment terms">
+      <label><input type="radio" name="terms" data-p="newCust.net30" data-rr value="" ${n.net30?"":"checked"}>Pay by credit card</label>
+      <label><input type="radio" name="terms" data-p="newCust.net30" data-rr value="1" ${n.net30?"checked":""}>Apply for net 30 terms</label></div>
+    <p class="note" style="margin-top:6px">${n.net30?"Net 30 is subject to approval. Until it's approved, invoices are paid by credit card.":"Credit card payments have a 3% card fee. You can apply for net 30 terms instead."}</p>
+    ${n.net30?`<p class="note" style="margin-top:10px"><b>Trade references:</b> three companies you buy from on credit. Please don't list utilities.</p>
+      ${n.refs.map(refRow).join("")}
+      <div class="meter"><h3>Bank reference</h3><p class="note" style="margin:4px 0 0">We don't need any account numbers.</p><div class="grid" style="margin-top:8px">${fld("newCust.bank.name","Bank name",{req:true})}${fld("newCust.bank.contact","Contact name",{opt:true})}${fld("newCust.bank.phone","Phone",{req:true,type:"tel"})}</div></div>
+      <div class="grid" style="margin-top:12px">${fld("newCust.signer.name","Authorized signer's name",{req:true,auto:"name"})}${fld("newCust.signer.title","Title",{req:true,auto:"organization-title"})}</div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="newCust-authorized" data-p="newCust.authorized" ${n.authorized?"checked":""} required><span>I'm authorized to apply for credit for this company, and Mid America Meter may contact these references.</span></label>`:""}
+  </div>`}
+function certList(){const c=(form.newCust&&form.newCust.certs)||[];
+  return (c.length?`<ul style="margin:0;padding-left:20px">${c.map((f,i)=>`<li>${esc(f.name)} <button type="button" class="btn small" data-act="cert-rm" data-i="${i}">Remove</button></li>`).join("")}</ul>`:'<p class="note">No certificate uploaded yet. You can also email it to us later.</p>')+(uploading?`<p class="note">Uploading ${uploading} file${uploading>1?"s":""}…</p>`:"")}
+async function uploadCerts(files){
+  const box=()=>$("#certs");
+  for(const f of files){
+    if(f.size>10*1024*1024){alert(`“${f.name}” is larger than 10 MB.`);continue}
+    const type=f.type||(/\.pdf$/i.test(f.name)?"application/pdf":/\.png$/i.test(f.name)?"image/png":/\.(heic|heif)$/i.test(f.name)?"image/heic":"image/jpeg");
+    uploading++;if(box())box().innerHTML=certList();
+    try{const r=await fetch(`https://${API}/r/${REF}/file`,{method:"POST",headers:{"Content-Type":type,"X-File-Name":encodeURIComponent(f.name)},body:f});const j=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(j.error||"The file couldn't be uploaded.");form.newCust.certs.push(j.file)}
+    catch(e){alert(e.message||"The file couldn't be uploaded. Check your connection and try again.")}
+    uploading--;if(box())box().innerHTML=certList()}
+}
 function total(){return form.meters.reduce((a,m)=>a+(Math.max(1,parseInt(m.qty)||1)),0)}
 function render(){
   const app=$("#app");
@@ -126,6 +170,7 @@ function render(){
       ${fld("company","Company or utility",{req:true,auto:"organization"})}${fld("contact","Contact name",{req:true,auto:"name"})}${fld("phone","Phone",{req:true,type:"tel",auto:"tel"})}${fld("email","Email for test results",{req:true,type:"email",auto:"email"})}${fld("po","Your PO #",{opt:true})}</div>
       <label class="check" style="margin-top:14px"><input type="checkbox" id="callFirst" data-p="callFirst" ${form.callFirst?"checked":""}><span>Call or email me with an estimate before any work is done</span></label>
       <label class="f" style="margin-top:12px">Special instructions <span class="opt">(optional)</span><textarea id="instructions" data-p="instructions" rows="3">${esc(form.instructions)}</textarea></label></div>
+    ${form.newCust?newCustBlock():""}
     <div class="panel stack"><h2>Addresses</h2><div style="margin-top:12px">${addrBlock("shipTo","Return the meters to","Where we ship your meters after testing.")}</div>
       <div style="margin-top:18px">${addrBlock("billTo","Bill to",'Leave blank if it\'s the same as the return address.')}</div></div>
     <div class="panel"><div class="row spread"><h2>Meters</h2><span class="note" id="tot">${total()} meter${total()===1?"":"s"} in all</span></div>
@@ -147,22 +192,27 @@ function renderDone(){
       <div class="grid" style="margin-top:12px"><div><div class="note">From</div><div class="addr">${esc(s.company)}<br>${esc(s.contact)} · ${esc(s.phone)}<br>${esc(s.email)}${s.po?`<br>PO # ${esc(s.po)}`:""}</div></div>
         <div><div class="note">Ship to</div><div class="addr">${MAM.name}<br>${MAM.street}<br>${MAM.city}</div></div></div>
       <table style="margin-top:14px"><thead><tr><th>Qty</th><th>Size</th><th>Type</th><th>Brand / model</th><th>Service</th><th>Serials</th></tr></thead><tbody>${rows}</tbody></table>
-      <p class="note" style="margin-top:10px">${total()} meter${total()===1?"":"s"} in all.${s.callFirst?" Please call or email with an estimate before any work.":""}</p></div>`;
+      <p class="note" style="margin-top:10px">${total()} meter${total()===1?"":"s"} in all.${s.callFirst?" Please call or email with an estimate before any work.":""}</p></div>
+    ${s.newCust?`<div class="panel noprint"><h2>New customer account</h2><p class="note" style="margin-top:6px">We have your account details${s.newCust.net30?" and your net 30 application":""}. We'll set up your account and contact you if we need anything else.${s.newCust.taxExempt&&!(s.newCust.certs||[]).length?" Please email us your exemption or resale certificate.":""}</p></div>`:""}`;
 }
-document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||!t.dataset.p)return;t.classList.remove("err-field");
-  set(t.dataset.p,t.type==="checkbox"?t.checked:t.value);if(/\.qty$/.test(t.dataset.p)){const el=$("#tot");if(el)el.textContent=`${total()} meter${total()===1?"":"s"} in all`}});
-document.addEventListener("change",e=>{const t=e.target;if(t.type==="radio"&&t.dataset.p)set(t.dataset.p,t.value)});
+document.addEventListener("input",e=>{const t=e.target;if(!t.dataset||!t.dataset.p||t.type==="radio")return;t.classList.remove("err-field");
+  set(t.dataset.p,t.type==="checkbox"?t.checked:t.value);if("rr" in t.dataset){const y=window.scrollY;render();window.scrollTo(0,y);const el=document.getElementById(t.id);if(el)el.focus()}if(/\.qty$/.test(t.dataset.p)){const el=$("#tot");if(el)el.textContent=`${total()} meter${total()===1?"":"s"} in all`}});
+document.addEventListener("change",e=>{const t=e.target;
+  if(t.id==="cert-file"){const fs=[...t.files];t.value="";uploadCerts(fs);return}
+  if(t.type==="radio"&&t.dataset.p){set(t.dataset.p,t.dataset.p==="newCust.net30"?!!t.value:t.value);if("rr" in t.dataset){const y=window.scrollY;render();window.scrollTo(0,y)}}});
 document.addEventListener("click",e=>{const a=e.target.closest("[data-act]");if(!a)return;const i=+a.dataset.i;
   if(a.dataset.act==="add"){form.meters.push(blankMeter());render();const f=document.getElementById(`m-${form.meters.length-1}-qty`);if(f){f.focus();f.select()}}
   else if(a.dataset.act==="copy"){const c=JSON.parse(JSON.stringify(form.meters[i]));c.serials="";form.meters.splice(i+1,0,c);render();const f=document.getElementById(`m-${i+1}-qty`);if(f){f.focus();f.select()}}
   else if(a.dataset.act==="rm"){form.meters.splice(i,1);render()}
   else if(a.dataset.act==="print"){window.print()}
+  else if(a.dataset.act==="cert-rm"){form.newCust.certs.splice(i,1);const b=$("#certs");if(b)b.innerHTML=certList()}
   else if(a.dataset.act==="edit"){mode="form";render();window.scrollTo(0,0)}
 });
 document.addEventListener("submit",async e=>{e.preventDefault();
-  const req=[...document.querySelectorAll("[required]")].filter(x=>!String(x.value).trim());
+  if(uploading){$("#msg").innerHTML=`<div class="msg info">Please wait for the certificate to finish uploading.</div>`;return}
+  const req=[...document.querySelectorAll("[required]")].filter(x=>x.type==="checkbox"?!x.checked:!String(x.value).trim());
+  document.querySelectorAll('input[type="email"]').forEach(x=>{if(x.value.trim()&&!EMAIL_RE.test(x.value.trim())&&!req.includes(x))req.push(x)});
   form.meters.forEach((m,i)=>{if(!String(m.size).trim())req.push(document.getElementById(`m-${i}-size`))});
-  const em=$("#email");if(em&&em.value&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em.value))req.push(em);
   req.forEach(x=>x&&x.classList.add("err-field"));
   const msg=$("#msg");
   if(req.length){msg.innerHTML=`<div class="msg err">Please fill in the ${req.length===1?"highlighted field":req.length+" highlighted fields"}.</div>`;req[0].focus();return}
