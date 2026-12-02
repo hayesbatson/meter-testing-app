@@ -143,12 +143,19 @@ function newCustBlock(){const n=form.newCust;
   </div>`}
 function certList(){const c=(form.newCust&&form.newCust.certs)||[];
   return (c.length?`<ul style="margin:0;padding-left:20px">${c.map((f,i)=>`<li>${esc(f.name)} <button type="button" class="btn small" data-act="cert-rm" data-i="${i}">Remove</button></li>`).join("")}</ul>`:'<p class="note">No certificate uploaded yet. You can also email it to us later.</p>')+(uploading?`<p class="note">Uploading ${uploading} file${uploading>1?"s":""}…</p>`:"")}
+/* iPhone photos (HEIC) become JPEGs here, so SharePoint and QuickBooks get a common format. The converter (lib/heic2any.min.js, MIT) loads only when needed. */
+const isHeic=f=>/^image\/hei[cf]$/i.test(f.type)||/\.hei[cf]$/i.test(f.name);
+let heicLib=null;
+function loadHeic(){return heicLib||(heicLib=new Promise((ok,bad)=>{const sc=document.createElement("script");sc.src="lib/heic2any.min.js";sc.onload=()=>window.heic2any?ok(window.heic2any):bad(new Error("converter"));sc.onerror=()=>{heicLib=null;bad(new Error("converter"))};document.head.appendChild(sc)}))}
+async function toJpeg(f){try{const conv=await loadHeic();let out=await conv({blob:f,toType:"image/jpeg",quality:0.85});if(Array.isArray(out))out=out[0];
+    return new File([out],f.name.replace(/\.hei[cf]$/i,"")+".jpg",{type:"image/jpeg"})}catch(e){return f}} // if it can't convert, send the original
 async function uploadCerts(files){
   const box=()=>$("#certs");
-  for(const f of files){
+  for(let f of files){
     if(f.size>10*1024*1024){alert(`“${f.name}” is larger than 10 MB.`);continue}
-    const type=f.type||(/\.pdf$/i.test(f.name)?"application/pdf":/\.png$/i.test(f.name)?"image/png":/\.(heic|heif)$/i.test(f.name)?"image/heic":"image/jpeg");
     uploading++;if(box())box().innerHTML=certList();
+    if(isHeic(f)){f=await toJpeg(f);if(f.size>10*1024*1024){alert(`“${f.name}” is larger than 10 MB.`);uploading--;if(box())box().innerHTML=certList();continue}}
+    const type=f.type||(/\.pdf$/i.test(f.name)?"application/pdf":/\.png$/i.test(f.name)?"image/png":/\.(heic|heif)$/i.test(f.name)?"image/heic":"image/jpeg");
     try{const r=await fetch(`https://${API}/r/${REF}/file`,{method:"POST",headers:{"Content-Type":type,"X-File-Name":encodeURIComponent(f.name)},body:f});const j=await r.json().catch(()=>({}));
       if(!r.ok)throw new Error(j.error||"The file couldn't be uploaded.");form.newCust.certs.push(j.file)}
     catch(e){alert(e.message||"The file couldn't be uploaded. Check your connection and try again.")}
