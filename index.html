@@ -1407,7 +1407,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.25.0";
+const APP_VERSION="1.25.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3024,17 +3024,29 @@ const vmHas=k=>!!((S.vmCfg||{}).t||{})[k];
 /* Phone systems often send 8-bit mu-law/A-law WAVs: turn them into plain 16-bit PCM so every browser plays them and Whisper reads them */
 function vmPcm(bytes){try{const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);const tag=(o)=>String.fromCharCode(bytes[o],bytes[o+1],bytes[o+2],bytes[o+3]);
   if(tag(0)!=="RIFF"||tag(8)!=="WAVE")return null;let p=12,fmt=null,data=null;
-  while(p+8<=bytes.length){const id=tag(p),len=v.getUint32(p+4,true);if(id==="fmt ")fmt={code:v.getUint16(p+8,true),ch:v.getUint16(p+10,true),rate:v.getUint32(p+12,true),bits:v.getUint16(p+22,true)};
+  while(p+8<=bytes.length){const id=tag(p),len=v.getUint32(p+4,true);if(id==="fmt ")fmt={code:v.getUint16(p+8,true),ch:v.getUint16(p+10,true),rate:v.getUint32(p+12,true),align:v.getUint16(p+20,true),bits:v.getUint16(p+22,true)};
     if(id==="data"){data=bytes.subarray(p+8,Math.min(bytes.length,p+8+len));break}p+=8+len+(len&1)}
   if(!fmt||!data)return null;if(fmt.code===1&&fmt.bits===16)return null; // already plain PCM
   let pcm;
   if(fmt.code===7){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++){const u=~data[i]&255;const t=((u&15)<<3)+132<<((u&112)>>4);pcm[i]=u&128?132-t:t-132}}
   else if(fmt.code===6){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++){const a=data[i]^85;let t=(a&15)<<4;const seg=(a&112)>>4;t=seg===0?t+8:seg===1?t+264:(t+264)<<(seg-1);pcm[i]=a&128?t:-t}}
   else if(fmt.code===1&&fmt.bits===8){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++)pcm[i]=(data[i]-128)<<8}
+  else if(fmt.code===17&&fmt.bits===4&&fmt.align){pcm=vmImaAdpcm(data,fmt.ch,fmt.align)} // IMA ADPCM (what Nextiva sends)
   else return null;
   const n=pcm.length*2,out=new Uint8Array(44+n),w=new DataView(out.buffer);const put=(o,t)=>[...t].forEach((c,i)=>out[o+i]=c.charCodeAt(0));
   put(0,"RIFF");w.setUint32(4,36+n,true);put(8,"WAVE");put(12,"fmt ");w.setUint32(16,16,true);w.setUint16(20,1,true);w.setUint16(22,fmt.ch,true);w.setUint32(24,fmt.rate,true);w.setUint32(28,fmt.rate*fmt.ch*2,true);w.setUint16(32,fmt.ch*2,true);w.setUint16(34,16,true);put(36,"data");w.setUint32(40,n,true);
-  out.set(new Uint8Array(pcm.buffer),44);return out}catch(e){return null}}
+  out.set(new Uint8Array(pcm.buffer,pcm.byteOffset,n),44);return out}catch(e){return null}}
+const IMA_STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+const IMA_IDX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+function vmImaAdpcm(data,ch,align){const per=(align-4*ch)*8/(4*ch)+1;const blocks=Math.ceil(data.length/align);const out=new Int16Array(blocks*per*ch);let o=0;
+  for(let bk=0;bk<blocks;bk++){const blk=data.subarray(bk*align,Math.min(data.length,(bk+1)*align));if(blk.length<4*ch)break;
+    const pred=[],idx=[];for(let c=0;c<ch;c++){let v=blk[c*4]|(blk[c*4+1]<<8);if(v&0x8000)v-=0x10000;pred[c]=v;idx[c]=Math.min(88,blk[c*4+2]);out[o+c]=v}
+    const n=Math.floor((blk.length-4*ch)*2/ch);const buf=new Int16Array(n*ch);
+    for(let c=0;c<ch;c++){let k=0;for(let w=4*ch+c*4;w<blk.length&&k<n;w+=4*ch)for(let j=0;j<4&&k<n;j++){const byte=blk[w+j];for(const nib of [byte&15,byte>>4]){
+      const step=IMA_STEP[idx[c]];let d=step>>3;if(nib&4)d+=step;if(nib&2)d+=step>>1;if(nib&1)d+=step>>2;pred[c]+=nib&8?-d:d;pred[c]=Math.max(-32768,Math.min(32767,pred[c]));
+      idx[c]=Math.max(0,Math.min(88,idx[c]+IMA_IDX[nib]));buf[k*ch+c]=pred[c];k++}}}
+    o+=ch;out.set(buf,o);o+=n*ch}
+  return out.subarray(0,o)}
 async function vmAudio(box,id,silent){const k=box+"|"+id;if(VM.audio[k])return VM.audio[k];
   const a=await Store.mailAudio(box,id,silent);if(!a)throw new Error("No recording is attached to this voicemail email.");
   const pcm=/wav/i.test(a.type+a.name)?vmPcm(a.bytes):null;const bytes=pcm||a.bytes;const type=pcm?"audio/wav":(/wav/i.test(a.type)?"audio/wav":a.type);
