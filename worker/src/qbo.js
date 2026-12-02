@@ -165,7 +165,8 @@ function mapCustomer(c) {
 }
 function summarizeEstimate(e) {
   return {
-    id: e.Id, docNumber: e.DocNumber || "", syncToken: e.SyncToken, total: e.TotalAmt, status: e.TxnStatus || "",
+    id: e.Id, docNumber: e.DocNumber || "", syncToken: e.SyncToken, total: e.TotalAmt, status: e.TxnStatus || "", txnDate: e.TxnDate || "",
+    created: e.MetaData && e.MetaData.CreateTime, emailStatus: e.EmailStatus || "", email: (e.BillEmail && e.BillEmail.Address) || "",
     updated: e.MetaData && e.MetaData.LastUpdatedTime, customer: e.CustomerRef && e.CustomerRef.name,
     lines: (e.Line || []).filter(l => l.DetailType === "SalesItemLineDetail").map(l => ({ item: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.name, qty: l.SalesItemLineDetail.Qty, desc: l.Description || "", amount: l.Amount })),
   };
@@ -240,6 +241,16 @@ export async function handleQbo(req, env, g, url, json) {
     }
     if (path === "/customer" && req.method === "POST") return json(...await createCustomer(env, g, user, await req.json().catch(() => null)));
     if (path === "/customer/attach" && req.method === "POST") return json(...await attachToExisting(env, g, user, await req.json().catch(() => null)));
+    if (path === "/estimates" && req.method === "GET") {
+      const ids = String(url.searchParams.get("ids") || "").split(",").filter(x => /^\d{1,12}$/.test(x)).slice(0, 200);
+      const name = String(url.searchParams.get("customer") || "");
+      let rows = [];
+      if (ids.length) rows = await queryAll(env, g, `select * from Estimate where Id in (${ids.map(i => `'${i}'`).join(",")})`);
+      else if (name) { const c = await findCustomer(env, g, name); if (c) rows = await queryAll(env, g, `select * from Estimate where CustomerRef = '${qstr(c.Id)}'`); }
+      return json({ estimates: rows.map(summarizeEstimate) });
+    }
+    let pm = path.match(/^\/estimate\/(\d+)\/pdf$/);
+    if (pm && req.method === "GET") return json(await estimatePdf(env, g, pm[1]));
     let m = path.match(/^\/estimate\/(\d+)$/);
     if (m && req.method === "GET") return json(summarizeEstimate((await qb(env, g, `/estimate/${m[1]}`)).Estimate));
     if (path === "/estimate" && req.method === "POST") {
@@ -252,7 +263,9 @@ export async function handleQbo(req, env, g, url, json) {
       const items = await queryAll(env, g, `select Id, Name, UnitPrice from Item where Id in (${ids.map(i => `'${i}'`).join(",")})`);
       const price = new Map(items.map(i => [i.Id, Number(i.UnitPrice) || 0]));
       const Line = b.lines.map(l => {
-        const qty = Math.max(0, Number(l.qty) || 1), p = price.get(String(l.itemId)) || 0;
+        const qty = Math.max(0, Number(l.qty) || 1);
+        const own = b.priced && l.price !== "" && l.price != null && Number.isFinite(Number(l.price)) ? Math.max(0, Math.round(Number(l.price) * 10000) / 10000) : null; // product estimates: price set in the app
+        const p = own != null ? own : (price.get(String(l.itemId)) || 0);
         return { DetailType: "SalesItemLineDetail", Amount: Math.round(qty * p * 100) / 100, Description: String(l.desc || "").slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: p, TaxCodeRef: { value: "NON" } } };
       });
       const note = String(b.memo || "").slice(0, 4000);
@@ -358,4 +371,15 @@ async function qbUpload(env, g, customerId, f, retried) {
     throw new Error(e0 ? (e0.Detail || e0.Message) : "QuickBooks error " + r.status);
   }
   return j;
+}
+
+/* the estimate as QuickBooks prints it, for attaching to a follow-up email */
+function b64big(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+async function estimatePdf(env, g, id, retried) {
+  const c = await getConn(env, g, false, !!retried);
+  if (!c) { const e = new Error("QuickBooks isn't connected yet."); e.status = 409; throw e; }
+  const r = await fetch(`${apiBase(env)}/v3/company/${c.realmId}/estimate/${id}/pdf?minorversion=${MINOR}`, { headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/pdf" } });
+  if (r.status === 401 && !retried) return estimatePdf(env, g, id, true);
+  if (!r.ok) { const e = new Error("QuickBooks couldn't make the estimate PDF (" + r.status + ")"); e.status = 502; throw e; }
+  return { pdf: b64big(new Uint8Array(await r.arrayBuffer())) };
 }

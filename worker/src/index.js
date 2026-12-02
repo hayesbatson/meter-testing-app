@@ -64,7 +64,8 @@ export default {
         if (text.length > MAX_BODY) return json({ error: "That's too much information for one request. Split it into two, or contact Mid America Meter." }, 413);
         const sub = cleanSubmission(safeParse(text), data, itemId);
         if (!sub) return json({ error: "Some of the information couldn't be read. Check the form and try again." }, 400);
-        if (!sub.meters.length) return json({ error: "Add at least one meter." }, 400);
+        if (data.kind !== "setup" && !sub.meters.length) return json({ error: "Add at least one meter." }, 400);
+        if (data.kind === "setup") sub.meters = [];
         const now = Date.now();
         const next = { ...data, status: "submitted", submission: sub, submittedAt: now, firstSubmittedAt: data.firstSubmittedAt || now, submitCount: (data.submitCount || 0) + 1 };
         await patchItem(env, itemId, { Data: JSON.stringify(next), Status: "Submitted", Customer: (sub.company || data.customer || "").slice(0, 255) });
@@ -80,7 +81,8 @@ export default {
 /* only what the customer should see: what MAM pre-filled and what they sent */
 function publicView(d, itemId, expired) {
   return {
-    ref: "R" + itemId,
+    ref: "SA" + itemId,
+    kind: d.kind === "setup" ? "setup" : "service",
     status: d.status === "converted" ? "received" : d.status,
     expired: !!expired,
     expires: d.expires || null,
@@ -89,6 +91,7 @@ function publicView(d, itemId, expired) {
       company: d.customer || "", contact: d.contact || "", email: d.email || "", phone: d.phone || "", po: d.po || "",
       billTo: d.billTo || null, shipTo: d.shipTo || null, message: d.messageToCustomer || "",
       newCustomer: !!d.newCustomer,
+      meters: Array.isArray(d.prefillMeters) ? d.prefillMeters.slice(0, MAX_METER_ROWS) : [],
     },
     submission: d.submission || null,
   };
@@ -160,6 +163,7 @@ function cleanSubmission(x, data = {}, itemId = "") {
     company: s(x.company), contact: s(x.contact), phone: s(x.phone, 60), email: s(x.email, 200), po: s(x.po, 100),
     billTo: addr(x.billTo), shipTo: addr(x.shipTo), callFirst: !!x.callFirst, instructions: s(x.instructions, LONG), meters,
     newCust: cleanNewCust(x.newCust, data, itemId),
+    authorizeService: !!x.authorizeService,
   };
 }
 function safeParse(t) { try { return JSON.parse(t) } catch (e) { return null } }

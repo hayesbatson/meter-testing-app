@@ -122,6 +122,9 @@ textarea{resize:vertical;min-height:64px}
 .sec{border-top:1px solid var(--line);padding-top:16px;margin-top:4px}
 .note{font-size:13px;color:var(--muted)}
 .callout{padding:10px 12px;border-radius:8px;font-size:14px}
+.fu{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface)}.fu.late{border-left:4px solid var(--fail)}
+.fu-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.choice{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;background:var(--surface)}.choice input{width:auto;align-self:flex-start}.choice.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft,rgba(138,93,18,.15))}
 .callout.warn{background:var(--warn-bg);color:var(--ink)}
 .callout.info{background:var(--info-bg);color:var(--ink)}
 .savestate{font-size:12px;color:var(--muted)}
@@ -419,15 +422,15 @@ const rangeTxt=lim=>lim?`${lim[0].toFixed(1)}–${lim[1].toFixed(1)}%`:"no limit
 /* ---------- routing ---------- */
 function route(){
   const h=decodeURIComponent(location.hash.slice(1));
-  for(const p of ["job","meter","report","hist","email","cust","req"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
+  for(const p of ["job","meter","report","hist","email","cust","req","sale"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
   if(h.startsWith("order-"))return{v:"job",id:h.slice(6)};
   if(h==="qbo"||h.startsWith("qbo-"))return{v:"qbo",id:h.slice(4)};
   if(h.startsWith("fphoto-"))return{v:"fphoto",id:h.slice(7)};
   if(h.startsWith("fieldrep-"))return{v:"fieldrep",id:h.slice(9)};
   if(h.startsWith("bphone-"))return{v:"bphone",id:h.slice(7)};
   if(h.startsWith("batch-")){const [id,tab,n]=h.slice(6).split(".");return{v:"batch",id,tab:tab||"job",n}}
-  if(h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew")return{v:h};
-  return{v:"jobs"};
+  if(h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs")return{v:h};
+  return{v:String(userName()).toLowerCase().startsWith("mid@")?"jobs":"desk"}; // the shop terminal opens on jobs; everyone else on the Sales desk
 }
 function go(h){if(location.hash==="#"+h)render();else location.hash=h}
 
@@ -439,9 +442,9 @@ function render(){
   const ae=document.activeElement,fid=ae&&ae.id,selS=ae&&ae.selectionStart,selE=ae&&ae.selectionEnd;
   const r=route();
   const reviewN=[...S.meters.values()].filter(m=>m.status==="ready"||m.status==="question").length;
-  const reqN=REQ.state==="ready"?reqSubmittedN():0;
-  $("#nav").innerHTML=[["jobs","Jobs &amp; meters"],["requests","Requests"+(reqN?`<span class="count">${reqN}</span>`:"")],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["customers","Customers"],["perf","Performance"],["setup","Limits &amp; lists"]]
-    .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
+  const deskN=REQ.state==="ready"?deskCount():0;
+  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["customers","Customers"],["jobs","Jobs &amp; meters"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],["setup","Limits &amp; lists"]]
+    .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
   $("#nav").hidden=mode!=="ready";
   const app=$("#app");
@@ -463,7 +466,10 @@ function render(){
   else if(r.v==="perf")app.innerHTML=viewPerf();
   else if(r.v==="customers")app.innerHTML=viewCustomers();
   else if(r.v==="requests")app.innerHTML=viewRequests();
-  else if(r.v==="reqnew")app.innerHTML=viewReqNew();
+  else if(r.v==="reqnew"){if(!inqDraft)inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"service",meters:[]};app.innerHTML=viewInq()}
+  else if(r.v==="desk")app.innerHTML=viewDesk();
+  else if(r.v==="inq")app.innerHTML=viewInq();
+  else if(r.v==="sale")app.innerHTML=viewSale(r.id);
   else if(r.v==="req")app.innerHTML=viewReq(r.id);
   else if(r.v==="cust")app.innerHTML=viewCustomer(r.id);
   else if(r.v==="addrimport")app.innerHTML=viewAddrImport();
@@ -1141,6 +1147,15 @@ document.addEventListener("click",async e=>{
       S.orders.set(o.id,n);try{await put("orders",o.id,n);toast(n.shipAddrId?"Filled from the address book":"Filled from QuickBooks")}catch(err){toast("Couldn't save: "+err.message)}render();return}
     if(act==="track-copy"){copyText(a.dataset.t).then(ok=>{if(ok)toast("Tracking number copied. Paste it on the carrier's page.")});return}
     if(act&&act.startsWith("req-")&&await reqAction(act,a))return;
+    if(act==="fu-send"&&fuBox&&fuBox.saleRec){await saleSendEmail(a);return}
+    if(act&&act.startsWith("fu-")&&await fuAction(act,a))return;
+    if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
+    if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
+    if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
+    if(act==="cust-sale"){const n=a.dataset.c,cc=qboFor(n)||{};saleDraft={customer:n,contact:cc.contact||"",email:(cc.emails||[])[0]||"",phone:formatPhone(phoneMain(cc.phone||"")),lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};go("sale-new");return}
+    if(act==="desk-jobs"){jobFilter=a.dataset.st;go("jobs");return}
+    if(act==="desk-save-settings"){const dv=num($("#sd-days").value);S.settings.followDays=dv&&dv>0?Math.round(dv):FOLLOW_DAYS_DEFAULT;S.settings.salesEmail=String($("#sd-from").value||"").trim();
+      try{await putConfig("settings",S.settings);toast("Sales desk settings saved")}catch(err){toast("Couldn't save: "+err.message)}render();return}
     if(act&&act.startsWith("qb-")&&await qbAction(act,a))return;
     if(act==="ob-retry"){obFlush();return}
     if(act&&(act.startsWith("fp-")||act==="fld-import")&&await fieldPhotoAction(act,a))return;
@@ -1284,6 +1299,17 @@ document.addEventListener("input",e=>{
   if(e.target&&e.target.id==="fp-q"){fpState.q=e.target.value;render();return}
   const t=e.target;
   if(t.id==="jsearch"){jobSearch=t.value;render();return}
+  if(t.id==="desk-search"){deskSearch=t.value;render();return}
+  if(t.dataset&&t.dataset.fu&&fuBox){fuBox[t.dataset.fu]=t.type==="checkbox"?t.checked:t.value;return}
+  if(t.dataset&&t.dataset.inq&&inqDraft){if(t.type==="radio"){inqDraft.choice=t.value;render();return}inqDraft[t.dataset.inq]=t.value;
+    if(t.dataset.inq==="customer"){const was=inqDraft._pf;if(qboFor(t.value)&&was!==t.value){inqDraft._pf=t.value;inqPrefill(true);["contact","email","phone"].forEach(k=>{const el=$("#inq-"+k);if(el)el.value=inqDraft[k]})}const box=$("#inq-info");if(box)box.innerHTML=inqCustomerInfo(t.value)}return}
+  if(t.dataset&&t.dataset.inqm&&inqDraft){const [i,k]=t.dataset.inqm.split("|");inqDraft.meters[+i][k]=t.value;return}
+  if(t.dataset&&t.dataset.sale&&saleDraft){saleDraft[t.dataset.sale]=t.value;return}
+  if(t.dataset&&t.dataset.sl&&saleDraft){const [i,k]=t.dataset.sl.split("|");const l=saleDraft.lines[+i];l[k]=t.value;
+    if(k==="name"){const it=(qbCfg().items||[]).find(x=>x.name===t.value);const had=l.itemId;l.itemId=it?it.id:"";if(it&&(l.price===""||l.price==null||had))l.price=String(it.price||0);if(it||had)render();return}
+    saleUpdateTotals();return}
+  if(t.id==="ab-customer"){const box=$("#ab-dup");if(box){const v=t.value.trim();const m=v&&!qboFor(v)?qboMatches(v):[];const app=v?allCustomerNames().filter(n=>ckey(n)!==ckey(v)&&normName(n)===normName(v)):[];
+    box.innerHTML=qboFor(v)?'<div class="callout info">Already a QuickBooks customer.</div>':m.length||app.length?`<div class="callout warn">Similar customers already exist: ${[...new Set([...m.map(x=>x.name),...app])].map(esc).join(", ")}. Use that name if it's the same customer.</div>`:v&&QBO.state==="ready"?'<div class="note">Not in QuickBooks. To set up a new customer in QuickBooks, use <a href="#desk">New inquiry</a> so they fill in their details and get approved.</div>':""}}
   if(t.id==="csearch"){custSearch=t.value;render();return}
   if(t.dataset.rq&&reqDraft){reqDraft[t.dataset.rq]=t.value;return}
   if(t.dataset.rqm&&reqMail){reqMail[t.dataset.rqm]=t.value;return}
@@ -1366,7 +1392,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
   lists:{orders:"MTA Jobs",meters:"MTA Meters",config:"MTA Config"},folder:"MeterTestingApp"};
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.21.2";
+const APP_VERSION="1.22.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1679,7 +1705,7 @@ function viewHist(wo){
 
 /* ---------- setup & data (on the Limits & lists page) ---------- */
 function viewDataPanel(){
-  return emailSettingsPanel()+requestFormPanel()+carriersPanel()+viewDataPanel2();
+  return emailSettingsPanel()+salesDeskPanel()+requestFormPanel()+carriersPanel()+viewDataPanel2();
 }
 function viewDataPanel2(){
   const links=Object.entries(S.settings.techLinks||{}).map(([e,t])=>`${e} = ${t}`).join("\n");
@@ -1820,7 +1846,7 @@ function fillFromQbo(n,overwrite){
 const QB={status:null,loading:false,err:"",items:null};
 const qbCfg=()=>{const c=S.qbCfg||(S.qbCfg={map:{},items:[],itemsAt:0,connected:false});if(!Array.isArray(c.rules))c.rules=[];return c};
 const qbOn=()=>!!(qbCfg().connected&&reqApi());
-async function qbCall(path,opt={}){const api=reqApi();if(!api)throw new Error("The online service isn't set up yet (Limits & lists → Customer request form).");
+async function qbCall(path,opt={}){const api=reqApi();if(!api)throw new Error("The online service isn't set up yet (Limits & lists → Customer forms).");
   const headers={Authorization:"Bearer "+(MOCK?"mock":await getToken())};let body;if(opt.json!==undefined){headers["Content-Type"]="application/json";body=JSON.stringify(opt.json)}
   let r;try{r=await fetch(`https://${api}/qbo${path}`,{method:opt.method||"GET",headers,body})}catch(e){throw new Error("Can't reach the online service. Check the internet connection and try again.")}
   const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.error||("Error "+r.status));e.status=r.status;e.data=j;throw e}return j}
@@ -1923,7 +1949,7 @@ function viewQbo(){const st=QB.status,c=qbCfg(),r=route();
   if(!QB.status&&!QB.loading&&!QB.err)setTimeout(loadQbStatus,0);
   const msg={connected:["ok","QuickBooks is connected."],cancelled:["warn","The QuickBooks connection was cancelled."],expired:["warn","That connection attempt timed out. Click Connect again."],failed:["warn","QuickBooks didn't finish connecting. Click Connect again."]}[r.id];
   const test=st&&st.env!=="production";
-  const statusHTML=!reqApi()?`<div class="callout warn">Set up the online service first (Limits &amp; lists → Customer request form).</div>`
+  const statusHTML=!reqApi()?`<div class="callout warn">Set up the online service first (Limits &amp; lists → Customer forms).</div>`
     :QB.err?`<div class="callout warn">Couldn't check QuickBooks: ${esc(QB.err)}</div>`
     :!st?`<div class="note">Checking…</div>`
     :st.connected?`<div>Connected to <b>${esc(st.company||"QuickBooks")}</b>${test?' <span class="jstat warn">Intuit test company</span>':""}. Connected ${st.connectedAt?fmtDay(st.connectedAt):""}${st.connectedBy?" by "+esc(st.connectedBy):""}.</div>
@@ -2228,8 +2254,8 @@ function contactPanel(o){
 /* ---------- customer meter requests: a link the customer fills in (request.html), saved in SharePoint list "MTA Requests" ---------- */
 const REQ={state:"idle",list:[],err:""};
 const REQ_DAYS=60;
-const REQ_STATUS={sent:"Waiting for customer",submitted:"Submitted",converted:"Job created",cancelled:"Cancelled"};
-const REQ_CLS={sent:"info",submitted:"warn",converted:"approved",cancelled:"done"};
+const REQ_STATUS={sent:"Waiting for customer",submitted:"Ready to review",converted:"Job created",cancelled:"Cancelled",done:"Customer set up",estimate:"Estimate sent",won:"Accepted",lost:"Not going ahead"};
+const REQ_CLS={sent:"info",submitted:"warn",converted:"approved",cancelled:"done",done:"approved",estimate:"info",won:"approved",lost:"done"};
 const BIG_REQUEST=40; // more meters than this: create the job without individual meters (batch-size)
 let reqFilter="open",reqDraft=null,reqMail=null;
 async function loadRequests(){
@@ -2238,7 +2264,7 @@ async function loadRequests(){
   catch(e){REQ.state="error";REQ.err=e.message}
 }
 const reqData=r=>r;
-const reqRef=r=>"R"+r.id;
+const reqRef=r=>(reqKind(r)==="setup"?"CS":reqKind(r)==="sale"?"PE":"SA")+r.id;
 const reqMeters=r=>((r.submission&&r.submission.meters)||[]).reduce((a,m)=>a+(Math.max(1,num(m.qty)||1)),0);
 function reqToken(){const b=new Uint8Array(24);crypto.getRandomValues(b);return btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 const reqApi=()=>String(S.settings.requestApi||"").trim().replace(/^https?:\/\//,"").replace(/\/.*$/,"");
@@ -2250,16 +2276,16 @@ async function saveReq(r,changes){const fresh=await Store.get("requests",r.id);c
 const reqSubmittedN=()=>REQ.list.filter(r=>r.status==="submitted").length;
 
 function viewRequests(){
-  if(REQ.state==="missing")return `<div class="panel" style="max-width:640px;margin:30px auto"><div class="bd stack"><h1>Customer requests</h1>
-    <p class="muted" style="margin:0">Send customers a link to an online form instead of the paper Authorization Form. They enter their details once and list their meters; you turn the answers into a job with one click. This creates the request list in your SharePoint site.</p>
-    <button class="btn primary" data-act="req-setup" style="align-self:flex-start">Set up customer requests</button></div></div>`;
-  if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load requests: "+esc(REQ.err):"Loading requests…"}</div>`;
+  if(REQ.state==="missing")return `<div class="panel" style="max-width:640px;margin:30px auto"><div class="bd stack"><h1>Sales desk</h1>
+    <p class="muted" style="margin:0">Send customers an online Service Authorization instead of the paper form, and track inquiries and follow-ups. This creates the list in your SharePoint site.</p>
+    <button class="btn primary" data-act="req-setup" style="align-self:flex-start">Set up the Sales desk</button></div></div>`;
+  if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   const list=REQ.list.filter(r=>reqFilter==="all"||(reqFilter==="open"?["sent","submitted"].includes(r.status):reqFilter==="remind"?reqNeedsRemind(r):r.status===reqFilter)).sort((a,b)=>(b.submittedAt||b.createdAt||0)-(a.submittedAt||a.createdAt||0));
   return `<div class="stack">
-    <div class="row spread"><h1>Customer requests</h1><div class="row"><select id="req-filter" style="width:auto">${[["open","Open"],["submitted","Submitted"],["sent","Waiting for customer"],["remind","Needs a reminder"],["converted","Job created"],["all","All"]].map(([v,t])=>`<option value="${v}" ${reqFilter===v?"selected":""}>${t}</option>`).join("")}</select><button class="btn primary" data-go="reqnew">New request</button></div></div>
-    ${reqApi()?"":`<div class="callout warn">The request form's online service isn't connected yet, so customers can't open the links. Finish the setup under <a href="#setup">Limits &amp; lists → Customer request form</a>. You can still create requests now.</div>`}
-    <div class="panel"><div class="tablewrap"><table class="list"><thead><tr><th>Request</th><th>Customer</th><th>Contact</th><th>Status</th><th class="num">Meters</th><th>Sent</th><th>Submitted</th></tr></thead><tbody>
-    ${list.map(r=>`<tr class="click" data-go="req-${r.id}"><td class="mono">${reqRef(r)}</td><td><b>${esc(r.customer)}</b></td><td>${esc(r.contact)}<div class="note">${esc(r.email)}</div></td><td>${reqChip(r)}${reqNeedsRemind(r)?`<div><span class="jstat warn">No reply · ${reqQuietDays(r)} days</span></div>`:""}</td><td class="num">${r.submission?reqMeters(r):'<span class="muted">—</span>'}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td><td>${r.submittedAt?fmtDay(r.submittedAt):'<span class="muted">—</span>'}</td></tr>`).join("")||`<tr><td colspan="7"><div class="empty">No requests here. Choose <b>New request</b> when a customer wants to send meters.</div></td></tr>`}
+    <div class="row spread"><h1>Service authorizations and setup links</h1><div class="row"><select id="req-filter" style="width:auto">${[["open","Open"],["submitted","Submitted"],["sent","Waiting for customer"],["remind","Needs a reminder"],["converted","Job created"],["done","Customer set up"],["all","All"]].map(([v,t])=>`<option value="${v}" ${reqFilter===v?"selected":""}>${t}</option>`).join("")}</select><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>
+    ${reqApi()?"":`<div class="callout warn">The request form's online service isn't connected yet, so customers can't open the links. Finish the setup under <a href="#setup">Limits &amp; lists → Customer forms</a>. You can still create them now.</div>`}
+    <div class="panel"><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Customer</th><th>Contact</th><th>Status</th><th class="num">Meters</th><th>Sent</th><th>Submitted</th></tr></thead><tbody>
+    ${list.map(r=>`<tr class="click" data-go="req-${r.id}"><td class="mono">${reqRef(r)}</td><td><b>${esc(r.customer)}</b><div class="note">${esc(KIND_LABEL[reqKind(r)])}</div></td><td>${esc(r.contact)}<div class="note">${esc(r.email)}</div></td><td>${reqChip(r)}${reqNeedsRemind(r)?`<div><span class="jstat warn">No reply · ${reqQuietDays(r)} days</span></div>`:""}</td><td class="num">${r.submission?reqMeters(r):'<span class="muted">—</span>'}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td><td>${r.submittedAt?fmtDay(r.submittedAt):'<span class="muted">—</span>'}</td></tr>`).join("")||`<tr><td colspan="7"><div class="empty">Nothing here. Start from <b>New inquiry</b> when a customer calls or emails.</div></td></tr>`}
     </tbody></table></div></div></div>`;
 }
 function viewReqNew(){
@@ -2290,29 +2316,30 @@ function reqAddresses(name){
 }
 function reqAddrText(a){if(!a)return "";return [a.company,a.attn?"Attn: "+a.attn:"",a.street1,a.street2,[a.city,[a.state,a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(x=>String(x||"").trim()).join("\n")}
 function viewReq(id){
-  const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("request"):viewRequests();
+  const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("item"):viewDesk();
+  if(reqKind(r)==="sale")return viewSale(r.id);
   const s=r.submission;const link=reqLink(r);const expired=r.expires&&Date.now()>r.expires;
   const meterRows=s?s.meters.map(m=>`<tr><td class="num">${esc(m.qty)}</td><td>${esc(m.size)}</td><td>${esc(m.type)}</td><td>${esc([m.brand,m.model].filter(Boolean).join(" "))}</td><td>${esc(m.gpm)}</td><td>${esc(m.location)}</td><td>${m.service==="clean"?"Clean, test &amp; repair":"Test only"}</td><td style="white-space:pre-wrap" class="mono">${esc(m.serials)}</td><td style="white-space:pre-wrap;min-width:160px">${esc(m.notes)}</td></tr>`).join(""):"";
   const total=reqMeters(r);const job=r.jobId&&S.orders.get(r.jobId);
   if(reqMail&&reqMail.id!==r.id)reqMail=null;
-  return `<div class="stack"><div><div class="crumb"><a href="#requests">Customer requests</a></div>
-    <div class="row spread"><h1>${reqRef(r)} · ${esc(r.customer)} ${reqChip(r)}</h1>
-      <div class="row">${r.status==="submitted"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
+  return `<div class="stack"><div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></div>
+    <div class="row spread"><h1>${esc(KIND_LABEL[reqKind(r)])} ${reqRef(r)} ${reqChip(r)}</h1>
+      <div class="row">${r.status==="submitted"&&reqKind(r)==="service"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${reqKind(r)==="setup"&&r.custApproval&&r.purpose==="sale"&&qboFor(r.customer)?`<button class="btn primary" data-act="cust-sale" data-c="${esc(r.customer)}">Start the product estimate</button>`:""}${reqKind(r)==="setup"&&r.jobId&&S.orders.get(r.jobId)?`<a class="btn" href="#job-${r.jobId}">Open the field job</a>`:""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
     ${["sent","submitted"].includes(r.status)?`<div class="panel"><div class="hd"><h2>Link for ${esc(r.contact||r.customer)}</h2><span class="note">${expired?"Expired":"Works until"} ${r.expires?fmtDay(r.expires):""}</span></div><div class="bd stack">
       <div class="row" style="flex-wrap:nowrap"><input id="rq-link" readonly value="${esc(link)}" class="mono" style="flex:1;min-width:0" aria-label="Link for the customer"><button class="btn" data-act="req-copy">Copy link</button></div>
-      <div class="row"><button class="btn ${r.sentAt?"":"primary"}" data-act="req-mail-open">${r.sentAt?"Email the link again":"Email the link"}</button>${expired?`<button class="btn" data-act="req-extend">Extend ${REQ_DAYS} days</button>`:`<button class="btn small" data-act="req-extend">Extend ${REQ_DAYS} days</button>`}${r.status==="sent"&&r.sentAt?`<button class="btn ${reqNeedsRemind(r)?"primary":"small"}" data-act="req-remind-open">Send a reminder</button>`:""}<button class="btn small" data-act="req-cancel">Cancel request</button></div>
+      <div class="row"><button class="btn ${r.sentAt?"":"primary"}" data-act="req-mail-open">${r.sentAt?"Email the link again":"Email the link"}</button>${expired?`<button class="btn" data-act="req-extend">Extend ${REQ_DAYS} days</button>`:`<button class="btn small" data-act="req-extend">Extend ${REQ_DAYS} days</button>`}${r.status==="sent"&&r.sentAt?`<button class="btn ${reqNeedsRemind(r)?"primary":"small"}" data-act="req-remind-open">Send a reminder</button>`:""}<button class="btn small" data-act="req-cancel">Cancel</button></div>
       ${(r.reminders||[]).length?`<div class="note">Reminder${r.reminders.length>1?"s":""} sent: ${r.reminders.map(x=>`${fmtDay(x.at)}${x.by?" by "+esc(x.by):""}`).join("; ")}.</div>`:""}
       ${reqNeedsRemind(r)?`<div class="callout warn">No reply in ${reqQuietDays(r)} days. Send a reminder, or call ${esc(r.contact||"the customer")}${r.phone?" at "+esc(r.phone):""}.</div>`:""}
       ${r.sentAt?`<div class="note">Emailed to ${esc(r.sentTo||r.email)} on ${fmtDay(r.sentAt)} ${fmtTime(r.sentAt)}${r.sentBy?" by "+esc(r.sentBy):""}.</div>`:`<div class="note">Email it from shop@ here, or copy the link into your own Outlook email.</div>`}
-      ${reqApi()?"":`<div class="callout warn">Customers can't open the link until the request form service is connected (Limits &amp; lists → Customer request form).</div>`}
+      ${reqApi()?"":`<div class="callout warn">Customers can't open the link until the online form service is connected (Limits &amp; lists → Customer forms).</div>`}
       ${reqMail?reqMailBox(r):""}
     </div></div>`:""}
-    ${s?`<div class="panel"><div class="hd"><h2>What the customer sent</h2><span class="note">${r.submitCount>1?`Updated ${r.submitCount-1} time${r.submitCount>2?"s":""} · `:""}${fmtDay(r.submittedAt)} ${fmtTime(r.submittedAt)}</span></div>
+    ${s?`<div class="panel"><div class="hd"><h2>What the customer sent${s&&s.authorizeService?' <span class="jstat approved">Authorized</span>':""}</h2><span class="note">${r.submitCount>1?`Updated ${r.submitCount-1} time${r.submitCount>2?"s":""} · `:""}${fmtDay(r.submittedAt)} ${fmtTime(r.submittedAt)}</span></div>
       <div class="bd grid g3"><div><div class="note">Company</div><b>${esc(s.company)}</b></div><div><div class="note">Contact</div>${esc(s.contact)}<br>${esc(s.phone)}<br>${esc(s.email)}</div><div><div class="note">PO #</div>${esc(s.po)||'<span class="muted">—</span>'}</div>
         <div><div class="note">Return to</div><div style="white-space:pre-line">${esc(reqAddrText(s.shipTo))}</div></div><div><div class="note">Bill to</div><div style="white-space:pre-line">${esc(reqAddrText(s.billTo))||'<span class="muted">Same as return</span>'}</div></div>
         <div><div class="note">Instructions</div>${s.callFirst?'<b>Call or email with an estimate before any work.</b><br>':""}<span style="white-space:pre-wrap">${esc(s.instructions)}</span></div></div>
-      <div class="tablewrap"><table class="list"><thead><tr><th class="num">Qty</th><th>Size</th><th>Type</th><th>Brand / model</th><th>GPM</th><th>Location</th><th>Service</th><th>Serials</th><th>Notes</th></tr></thead><tbody>${meterRows}</tbody></table></div>
-      <div class="bd note">${total} meter${total===1?"":"s"} in all.${r.status==="submitted"?(total>BIG_REQUEST?` That's a batch-size job, so <b>Create job</b> makes the job without ${total} separate meter records; the meter list goes in a job note.`:` <b>Create job</b> makes the job (status Not received) with ${total} meter${total===1?"":"s"} filled in from this list.`):""}</div></div>`
+      ${reqKind(r)==="setup"?"":`<div class="tablewrap"><table class="list"><thead><tr><th class="num">Qty</th><th>Size</th><th>Type</th><th>Brand / model</th><th>GPM</th><th>Location</th><th>Service</th><th>Serials</th><th>Notes</th></tr></thead><tbody>${meterRows}</tbody></table></div>`}
+      <div class="bd note" ${reqKind(r)==="setup"?'hidden':""}>${total} meter${total===1?"":"s"} in all.${r.status==="submitted"?(total>BIG_REQUEST?` That's a batch-size job, so <b>Create job</b> makes the job without ${total} separate meter records; the meter list goes in a job note.`:` <b>Create job</b> makes the job (status Not received) with ${total} meter${total===1?"":"s"} filled in from this list.`):""}</div></div>`
     :`<div class="panel"><div class="bd note">The customer hasn't sent the form yet.${r.message?` Your note on their form: “${esc(r.message)}”`:""}</div></div>`}
     ${r.newCustomer&&s?reqNewCustPanel(r):""}
   </div>`;
@@ -2357,7 +2384,7 @@ function reqNewCustPanel(r){const s=r.submission,nc=s.newCust;const a=r.custAppr
   </div></div>`}
 function reqApproveBox(r,checks){const s=r.submission||{},nc=s.newCust||{};
   if(r.status!=="submitted")return "";
-  if(!custApprover())return `<div class="callout info">Connor or Hayes needs to approve this new customer before the job can be created.</div>`;
+  if(!custApprover())return `<div class="callout info">Connor or Hayes needs to approve this new customer${reqKind(r)==="service"?" before the job can be created":""}.</div>`;
   if(!reqAppr||reqAppr.id!==r.id){const dup=(checks||[]).find(c=>c.name);reqAppr={id:r.id,mode:"new",name:s.company||r.customer,existing:dup?dup.name:"",terms:""}}
   const A=reqAppr;
   return `<div class="stack" style="border-top:1px solid var(--line);padding-top:12px"><b>Approve this customer</b>
@@ -2365,7 +2392,7 @@ function reqApproveBox(r,checks){const s=r.submission||{},nc=s.newCust||{};
     ${A.mode==="new"?`<label class="f">Customer name in QuickBooks<input id="rqa-name" data-rqa="name" value="${esc(A.name)}"></label>
       ${nc.net30?`<label class="f">Payment terms<select id="rqa-terms" data-rqa="terms"><option value="" ${A.terms?"":"selected"}>Leave as is (credit card) for now</option><option value="net30" ${A.terms==="net30"?"selected":""}>Net 30 (references checked)</option></select></label>`:""}`
       :`<label class="f">Existing customer<input id="rqa-existing" data-rqa="existing" data-ac="clients" autocomplete="off" value="${esc(A.existing)}" placeholder="Type to search QuickBooks customers"></label>`}</div>
-    <div class="note">${A.mode==="new"?`Adds the customer to QuickBooks with the billing contact, invoice email, addresses${nc.taxExempt?", resale number":""} and a note with the details above, and attaches a PDF of their new-customer form${(nc.certs||[]).length?" and their certificate":""} to the customer's Attachments. Then you can create the job.`:`Uses the existing QuickBooks customer for this request and its job, and attaches the new-customer form PDF${(nc.certs||[]).length?" and certificate":""} to that customer's Attachments.`} To turn the request down, use <b>Cancel request</b> above.</div>
+    <div class="note">${A.mode==="new"?`Adds the customer to QuickBooks with the billing contact, invoice email, addresses${nc.taxExempt?", resale number":""} and a note with the details above, and attaches a PDF of their new-customer form${(nc.certs||[]).length?" and their certificate":""} to the customer's Attachments. ${reqKind(r)==="setup"?"":"Then you can create the job."}`:`Uses the existing QuickBooks customer for this ${reqKind(r)==="setup"?"setup":"authorization and its job"}, and attaches the new-customer form PDF${(nc.certs||[]).length?" and certificate":""} to that customer's Attachments.`} To turn it down, use <b>Cancel</b> above.</div>
     <div class="row"><button class="btn primary" data-act="req-approve">${A.mode==="new"?"Approve and add to QuickBooks":"Approve with this customer"}</button></div></div>`}
 /* the customer's new-account details as a PDF (attached to the QuickBooks customer and saved with the request) */
 function newCustPdf(r,ap){const s=r.submission||{},nc=s.newCust||{};
@@ -2376,7 +2403,7 @@ function newCustPdf(r,ap){const s=r.submission||{},nc=s.newCust||{};
   const lw=230,lh=lw*LOGO_RATIO;try{doc.addImage(LOGO,"JPEG",L-6,y-22,lw,lh)}catch(e){B(15);doc.text(CO.name,L,y)}
   B(9.5);doc.text(CO.name,R,y-8,{align:"right"});N(9.5);[CO.street,CO.city,CO.phone].forEach((t,i)=>doc.text(t,R,y+4+i*12,{align:"right"}));
   y+=lh+6;B(17);doc.text("New Customer Account",306,y,{align:"center"});
-  y+=16;N(9.5);doc.setTextColor(90);doc.text(`Submitted online with customer request ${reqRef(r)} on ${r.submittedAt?fmtDay(r.submittedAt)+" "+fmtTime(r.submittedAt):""}`,306,y,{align:"center"});doc.setTextColor(0);
+  y+=16;N(9.5);doc.setTextColor(90);doc.text(`Submitted online with ${KIND_LABEL[reqKind(r)].toLowerCase()} ${reqRef(r)} on ${r.submittedAt?fmtDay(r.submittedAt)+" "+fmtTime(r.submittedAt):""}`,306,y,{align:"center"});doc.setTextColor(0);
   const sec=t=>{room(40);y+=22;B(11.5);doc.text(t,L,y);doc.setDrawColor(150);doc.line(L,y+4,R,y+4);y+=17};
   const kv=(k,v)=>{const lines=doc.splitTextToSize(String(v==null||v===""?"—":v),W-130);room(lines.length*13+2);N(10);doc.setTextColor(80);doc.text(k,L,y);doc.setTextColor(0);doc.text(lines,L+130,y);y+=lines.length*13+2};
   const ad=a=>reqAddrText(a)||"";
@@ -2394,13 +2421,13 @@ function newCustPdf(r,ap){const s=r.submission||{},nc=s.newCust||{};
   return doc}
 const pdfB64=doc=>doc.output("datauristring").split(",")[1];
 /* builds the form PDF, keeps a copy with the request in SharePoint, and returns what the service attaches in QuickBooks */
-function reqFormPayload(r,ap){const doc=newCustPdf(r,ap);if(!doc)return {noPdf:true};const formName=`New customer form ${reqRef(r)}.pdf`;
-  Store.putFile(`requests/${reqRef(r)}/${formName}`,doc.output("blob")).catch(()=>{});
-  return {formPdf:pdfB64(doc),formName}}
+async function reqFormPayload(r,ap){const doc=newCustPdf(r,ap);if(!doc)return {noPdf:true};const formName=`New customer form ${reqRef(r)}.pdf`;
+  let formUrl="";try{const it=await Store.putFile(`requests/R${r.id}/${formName}`,doc.output("blob"));formUrl=it&&it.webUrl||""}catch(e){}
+  return {formPdf:pdfB64(doc),formName,formUrl}}
 async function reqAttach(r,ap,call){
   try{const j=await call();const sk=[...(ap.noPdf?[{name:"New customer form",why:"the PDF tool didn't load; reload the app"}]:[]),...(j.skipped||[])];const a2={...ap};delete a2.noPdf;
     await saveReq(r,{custApproval:{...a2,attached:j.attached||[],skipped:sk}});
-    toast(`${(j.attached||[]).length} document${(j.attached||[]).length===1?"":"s"} attached to ${ap.name} in QuickBooks${(j.skipped||[]).length?`; ${j.skipped.length} not attached (see the request)`:""}`)}
+    toast(`${(j.attached||[]).length} document${(j.attached||[]).length===1?"":"s"} attached to ${ap.name} in QuickBooks${(j.skipped||[]).length?`; ${j.skipped.length} not attached (see the details)`:""}`)}
   catch(e){try{await saveReq(r,{custApproval:{...ap,attachError:e.message}})}catch(x){}toast("Approved, but the documents couldn't be attached in QuickBooks: "+e.message)}
   render()}
 async function reqApprove(r,btn){const A=reqAppr;if(!A||A.id!==r.id)return;const s=r.submission||{},nc=s.newCust||{};const by=S.myTech||(account&&account.name)||userName();
@@ -2409,24 +2436,26 @@ async function reqApprove(r,btn){const A=reqAppr;if(!A||A.id!==r.id)return;const
   if(fresh.custApproval){toast("This customer was already approved.");render();return}
   if(A.mode==="existing"){const c=qboFor(A.existing);if(!c){toast("Pick a customer from the QuickBooks list.");const f=$("#rqa-existing");if(f)f.focus();return}
     const ap={action:"linked",name:c.name,at:Date.now(),by};
-    try{await saveReq(fresh,{customer:c.name,custApproval:ap});reqAppr=null;toast(`Approved: this request now uses ${c.name}. Attaching the documents in QuickBooks…`)}catch(e){toast("Couldn't save: "+e.message);render();return}
-    render();if(r.submission&&r.submission.newCust){const f=reqFormPayload(fresh,ap);reqAttach(fresh,{...ap,noPdf:!!f.noPdf},()=>qbCall("/customer/attach",{method:"POST",json:{name:c.name,requestId:r.id,formPdf:f.formPdf,formName:f.formName}}))}return}
+    try{await saveReq(fresh,{customer:c.name,custApproval:ap,...(reqKind(fresh)==="setup"?{status:"done"}:{})});reqAppr=null;toast(`Approved: this now uses ${c.name}. Attaching the documents in QuickBooks…`)}catch(e){toast("Couldn't save: "+e.message);render();return}
+    render();if(r.submission&&r.submission.newCust){const f=await reqFormPayload(fresh,ap);if(f.formUrl)ap.formUrl=f.formUrl;reqAttach(fresh,{...ap,noPdf:!!f.noPdf},()=>qbCall("/customer/attach",{method:"POST",json:{name:c.name,requestId:r.id,formPdf:f.formPdf,formName:f.formName}}))}return}
   const name=String(A.name||"").trim();if(!name){toast("Enter the customer's name.");return}
   if(qboFor(name)){toast(`“${name}” is already in QuickBooks. Choose “It's an existing customer”.`);return}
-  if(!confirmClick(btn,"Click again to add to QuickBooks"))return;
+  const clean=reqChecks(fresh).every(c=>c.lvl==="ok"||c.lvl==="info");
+  if(!clean&&!confirmClick(btn,"Click again to add to QuickBooks"))return;
   btn.disabled=true;btn.textContent="Adding…";
-  const ap0={action:"created",name,terms:A.terms,at:Date.now(),by};const form=nc&&Object.keys(nc).length?reqFormPayload(fresh,ap0):{};
-  const notes=[`Added from Meter Testing App request ${reqRef(r)} on ${fmtDay(Date.now())}, approved by ${by}.`,
+  const ap0={action:"created",name,terms:A.terms,at:Date.now(),by};const form=nc&&Object.keys(nc).length?await reqFormPayload(fresh,ap0):{};if(form.formUrl)ap0.formUrl=form.formUrl;
+  const notes=[`Added from Meter Testing App ${KIND_LABEL[reqKind(r)].toLowerCase()} ${reqRef(r)} on ${fmtDay(Date.now())}, approved by ${by}.`,
     `Contact: ${[s.contact,s.phone,s.email].filter(Boolean).join(", ")}`,
     nc.apName||nc.apEmail?`Accounts payable: ${[nc.apName,nc.apPhone,nc.apEmail].filter(Boolean).join(", ")}`:"",
     nc.industry?`Industry: ${nc.industry==="Other"?nc.industryOther||"Other":nc.industry}`:"",
     nc.taxExempt?`Tax-exempt / resale #: ${nc.exemptNo}${(nc.certs||[]).length?" (certificate in the Meter Testing App SharePoint site)":" (no certificate received yet)"}`:"",
     nc.net30?`Applied for net 30${A.terms==="net30"?"; approved":"; not approved yet"}.`:"Pays by credit card."].filter(Boolean).join("\n");
-  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:s.company||name,contact:nc.apName||s.contact,email:nc.apEmail||s.email,phone:nc.apPhone||s.phone,bill:s.billTo||s.shipTo,ship:s.shipTo,resaleNum:nc.taxExempt?nc.exemptNo:"",notes,terms:A.terms,requestId:r.id,...form}});
+  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:s.company||name,contact:nc.apName||s.contact,email:nc.apEmail||s.email,phone:nc.apPhone||s.phone,bill:s.billTo||s.shipTo,ship:s.shipTo,resaleNum:nc.taxExempt?nc.exemptNo:"",notes,terms:A.terms,requestId:r.id,formPdf:form.formPdf,formName:form.formName}});
     const cn=j.customer&&j.customer.name||name;
+    if(j.customer&&j.customer.name&&!qboFor(cn)){QBO.list.push(j.customer);QBO.map.set(cn.trim().toLowerCase(),j.customer)} // usable right away; the full list refreshes below
     const sk=[...(form.noPdf?[{name:"New customer form",why:"the PDF tool didn't load; reload the app"}]:[]),...(j.skipped||[])];
-    await saveReq(fresh,{customer:cn,custApproval:{...ap0,name:cn,qboId:j.customer&&j.customer.id,termNote:j.termNote||"",attached:j.attached||[],skipped:sk}});
-    reqAppr=null;toast(`${cn} added to QuickBooks${(j.attached||[]).length?` with ${j.attached.length} attachment${j.attached.length>1?"s":""}`:""}${sk.length?`; ${sk.length} file${sk.length>1?"s":""} not attached (see the request)`:""}${j.termNote?". "+j.termNote:""}`);
+    await saveReq(fresh,{customer:cn,...(reqKind(fresh)==="setup"?{status:"done"}:{}),custApproval:{...ap0,name:cn,qboId:j.customer&&j.customer.id,termNote:j.termNote||"",attached:j.attached||[],skipped:sk}});
+    reqAppr=null;toast(`${cn} added to QuickBooks${(j.attached||[]).length?` with ${j.attached.length} attachment${j.attached.length>1?"s":""}`:""}${sk.length?`; ${sk.length} file${sk.length>1?"s":""} not attached (see the details)`:""}${j.termNote?". "+j.termNote:""}`);
     syncQbCustomers(false).then(softRender).catch(()=>{});
   }catch(e){btn.disabled=false;btn.textContent="Approve and add to QuickBooks";toast("Couldn't add the customer: "+e.message)}
   render()}
@@ -2434,22 +2463,24 @@ function reqMailBox(r){const m=reqMail;
   return `<div class="panel" style="border-color:var(--accent)"><div class="bd stack"><div class="grid g2"><label class="f">To<input id="rqm-to" data-rqm="to" value="${esc(m.to)}"></label><label class="f">Subject<input id="rqm-subject" data-rqm="subject" value="${esc(m.subject)}"></label></div>
     <label class="f">Message<textarea id="rqm-body" data-rqm="body" rows="9">${esc(m.body)}</textarea></label>
     <div class="row"><button class="btn primary" data-act="req-mail-send">Send from ${esc(emailCfg("shopEmail"))}</button><button class="btn" data-act="req-mail-cancel">Cancel</button></div></div></div>`}
-function reqMailDraft(r){const first=String(r.contact||"").trim().split(/\s+/)[0];
-  return {id:r.id,to:r.email||"",subject:"Sending meters to Mid America Meter for testing",
-    body:`Hi ${first||"there"},\n\nThanks for choosing Mid America Meter. Please use this link to tell us about the meters you're sending. You enter your details once and list each kind of meter, with a quantity for identical meters:\n\n${reqLink(r)}\n\nWhen you send the form, you'll get our shipping address and a packing slip to put in the box. You can use the same link to make changes until we receive your meters. The link works until ${fmtDay(r.expires)}.\n\nThanks,\n${S.myTech||(account&&account.name)||"Mid America Meter"}\nMid America Meter, Inc.\n763-478-8041`}}
+function reqMailDraft(r){const first=String(r.contact||"").trim().split(/\s+/)[0];const me=S.myTech||(account&&account.name)||"Mid America Meter";
+  if(reqKind(r)==="setup")return {id:r.id,to:r.email||"",subject:"Set up your Mid America Meter account",
+    body:`Hi ${first||"there"},\n\nThanks for contacting Mid America Meter. To get started, please set up your account with us at this link. It takes a few minutes: your billing contact, tax-exempt certificate if you have one, and, if you'd like, an application for net 30 terms:\n\n${reqLink(r)}\n\nThe link works until ${fmtDay(r.expires)}.\n\nThanks,\n${me}\nMid America Meter, Inc.\n763-478-8041`};
+  return {id:r.id,to:r.email||"",subject:"Service authorization for your meters",
+    body:`Hi ${first||"there"},\n\nThanks for choosing Mid America Meter. Please use this link to tell us about the meters you're sending and authorize the service you want. You list each kind of meter, with a quantity for identical meters${r.newCustomer?". Because you're new to us, the same form also sets up your account":""}:\n\n${reqLink(r)}\n\nWhen you send it, you'll get our shipping address and a packing slip to put in the box. You can use the same link to make changes until we receive your meters. The link works until ${fmtDay(r.expires)}.\n\nThanks,\n${me}\nMid America Meter, Inc.\n763-478-8041`}}
 const REMIND_DAYS=7;
 function reqQuietDays(r){if(r.status!=="sent"||(r.expires&&Date.now()>r.expires))return 0;const from=r.remindedAt||r.sentAt||r.createdAt||Date.now();return Math.floor((Date.now()-from)/864e5)}
 const reqNeedsRemind=r=>reqQuietDays(r)>=REMIND_DAYS;
 function reqRemindDraft(r){const first=String(r.contact||"").trim().split(/\s+/)[0];
-  return {id:r.id,kind:"reminder",to:r.email||"",subject:"Reminder: tell us about the meters you're sending",
-    body:`Hi ${first||"there"},\n\nJust a reminder: when you're ready to send meters to Mid America Meter for testing, please fill out this short form first so we can get them tested quickly when they arrive:\n\n${reqLink(r)}\n\nIt only takes a few minutes, and you'll get our shipping address and a packing slip for the box. The link works until ${fmtDay(r.expires)}. If your plans have changed, just let us know.\n\nThanks,\n${S.myTech||(account&&account.name)||"Mid America Meter"}\nMid America Meter, Inc.\n763-478-8041`}}
+  return {id:r.id,kind:"reminder",to:r.email||"",subject:"Reminder: service authorization for your meters",
+    body:`Hi ${first||"there"},\n\nJust a reminder: when you're ready to send meters to Mid America Meter for testing, please fill out the service authorization first so we can get them tested quickly when they arrive:\n\n${reqLink(r)}\n\nIt only takes a few minutes, and you'll get our shipping address and a packing slip for the box. The link works until ${fmtDay(r.expires)}. If your plans have changed, just let us know.\n\nThanks,\n${S.myTech||(account&&account.name)||"Mid America Meter"}\nMid America Meter, Inc.\n763-478-8041`}}
 const REQ_TYPE={"Displacement (disk/piston)":"Displacement","Single-jet":"Singlejet","Multi-jet":"Multi-jet","Turbine":"Turbine","Propeller":"Propeller","Compound":"Compound","Electromagnetic":"Electromagnetic","Ultrasonic":"Ultrasonic"};
 async function reqCreateJob(r,btn){
   const s=r.submission;if(!s)return;const total=reqMeters(r);
   btn.disabled=true;btn.textContent="Creating…";
   const ship=s.shipTo?{company:s.shipTo.company||s.company,attn:s.shipTo.attn||s.contact,street1:s.shipTo.street1,street2:s.shipTo.street2,city:s.shipTo.city,state:s.shipTo.state,zip:s.shipTo.zip,phone:formatPhone(s.phone),email:s.email,check:false}:null;
   const notes=[];const now=Date.now();const by=S.myTech||(account&&account.name)||userName();
-  const lines=[`From customer request ${reqRef(r)}.`];if(s.callFirst)lines.push("Customer asked for a call or email with an estimate before any work.");if(s.instructions)lines.push("Customer's instructions: "+s.instructions);
+  const lines=[`From service authorization ${reqRef(r)}.`];if(s.callFirst)lines.push("Customer asked for a call or email with an estimate before any work.");if(s.instructions)lines.push("Customer's instructions: "+s.instructions);
   const bt=reqAddrText(s.billTo);if(bt)lines.push("Bill to:\n"+bt);
   if(total>BIG_REQUEST)lines.push("Meters listed by the customer:\n"+s.meters.map(m=>`${m.qty} × ${[m.size,m.type,m.brand,m.model].filter(Boolean).join(" ")}${m.service==="clean"?" (clean, test & repair)":" (test only)"}${m.notes?" — "+m.notes:""}`).join("\n"));
   notes.push({id:uid("n"),text:lines.join("\n"),by,at:now});
@@ -2474,8 +2505,8 @@ async function reqCreateJob(r,btn){
 }
 function requestFormPanel(){
   const api=reqApi(),cid=S.settings.requestAppId||"";
-  return `<div class="panel"><div class="hd"><h2>Customer request form</h2><button class="btn primary small" data-act="req-save-settings">Save</button></div><div class="bd stack">
-    <div class="note">Customers open the request link on a public page. A small online service saves their answers into your SharePoint site. Set it up once; the steps are in the setup guide Claude gave you.</div>
+  return `<div class="panel"><div class="hd"><h2>Customer forms (Service Authorization and Customer Setup)</h2><button class="btn primary small" data-act="req-save-settings">Save</button></div><div class="bd stack">
+    <div class="note">Customers open their link on a public page. A small online service saves their answers into your SharePoint site. Set it up once; the steps are in the setup guide Claude gave you.</div>
     <div class="grid g2"><label class="f">Service address<input id="rs-api" value="${esc(api)}" placeholder="mta-requests.your-name.workers.dev"></label>
       <label class="f">Request form app ID (from Microsoft Entra)<input id="rs-appid" value="${esc(cid)}" placeholder="00000000-0000-0000-0000-000000000000" class="mono"></label></div>
     <div class="row"><button class="btn small" data-act="req-grant">Allow the request form to save to this site</button><button class="btn small" data-act="req-test">Test the service</button>${S.settings.requestGrantedAt?`<span class="note">Allowed ${fmtDay(S.settings.requestGrantedAt)}</span>`:""}</div>
@@ -2489,15 +2520,15 @@ function reqReadSettings(){const ai=$("#rs-api"),ci=$("#rs-appid");let changed=f
 async function reqAction(act,a){
   const by=S.myTech||(account&&account.name)||userName();
   const cur=()=>REQ.list.find(x=>String(x.id)===String(route().id));
-  if(act==="req-setup"){a.disabled=true;a.textContent="Setting up…";try{await Store.ensureList("requests");await loadRequests();toast("Customer requests are ready")}catch(err){toast("Couldn't set up requests: "+err.message);a.disabled=false;a.textContent="Set up customer requests"}render();return true}
+  if(act==="req-setup"){a.disabled=true;a.textContent="Setting up…";try{await Store.ensureList("requests");await loadRequests();toast("Customer requests are ready")}catch(err){toast("Couldn't set up: "+err.message);a.disabled=false;a.textContent="Set up the Sales desk"}render();return true}
   if(act==="req-create"){const d=reqDraft||{};const customer=String(d.customer||"").trim(),email=String(d.email||"").trim();
     if(!customer){toast("Enter the customer.");$("#rq-customer").focus();return true}
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){toast("Enter the contact's email address.");$("#rq-email").focus();return true}
     a.disabled=true;const ad=reqAddresses(customer);
     const rec={token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer,contact:String(d.contact||"").trim(),email,phone:formatPhone(d.phone),po:String(d.po||"").trim(),
       messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),newCustomer:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||String(d.contact||"").trim()}:null};
-    try{stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);reqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Request created. Check the email below and send it, or copy the link.")}
-    catch(err){a.disabled=false;toast("Couldn't create the request: "+err.message)}return true}
+    try{stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);reqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Created. Check the email below and send it, or copy the link.")}
+    catch(err){a.disabled=false;toast("Couldn't create it: "+err.message)}return true}
   const r=cur();if(!r&&!["req-save-settings","req-grant","req-test"].includes(act))return false;
   if(act==="req-copy"){const ok=await copyText(reqLink(r));toast(ok?"Link copied. Paste it into your email.":"Couldn't copy. Select the link and copy it.");return true}
   if(act==="req-mail-open"){reqMail=reqMailDraft(r);render();const f=$("#rqm-body");if(f)f.focus();return true}
@@ -2509,9 +2540,9 @@ async function reqAction(act,a){
     else{await saveReq(r,{sentAt:Date.now(),sentTo:to.join(", "),sentBy:by});reqMail=null;toast("Link emailed to "+to.join(", "))}}
     catch(err){toast("Couldn't send: "+err.message);a.disabled=false;a.textContent="Send"}render();return true}
   if(act==="req-extend"){try{await saveReq(r,{expires:Date.now()+REQ_DAYS*864e5});toast(`The link now works until ${fmtDay(Date.now()+REQ_DAYS*864e5)}`)}catch(err){toast("Couldn't save: "+err.message)}render();return true}
-  if(act==="req-cancel"){if(!confirmClick(a,"Click again to cancel"))return true;try{await saveReq(r,{status:"cancelled",cancelledAt:Date.now(),cancelledBy:by});toast("Request cancelled. The link no longer works.")}catch(err){toast("Couldn't save: "+err.message)}render();return true}
+  if(act==="req-cancel"){if(!confirmClick(a,"Click again to cancel"))return true;try{await saveReq(r,{status:"cancelled",cancelledAt:Date.now(),cancelledBy:by});toast("Cancelled. The link no longer works.")}catch(err){toast("Couldn't save: "+err.message)}render();return true}
   if(act==="req-job"){if(!confirmClick(a,`Click again to create the job`))return true;let fresh=r;try{fresh={...await Store.get("requests",r.id)}}catch(e){}
-    if(fresh.status!=="submitted"){toast("This request isn't waiting to be turned into a job.");return true}
+    if(fresh.status!=="submitted"){toast("This isn't waiting to be turned into a job.");return true}
     if(reqNeedsApproval(fresh)){toast("Approve the new customer first.");return true}await reqCreateJob(fresh,a);return true}
   if(act==="req-approve"){await reqApprove(r,a);return true}
   if(act==="req-save-settings"){reqReadSettings();
@@ -2529,6 +2560,290 @@ async function reqAction(act,a){
     a.disabled=false;a.textContent="Test the service";toast(msg);return true}
   return false;
 }
+/* ================= Sales desk: where every customer call or email starts =================
+   Records in the SharePoint list "MTA Requests" are customer inquiries of three kinds:
+   service (a Service Authorization the customer fills in), setup (Customer Setup only, for buyers or field work), sale (a product estimate made in the app).
+   Follow-ups: r.follow / o.follow = {next, log:[{at,by,how,text}], stopped:{at,by,why}} on inquiries and jobs. */
+const FOLLOW_DAYS_DEFAULT=3;
+const followDays=()=>Math.max(1,num(S.settings.followDays)||FOLLOW_DAYS_DEFAULT);
+const salesFrom=()=>String(S.settings.salesEmail||"").trim()||emailCfg("shopEmail");
+const reqKind=r=>r&&r.kind==="setup"?"setup":r&&r.kind==="sale"?"sale":"service";
+const KIND_LABEL={service:"Service authorization",setup:"Customer setup",sale:"Product estimate"};
+const endOfToday=()=>{const d=new Date();d.setHours(23,59,59,999);return d.getTime()};
+const dayInput=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const firstEmail=v=>String(v||"").split(/[,;\s]+/).find(x=>/@/.test(x))||"";
+const qbEstUrl=id=>`https://qbo.intuit.com/app/estimate?txnId=${encodeURIComponent(id)}`;
+const money2=n=>n==null||n===""?"":money(Number(n)||0);
+let deskSearch="",fuBox=null,inqDraft=null,saleDraft=null;
+
+/* QuickBooks estimate status (Pending / Accepted / Closed / Rejected) for estimates the queue follows */
+const EST={map:new Map(),at:0,loading:false};
+const estDone=id=>{const e=EST.map.get(String(id));return !!(e&&/accepted|closed|rejected/i.test(e.status||""))};
+function followedEstimateIds(){const ids=new Set();
+  S.orders.forEach(o=>{if(o.qbo&&o.qbo.id&&jobStatus(o)==="Waiting for approval")ids.add(String(o.qbo.id))});
+  REQ.list.forEach(r=>{if(reqKind(r)==="sale"&&r.qbo&&r.qbo.id&&r.status==="estimate")ids.add(String(r.qbo.id))});
+  return [...ids]}
+async function loadEstStatuses(force){
+  if(EST.loading||!qbOn()||(!force&&Date.now()-EST.at<5*60e3))return;const ids=followedEstimateIds();if(!ids.length){EST.at=Date.now();return}
+  EST.loading=true;try{const j=await qbCall("/estimates?ids="+ids.join(","));(j.estimates||[]).forEach(e=>EST.map.set(String(e.id),e));EST.at=Date.now()}catch(e){console.warn("estimate status:",e.message)}
+  EST.loading=false;softRender()}
+
+/* everything waiting on the customer, with when to follow up */
+function followItems(){const out=[];const span=followDays()*864e5;const now=Date.now();
+  const mk=(src,rec,o)=>{const f=rec.follow||{};const last=Math.max(o.since||0,rec.remindedAt||0,...(f.log||[]).map(x=>x.at||0));return {src,id:rec.id,rec,last,due:f.next||last+span,log:f.log||[],...o}};
+  if(REQ.state==="ready")REQ.list.forEach(r=>{const f=r.follow||{};if(f.stopped)return;const k=reqKind(r);
+    if((k==="service"||k==="setup")&&r.status==="sent"&&!(r.expires&&now>r.expires))
+      out.push(mk("req",r,{type:k,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.sentAt||r.createdAt||now,
+        what:k==="setup"?"Customer setup not filled in yet":"Service authorization not filled in yet",ref:reqRef(r),sent:!!r.sentAt}));
+    if(k==="sale"&&r.status==="estimate"&&r.qbo&&!estDone(r.qbo.id))
+      out.push(mk("req",r,{type:"estimate",customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.qbo.sentAt||r.createdAt||now,
+        what:`Product estimate ${r.qbo.docNumber||""} waiting for approval`,ref:reqRef(r),est:r.qbo,sent:true}))});
+  S.orders.forEach(o=>{const f=o.follow||{};if(f.stopped||!o.qbo||!o.qbo.id||jobStatus(o)!=="Waiting for approval"||estDone(o.qbo.id))return;
+    out.push(mk("order",o,{type:"estimate",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:o.qbo.sentAt||o.updatedAt||now,
+      what:`Estimate ${o.qbo.docNumber||o.estimate||""} waiting for approval`,ref:jobName(o),est:o.qbo,sent:true}))});
+  return out.sort((a,b)=>a.due-b.due)}
+const fuKey=i=>i.src+":"+i.id;
+const fuFind=k=>followItems().find(i=>fuKey(i)===k);
+
+function fuDraft(i){const first=String(i.contact||"").trim().split(/\s+/)[0]||"there";const me=S.myTech||(account&&account.name)||"Mid America Meter";
+  const sig=`\n\nThanks,\n${me}\nMid America Meter, Inc.\n763-478-8041`;
+  if(i.type==="service"){const r=i.rec;return {subject:"Reminder: service authorization for your meters",
+    body:`Hi ${first},\n\nJust a reminder: when you're ready to send meters to Mid America Meter, please fill out the service authorization first so we can get them tested quickly when they arrive:\n\n${reqLink(r)}\n\nIt only takes a few minutes, and you'll get our shipping address and a packing slip for the box. If your plans have changed, just let us know.${sig}`}}
+  if(i.type==="setup"){const r=i.rec;return {subject:"Reminder: set up your Mid America Meter account",
+    body:`Hi ${first},\n\nJust a reminder to set up your account with Mid America Meter so we can get started:\n\n${reqLink(r)}\n\nIt only takes a few minutes. If you have any questions, give us a call.${sig}`}}
+  const e=i.est||{};const tot=EST.map.get(String(e.id));
+  return {subject:`Estimate ${e.docNumber||""} from Mid America Meter`,attach:true,
+    body:`Hi ${first},\n\nI'm following up on estimate ${e.docNumber||""}${tot&&tot.total!=null?` for ${money(tot.total)}`:""}${i.src==="order"?` for the meters you sent us`:""}. A copy is attached. Let us know if you'd like us to go ahead, or if you have any questions.${sig}`}}
+
+async function fuLog(i,entry,next,extra){const by=S.myTech||(account&&account.name)||userName();const at=Date.now();
+  const f={...(i.rec.follow||{})};f.log=[...(f.log||[]),{at,by,...entry}];f.next=next||null;Object.assign(f,extra||{});
+  if(i.src==="req"){const ch={follow:f};if(entry.how==="email"&&i.type==="service")Object.assign(ch,{remindedAt:at,reminders:[...(i.rec.reminders||[]),{at,by,to:entry.to||""}]});await saveReq(i.rec,ch)}
+  else{const o=S.orders.get(String(i.id));if(o)await put("orders",o.id,{...o,follow:f})}}
+
+function fuRow(i){const now=Date.now();const late=i.due<now-864e5;const k=fuKey(i);const open=fuBox&&fuBox.key===k;
+  const days=Math.floor((now-i.since)/864e5);const lastLog=i.log[i.log.length-1];
+  return `<div class="fu ${late?"late":""}"><div class="row spread" style="align-items:flex-start">
+    <div class="stack" style="gap:2px;min-width:0"><div><b><a href="#cust-${encodeURIComponent(i.customer||"")}">${esc(i.customer)}</a></b> · ${esc(i.what)} <span class="note">${esc(i.ref)}</span></div>
+      <div class="note">${esc(i.contact||"")}${i.phone?` · <a href="tel:${esc(String(i.phone).replace(/[^\d+x]/g,""))}">${esc(i.phone)}</a>`:""}${i.email?" · "+esc(i.email):""}</div>
+      <div class="note">${i.type==="estimate"?"Estimate sent":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
+    <div class="row" style="flex-wrap:nowrap"><span class="jstat ${i.due<=endOfToday()?"warn":"info"}">${i.due<=endOfToday()?(late?"Overdue":"Due today"):"Due "+fmtDay(i.due)}</span></div></div>
+    <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Stop following up</button>
+      ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${i.est&&i.est.id?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
+    ${open?fuBoxHtml(i):""}</div>`}
+function fuBoxHtml(i){const b=fuBox;
+  if(b.mode==="email")return `<div class="stack fu-box"><div class="grid g2"><label class="f">To<input id="fu-to" data-fu="to" value="${esc(b.to)}"></label><label class="f">Subject<input id="fu-subject" data-fu="subject" value="${esc(b.subject)}"></label></div>
+    <label class="f">Message<textarea id="fu-body" data-fu="body" rows="9">${esc(b.body)}</textarea></label>
+    ${b.attachable?`<label class="toggle"><input type="checkbox" id="fu-attach" data-fu="attach" ${b.attach?"checked":""}> Attach the estimate PDF from QuickBooks</label>`:""}
+    <div class="row"><button class="btn primary" data-act="fu-send">Send from ${esc(salesFrom())}</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
+  if(b.mode==="call")return `<div class="stack fu-box"><label class="f">What happened? <span class="note">e.g. left a voicemail, they'll send it Friday</span><textarea id="fu-note" data-fu="note" rows="3">${esc(b.note)}</textarea></label>
+    <label class="f" style="max-width:220px">Follow up again on<input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
+    <div class="row"><button class="btn primary" data-act="fu-call">Save</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
+  if(b.mode==="snooze")return `<div class="stack fu-box"><label class="f" style="max-width:220px">Follow up on<input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
+    <div class="row"><button class="btn primary" data-act="fu-snooze">Snooze</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
+  return `<div class="stack fu-box"><label class="f">Why stop? <span class="note">e.g. went with someone else, not sending meters after all</span><input id="fu-why" data-fu="why" value="${esc(b.why)}"></label>
+    <div class="note">${i.type==="estimate"?"The estimate stays in QuickBooks as it is.":"The link keeps working. To turn it off, open it and choose Cancel."}</div>
+    <div class="row"><button class="btn primary" data-act="fu-stop">Stop following up</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`}
+
+async function fuAction(act,a){
+  if(act==="fu-open"){const i=fuFind(a.dataset.k);if(!i)return true;const mode=a.dataset.mode;
+    fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+followDays()*864e5)};
+    if(mode==="email"){const d=fuDraft(i);Object.assign(fuBox,{to:i.email||"",subject:d.subject,body:d.body,attachable:!!d.attach&&!!(i.est&&i.est.id),attach:!!d.attach})}
+    render();return true}
+  if(act==="fu-close"){fuBox=null;render();return true}
+  const i=fuBox&&fuFind(fuBox.key);if(!i){fuBox=null;render();return true}const b=fuBox;
+  if(act==="fu-send"){const to=String(b.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return true}
+    a.disabled=true;a.textContent="Sending…";
+    try{const attachments=[];
+      if(b.attachable&&b.attach){const p=await qbCall(`/estimate/${encodeURIComponent(i.est.id)}/pdf`);attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${i.est.docNumber||i.est.id}.pdf`,contentType:"application/pdf",contentBytes:p.pdf})}
+      await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
+      await fuLog(i,{how:"email",to:to.join(", "),text:b.subject},Date.now()+followDays()*864e5);fuBox=null;toast("Emailed "+to.join(", ")+`. Next follow-up in ${followDays()} days.`)}
+    catch(e){a.disabled=false;a.textContent="Send from "+salesFrom();toast("Couldn't send: "+e.message);return true}render();return true}
+  if(act==="fu-call"){const at=Date.parse(b.date+"T09:00");try{await fuLog(i,{how:"call",text:String(b.note||"").trim()},isNaN(at)?null:at);fuBox=null;toast("Call logged")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="fu-snooze"){const at=Date.parse(b.date+"T09:00");if(isNaN(at)){toast("Pick a date.");return true}try{await fuLog(i,{how:"note",text:"Snoozed to "+fmtDay(at)},at);fuBox=null;toast("Snoozed to "+fmtDay(at))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="fu-stop"){const by=S.myTech||(account&&account.name)||userName();try{await fuLog(i,{how:"note",text:"Stopped following up"+(b.why?": "+b.why:"")},null,{stopped:{at:Date.now(),by,why:String(b.why||"").trim()}});fuBox=null;toast("Removed from follow-ups")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  return false}
+
+/* ---------- the Sales desk page ---------- */
+function deskReady(){const out=[];
+  if(REQ.state==="ready")REQ.list.forEach(r=>{const k=reqKind(r);
+    if(r.status==="submitted"&&k==="service")out.push({go:"req-"+r.id,customer:r.customer,text:reqNeedsApproval(r)?"New customer sent a service authorization: approve them, then create the job":"Service authorization is in: create the job",ref:reqRef(r),at:r.submittedAt});
+    if(r.status==="submitted"&&k==="setup")out.push({go:"req-"+r.id,customer:r.customer,text:"New customer sent their account details: approve them",ref:reqRef(r),at:r.submittedAt})});
+  S.orders.forEach(o=>{if(o.qbo&&o.qbo.id&&jobStatus(o)==="Waiting for approval"){const e=EST.map.get(String(o.qbo.id));if(e&&/accepted/i.test(e.status))out.push({go:"job-"+o.id,customer:o.client,text:`Customer accepted estimate ${e.docNumber||""} in QuickBooks: update the job`,ref:jobName(o),at:Date.now()})}});
+  if(REQ.state==="ready")REQ.list.forEach(r=>{if(reqKind(r)==="sale"&&r.status==="estimate"&&r.qbo){const e=EST.map.get(String(r.qbo.id));if(e&&/accepted/i.test(e.status))out.push({go:"req-"+r.id,customer:r.customer,text:`Customer accepted product estimate ${e.docNumber||""}: mark it won and place the order`,ref:reqRef(r),at:Date.now()})}});
+  return out.sort((a,b)=>(a.at||0)-(b.at||0))}
+const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due<=end).length+deskReady().length};
+function viewDesk(){
+  if(REQ.state==="missing")return viewRequests();
+  if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
+  loadEstStatuses();
+  const items=followItems(),end=endOfToday();const due=items.filter(i=>i.due<=end),later=items.filter(i=>i.due>end);const ready=deskReady();
+  const q=deskSearch.trim().toLowerCase();
+  let found="";if(q){const names=[...new Set([...allCustomerNames(),...REQ.list.map(r=>r.customer),...[...S.orders.values()].map(o=>o.client)].filter(Boolean))].filter(n=>n.toLowerCase().includes(q)).sort().slice(0,12);
+    const refs=REQ.list.filter(r=>reqRef(r).toLowerCase()===q||String(r.contact||"").toLowerCase().includes(q)||String(r.email||"").toLowerCase().includes(q)).slice(0,8);
+    found=`<div class="panel"><div class="bd stack" style="gap:4px">${names.map(n=>`<a href="#cust-${encodeURIComponent(n)}"><b>${esc(n)}</b></a>${qboFor(n)?"":' <span class="note">not in QuickBooks</span>'}`).join("<br>")}${refs.map(r=>`<br><a href="#req-${r.id}">${reqRef(r)} · ${esc(r.customer)} · ${esc(KIND_LABEL[reqKind(r)])}</a>`).join("")}${!names.length&&!refs.length?`<span class="muted">Nothing matches. Choose New inquiry for a new customer.</span>`:""}</div></div>`}
+  const counts=["Needs evaluation","Waiting for approval","Ready to ship"].map(st=>[st,[...S.orders.values()].filter(o=>jobStatus(o)===st).length]);
+  return `<div class="stack">
+    <div class="row spread"><h1>Sales desk</h1><div class="row"><input id="desk-search" type="search" placeholder="Find a customer, contact or SA number" value="${esc(deskSearch)}" style="width:300px"><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>
+    ${found}
+    <div class="note">Every call or email from a customer starts with <b>New inquiry</b>. Below: what's waiting on you, and who to follow up with.</div>
+    <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
+      ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
+    <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Waiting on the customer for ${followDays()}+ days${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
+      ${due.map(fuRow).join("")||'<span class="muted">No follow-ups due today.</span>'}</div></div>
+    ${later.length?`<details class="panel"><summary class="hd" style="cursor:pointer"><h2>Coming up (${later.length})</h2></summary><div class="bd stack" style="gap:8px">${later.map(fuRow).join("")}</div></details>`:""}
+    <div class="panel"><div class="hd"><h2>Jobs</h2><a class="btn small" href="#requests">All service authorizations and setup links</a></div><div class="bd row">${counts.map(([st,n])=>`<button class="btn small" data-act="desk-jobs" data-st="${esc(st)}">${esc(st)}: <b>${n}</b></button>`).join("")}<a class="btn small" href="#jobs">All jobs</a></div></div>
+  </div>`}
+
+/* ---------- New inquiry ---------- */
+function inqCustomerInfo(name){const n=String(name||"").trim();if(!n)return "";const c=qboFor(n);const m=c?[]:qboMatches(n);
+  const reqs=REQ.list.filter(r=>ckey(r.customer)===ckey(n)&&["sent","submitted","estimate"].includes(r.status));
+  const jobs=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(n)&&jobStatus(o)!=="Complete");
+  return `<div class="callout ${c?"info":"warn"}">${c?`<b>Existing customer</b> (in QuickBooks).`:QBO.state==="ready"?`<b>New customer</b>: not in QuickBooks. They'll set up their account on the same link, and Connor or Hayes approves them.${m.length?` Did you mean ${m.map(x=>`<a href="#" data-act="inq-pick" data-n="${esc(x.name)}">${esc(x.name)}</a>`).join(", ")}?`:""}`:"QuickBooks customer list isn't loaded."}
+    ${reqs.length||jobs.length?`<div style="margin-top:6px"><b>Already open:</b> ${[...reqs.map(r=>`<a href="#req-${r.id}">${reqRef(r)} ${esc(KIND_LABEL[reqKind(r)])} (${esc(REQ_STATUS[r.status]||r.status)})</a>`),...jobs.map(o=>`<a href="#job-${o.id}">${esc(jobName(o))} (${esc(jobStatus(o))})</a>`)].join(" · ")}</div>`:""}</div>`}
+function viewInq(){
+  if(REQ.state!=="ready")return viewDesk();
+  if(!inqDraft)inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[]};const d=inqDraft;const isNew=d.customer.trim()&&!qboFor(d.customer);
+  const ch=(v,t,sub)=>`<label class="choice ${d.choice===v?"on":""}"><input type="radio" name="inq-choice" data-inq="choice" value="${v}" ${d.choice===v?"checked":""}><b>${t}</b><span class="note">${sub}</span></label>`;
+  const mrow=(m,i)=>`<tr><td><input id="inqm-${i}-qty" data-inqm="${i}|qty" value="${esc(m.qty)}" class="num" style="width:60px"></td><td><input id="inqm-${i}-size" data-inqm="${i}|size" value="${esc(m.size)}" list="dl-sizes" style="width:110px"></td>
+    <td><select id="inqm-${i}-type" data-inqm="${i}|type">${["","Not sure","Displacement (disk/piston)","Multi-jet","Single-jet","Turbine","Propeller","Compound","Electromagnetic","Ultrasonic","Fire service","Other"].map(t=>`<option ${m.type===t?"selected":""} value="${esc(t)}">${t||"Type…"}</option>`).join("")}</select></td>
+    <td><input id="inqm-${i}-brand" data-inqm="${i}|brand" value="${esc(m.brand)}" list="dl-mfr"></td><td><select id="inqm-${i}-service" data-inqm="${i}|service"><option value="test" ${m.service!=="clean"?"selected":""}>Test only</option><option value="clean" ${m.service==="clean"?"selected":""}>Clean, test &amp; repair</option></select></td><td><button class="btn small" data-act="inq-mrm" data-i="${i}">✕</button></td></tr>`;
+  return `<div class="stack" style="max-width:900px"><div><div class="crumb"><a href="#desk">Sales desk</a></div><h1>New inquiry</h1></div>
+    <div class="panel"><div class="hd"><h2>1. Who is it?</h2></div><div class="bd stack">
+      <div class="grid g2"><label class="f">Customer<input id="inq-customer" data-inq="customer" data-ac="custs" autocomplete="off" value="${esc(d.customer)}" placeholder="Type to search, or a new customer's name"></label>
+        <label class="f">Contact name<input id="inq-contact" data-inq="contact" value="${esc(d.contact)}"></label>
+        <label class="f">Contact email<input id="inq-email" data-inq="email" type="email" value="${esc(d.email)}"></label>
+        <label class="f">Phone<input id="inq-phone" data-inq="phone" value="${esc(d.phone)}"></label></div>
+      <div id="inq-info">${inqCustomerInfo(d.customer)}</div></div></div>
+    <div class="panel"><div class="hd"><h2>2. What do they need?</h2></div><div class="bd stack">
+      <div class="grid g3">${ch("service","Send meters in","Testing or repair in the shop. Sends a Service Authorization"+(isNew?" with their account setup":"")+".")}${ch("field","Field testing","We test at their site. Creates a field job"+(isNew?" and sends their account setup":"")+".")}${ch("sale","Buying meters or parts",isNew?"Sends their account setup. After approval, make the estimate here.":"Make a product estimate in QuickBooks from here.")}</div>
+      ${d.choice==="service"?`<div class="grid g2"><label class="f">PO # <span class="note">if they gave one</span><input id="inq-po" data-inq="po" value="${esc(d.po)}"></label></div>
+        <label class="f">Note shown at the top of their form <span class="note">optional</span><textarea id="inq-message" data-inq="message" rows="2" placeholder="e.g. Thanks for calling. Please list the 3 meters we discussed.">${esc(d.message)}</textarea></label>
+        <div><b>Meters they told you about</b> <span class="note">optional: they're filled in on the form for the customer to check and authorize</span>
+        ${d.meters.length?`<div class="tablewrap"><table class="list"><thead><tr><th>Qty</th><th>Size</th><th>Type</th><th>Brand</th><th>Service</th><th></th></tr></thead><tbody>${d.meters.map(mrow).join("")}</tbody></table></div>`:""}
+        <div class="row" style="margin-top:6px"><button class="btn small" data-act="inq-madd">Add a meter</button></div></div>
+        <div class="row"><button class="btn primary" data-act="inq-go">Create the Service Authorization and email it</button></div>`:""}
+      ${d.choice==="field"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button></div>`:""}
+      ${d.choice==="sale"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button></div>`:""}
+    </div></div>${datalists()}</div>`}
+function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],...(pre||{})};if(inqDraft.customer)inqPrefill(true);go("inq")}
+function inqPrefill(force){const d=inqDraft;const pf=reqPrefillFromCustomer(d.customer);["contact","email","phone"].forEach(k=>{if((force||!d[k])&&pf[k])d[k]=pf[k]})}
+async function inqMakeRecord(kind,extra){const d=inqDraft;const by=S.myTech||(account&&account.name)||userName();const customer=d.customer.trim();const ad=reqAddresses(customer);
+  const rec={kind,token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),po:String(d.po||"").trim(),
+    messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),newCustomer:kind==="setup"?true:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||d.contact.trim()}:null,...(extra||{})};
+  stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);return r}
+async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
+  if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
+  if(QBO.state==="ready"&&!qboFor(customer)){const m=qboMatches(customer);if(autoMatch(customer,m)){d.customer=m[0].name;toast("Using the QuickBooks name: "+m[0].name);render();return}}
+  const isNew=!qboFor(customer);const needsLink=d.choice==="service"||isNew;
+  if(needsLink&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim())){toast("Enter the contact's email address.");$("#inq-email").focus();return}
+  a.disabled=true;
+  try{
+    if(d.choice==="service"){const meters=d.meters.filter(m=>m.size||m.type||m.brand).map(m=>({...m,qty:Math.max(1,num(m.qty)||1)}));
+      const r=await inqMakeRecord("service",{prefillMeters:meters});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Service authorization created. Check the email below and send it.");return}
+    if(d.choice==="field"){const by=userName();const o={id:uid("o"),client:customer,status:"Not received",statusLog:[{status:"Not received",at:Date.now(),by}],contact:d.contact.trim(),emails:d.email.trim(),phone:formatPhone(d.phone),po:"",approval:"",disposition:"return",showPassFail:true,fieldJob:true,createdAt:Date.now()};
+      fillFromQbo(o,false);const oid=await createRec("orders",o);
+      if(isNew){const r=await inqMakeRecord("setup",{purpose:"field",jobId:oid});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Field job created. Now send their account setup below.");return}
+      inqDraft=null;go("job-"+oid);toast("Field job created");return}
+    if(d.choice==="sale"){if(isNew){const r=await inqMakeRecord("setup",{purpose:"sale"});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Customer setup created. Check the email below and send it.");return}
+      saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};inqDraft=null;go("sale-new");return}
+    toast("Choose what they need.")}
+  catch(e){toast("Couldn't create it: "+e.message)}a.disabled=false}
+async function inqAction(act,a){
+  if(act==="inq-start"){inqStart();return true}
+  if(!inqDraft)return false;
+  if(act==="inq-pick"){inqDraft.customer=a.dataset.n;inqPrefill(true);render();return true}
+  if(act==="inq-madd"){inqDraft.meters.push({qty:1,size:"",type:"",brand:"",service:"test"});render();return true}
+  if(act==="inq-mrm"){inqDraft.meters.splice(+a.dataset.i,1);render();return true}
+  if(act==="inq-go"){await inqGo(a);return true}
+  return false}
+
+/* ---------- product estimates (any QuickBooks item, editable price) ---------- */
+function viewSale(id){
+  if(id!=="new"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("estimate"):viewDesk();
+    if(!saleDraft||saleDraft.id!==r.id)saleDraft={id:r.id,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,lines:clone(r.lines||[]),memo:r.memo||""}}
+  const d=saleDraft;if(!d)return viewDesk();const c=qbCfg();const items=c.items||[];
+  const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const q=rec&&rec.qbo;const st=q&&EST.map.get(String(q.id));
+  const total=d.lines.reduce((t,l)=>t+(num(l.qty)||0)*(num(l.price)||0),0);
+  if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
+  return `<div class="stack" style="max-width:1000px"><div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(d.customer)}">${esc(d.customer)}</a></div>
+    <div class="row spread"><h1>Product estimate${q?" "+esc(q.docNumber||""):""}</h1>${rec?`<span class="jstat ${rec.status==="won"?"approved":rec.status==="lost"?"done":"info"}">${esc(REQ_STATUS[rec.status]||rec.status)}${st&&st.status?" · QuickBooks: "+esc(st.status):""}</span>`:""}</div></div>
+    <div class="panel"><div class="bd stack">
+      <div class="note">Prices start at the QuickBooks price; change them for this estimate if needed. Lines are non-taxable like the app's other estimates (sales tax is set at billing).</div>
+      <div class="tablewrap"><table class="list"><thead><tr><th style="min-width:280px">QuickBooks item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+      ${d.lines.map((l,i)=>`<tr><td><input id="sl-${i}-name" data-sl="${i}|name" list="dl-qbitems" value="${esc(l.name)}" placeholder="Type to search items" style="width:100%">${l.name&&!l.itemId?'<div class="note" style="color:var(--fail)">Pick an item from the list</div>':""}</td>
+        <td><input id="sl-${i}-desc" data-sl="${i}|desc" value="${esc(l.desc)}"></td><td><input id="sl-${i}-qty" data-sl="${i}|qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal"></td>
+        <td><input id="sl-${i}-price" data-sl="${i}|price" value="${esc(l.price)}" class="num" style="width:100px" inputmode="decimal"></td><td class="num" id="sl-${i}-amt">${money((num(l.qty)||0)*(num(l.price)||0))}</td><td><button class="btn small" data-act="sale-rm" data-i="${i}">✕</button></td></tr>`).join("")}
+      </tbody><tfoot><tr><td colspan="4" class="num"><b>Total</b></td><td class="num"><b id="sl-total">${money(total)}</b></td><td></td></tr></tfoot></table></div>
+      <datalist id="dl-qbitems">${items.map(it=>`<option value="${esc(it.name)}">`).join("")}</datalist>
+      <div class="row"><button class="btn small" data-act="sale-add">Add a line</button></div>
+      <label class="f">Note on the estimate (shows only in QuickBooks)<textarea id="sale-memo" data-sale="memo" rows="2">${esc(d.memo)}</textarea></label>
+      <div class="row"><button class="btn primary" data-act="sale-send">${q?"Update the estimate in QuickBooks":"Create the estimate in QuickBooks"}</button>
+        ${q?`<a class="btn" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Open in QuickBooks</a><button class="btn" data-act="sale-email">Email it to ${esc(d.contact||"the customer")}</button>`:""}
+        ${rec&&rec.status==="estimate"?`<button class="btn small" data-act="sale-won">Customer accepted</button><button class="btn small" data-act="sale-lost">Not going ahead</button>`:""}</div>
+      ${q?`<div class="note">Created ${fmtDay(q.sentAt)}${q.by?" by "+esc(q.by):""}. It's on the Sales desk follow-up list until the customer accepts it.</div>`:""}
+    </div></div>
+    ${fuBox&&fuBox.key==="sale:"+(d.id||"")?`<div class="panel"><div class="bd">${fuBoxHtml({est:q})}</div></div>`:""}</div>`}
+function saleUpdateTotals(){const d=saleDraft;if(!d)return;let t=0;d.lines.forEach((l,i)=>{const a=(num(l.qty)||0)*(num(l.price)||0);t+=a;const el=$(`#sl-${i}-amt`);if(el)el.textContent=money(a)});const te=$("#sl-total");if(te)te.textContent=money(t)}
+async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=S.myTech||(account&&account.name)||userName();
+  if(act==="sale-add"){d.lines.push({name:"",itemId:"",qty:1,price:"",desc:""});render();return true}
+  if(act==="sale-rm"){d.lines.splice(+a.dataset.i,1);if(!d.lines.length)d.lines.push({name:"",itemId:"",qty:1,price:"",desc:""});render();return true}
+  if(act==="sale-send"){const lines=d.lines.filter(l=>l.name||l.itemId);if(!lines.length){toast("Add at least one item.");return true}
+    if(lines.some(l=>!l.itemId)){toast("Pick each item from the QuickBooks list.");return true}
+    const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const q=rec&&rec.qbo;
+    a.disabled=true;a.textContent="Sending…";
+    try{const r=await qbCall("/estimate",{method:"POST",json:{id:q&&q.id,syncToken:q&&q.syncToken,force:a.dataset.force==="1",customer:d.customer,priced:true,lines:lines.map(l=>({itemId:l.itemId,qty:num(l.qty)||1,price:num(l.price),desc:l.desc||l.name})),memo:`Product estimate from the Meter Testing App${d.memo?": "+d.memo:""}`}});
+      const qbo={id:r.id,docNumber:r.docNumber,syncToken:r.syncToken,total:r.total,sentAt:q?q.sentAt:Date.now(),updatedAt:q?Date.now():0,by};
+      if(rec){await saveReq(rec,{lines,memo:d.memo,qbo})}
+      else{const nr={kind:"sale",status:"estimate",createdAt:Date.now(),createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,lines,memo:d.memo,qbo};stamp(nr);const id=await Store.create("requests",nr);REQ.list.push({...nr,id:String(id)});d.id=String(id);go("sale-"+id)}
+      EST.map.set(String(r.id),r);toast(`Estimate ${r.docNumber||r.id} ${q?"updated":"created"} in QuickBooks`)}
+    catch(e){a.disabled=false;a.textContent=q?"Update the estimate in QuickBooks":"Create the estimate in QuickBooks";
+      if(e.status===409&&e.data&&e.data.changed){a.dataset.force="1";a.textContent="Changed in QuickBooks. Click again to replace its lines";toast("Someone changed this estimate in QuickBooks. Updating will replace its lines.")}else toast("Couldn't send to QuickBooks: "+e.message);return true}
+    render();return true}
+  const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));if(!rec)return false;
+  if(act==="sale-email"){const i=followItems().find(x=>x.src==="req"&&String(x.id)===String(rec.id));const it=i||{src:"req",id:rec.id,rec,type:"estimate",contact:rec.contact,email:rec.email,est:rec.qbo,log:[]};
+    const dr=fuDraft(it);dr.subject=`Estimate ${rec.qbo.docNumber||""} from Mid America Meter`;dr.body=dr.body.replace("I'm following up on","Here's");
+    fuBox={key:"sale:"+rec.id,mode:"email",to:rec.email||"",subject:dr.subject,body:dr.body,attachable:true,attach:true,saleRec:rec};render();return true}
+  if(act==="sale-won"||act==="sale-lost"){try{await saveReq(rec,{status:act==="sale-won"?"won":"lost",closedAt:Date.now(),closedBy:by});toast(act==="sale-won"?"Marked accepted. Turn it into an invoice or sales order in QuickBooks.":"Marked not going ahead")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  return false}
+/* the product-estimate email box reuses the follow-up box; sending it logs on the estimate */
+async function saleSendEmail(a){const b=fuBox;const rec=b.saleRec;const to=String(b.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return}
+  a.disabled=true;a.textContent="Sending…";
+  try{const attachments=[];if(b.attach){const p=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/pdf`);attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${rec.qbo.docNumber||rec.qbo.id}.pdf`,contentType:"application/pdf",contentBytes:p.pdf})}
+    await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
+    await fuLog({src:"req",id:rec.id,rec,type:"estimate"},{how:"email",to:to.join(", "),text:b.subject},Date.now()+followDays()*864e5);fuBox=null;toast("Estimate emailed to "+to.join(", "))}
+  catch(e){a.disabled=false;a.textContent="Send";toast("Couldn't send: "+e.message);return}render()}
+
+/* ---------- customer page: everything about one customer ---------- */
+const CUSTEST=new Map(); // name -> {state, list}
+async function loadCustEstimates(name){const k=ckey(name);if(CUSTEST.has(k)||!qbOn()||!qboFor(name))return;CUSTEST.set(k,{state:"loading",list:[]});
+  try{const j=await qbCall("/estimates?customer="+encodeURIComponent(qboFor(name).name));CUSTEST.set(k,{state:"ready",list:(j.estimates||[]).sort((a,b)=>String(b.txnDate).localeCompare(String(a.txnDate)))})}
+  catch(e){CUSTEST.set(k,{state:"error",err:e.message,list:[]})}softRender()}
+function custHub(name){const c=qboFor(name);const reqs=REQ.state==="ready"?REQ.list.filter(r=>ckey(r.customer)===ckey(name)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)):[];
+  const jobs=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(name)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  const pending=reqs.find(r=>r.newCustomer&&!r.custApproval&&r.status==="submitted");
+  const status=c?`<span class="jstat approved">In QuickBooks</span>`:pending?`<span class="jstat warn">Waiting for approval</span> <a href="#req-${pending.id}">approve</a>`:`<span class="jstat done">Not set up in QuickBooks</span>`;
+  loadCustEstimates(name);const ce=CUSTEST.get(ckey(name));
+  const fus=followItems().filter(i=>ckey(i.customer)===ckey(name));
+  const docs=[];reqs.forEach(r=>{const a=r.custApproval;const nc=r.submission&&r.submission.newCust;if(a&&a.formUrl)docs.push(`<a href="${esc(a.formUrl)}" target="_blank" rel="noopener">New customer form ${reqRef(r)}</a>`);(nc&&nc.certs||[]).forEach(f=>f.url&&docs.push(`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`))});
+  return `<div class="panel"><div class="bd stack">
+      <div class="row spread"><div>${status}</div><div class="row"><button class="btn primary small" data-act="cust-inq" data-c="${esc(name)}" data-choice="service">New service authorization</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="field">New field job</button>
+        ${c?`<button class="btn small" data-act="cust-sale" data-c="${esc(name)}">New product estimate</button>`:`<button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="sale">Send customer setup</button>`}</div></div>
+      <div class="grid g3"><div><div class="note">Contact (QuickBooks)</div>${esc(c&&c.contact)||'<span class="muted">—</span>'}</div><div><div class="note">Email(s)</div>${esc(c&&c.emails.join(", "))||'<span class="muted">—</span>'}</div><div><div class="note">Phone</div>${esc(c&&formatPhone(phoneMain(c.phone)))||'<span class="muted">—</span>'}</div></div></div></div>
+    ${fus.length?`<div class="panel"><div class="hd"><h2>Follow-ups</h2></div><div class="bd stack" style="gap:8px">${fus.map(fuRow).join("")}</div></div>`:""}
+    <div class="panel"><div class="hd"><h2>Service authorizations, setup and product estimates</h2></div><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>What</th><th>Status</th><th>Contact</th><th>Created</th></tr></thead><tbody>
+      ${reqs.map(r=>`<tr class="click" data-go="${reqKind(r)==="sale"?"sale-":"req-"}${r.id}"><td class="mono">${reqRef(r)}</td><td>${esc(KIND_LABEL[reqKind(r)])}${r.qbo&&r.qbo.docNumber?" "+esc(r.qbo.docNumber):""}</td><td>${reqChip(r)}</td><td>${esc(r.contact)}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">None yet.</div></td></tr>'}</tbody></table></div></div>
+    <div class="panel"><div class="hd"><h2>Jobs</h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Job</th><th>Status</th><th>Estimate</th><th>PO</th><th>Received</th></tr></thead><tbody>
+      ${jobs.map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.batch?o.batch.name:jobName(o))}</b>${o.fieldJob?' <span class="note">field</span>':""}</td><td>${esc(jobStatus(o))}</td><td>${esc(o.estimate||"")}</td><td>${esc(o.po||"")}</td><td>${esc(o.received||"")}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">No jobs yet.</div></td></tr>'}</tbody></table></div></div>
+    ${c?`<div class="panel"><div class="hd"><h2>Estimates in QuickBooks</h2><span class="note">All of them, whether made here or in QuickBooks</span></div><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Date</th><th class="num">Total</th><th>Status</th><th></th></tr></thead><tbody>
+      ${!ce||ce.state==="loading"?'<tr><td colspan="5"><div class="empty">Loading…</div></td></tr>':ce.state==="error"?`<tr><td colspan="5"><div class="empty">Couldn't load: ${esc(ce.err)}</div></td></tr>`:ce.list.map(e=>`<tr><td class="mono">${esc(e.docNumber)}</td><td>${esc(e.txnDate)}</td><td class="num">${money2(e.total)}</td><td>${esc(e.status||"")}</td><td><a class="btn small" href="${qbEstUrl(e.id)}" target="_blank" rel="noopener">Open</a></td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">No estimates.</div></td></tr>'}</tbody></table></div></div>`:""}
+    ${docs.length?`<div class="panel"><div class="hd"><h2>Documents</h2></div><div class="bd">${docs.join("<br>")}</div></div>`:""}`}
+
+/* ---------- settings ---------- */
+function salesDeskPanel(){return `<div class="panel"><div class="hd"><h2>Sales desk</h2><button class="btn primary small" data-act="desk-save-settings">Save</button></div><div class="bd stack">
+  <div class="grid g2"><label class="f">Follow up after this many days with no reply<input id="sd-days" value="${esc(followDays())}" inputmode="numeric"></label>
+  <label class="f">Send follow-up emails from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(emailCfg("shopEmail"))}"></label></div>
+  <div class="note">Follow-ups go out from this mailbox (blank = ${esc(emailCfg("shopEmail"))}). To use sales@, each person who sends needs "Send As" permission on that mailbox in Microsoft 365.</div></div></div>`}
+
 /* ---------- address book (SharePoint list "MTA Addresses"): the main source of ship-to addresses ---------- */
 const ADDR={state:"idle",list:[],err:""};
 const SRC_RANK={Manual:4,UPS:3,FedEx:2,QuickBooks:1};
@@ -2701,18 +3016,18 @@ function addrForm(e){
     <div class="row"><button class="btn primary" data-act="ab-save">Save address</button><button class="btn" data-act="ab-cancel">Cancel</button></div></div></div>`;
 }
 function viewCustomer(name){
-  if(ADDR.state!=="ready")return viewCustomers();
+  if(ADDR.state!=="ready"&&name==="+new")return viewCustomers();
   if(name==="+new"){if(!addrEdit||!addrEdit.isNewCust)addrEdit={id:"new",customer:"",isNewCust:true,data:{country:"US",isDefault:true}};
     return `<div class="stack"><div><div class="crumb"><a href="#customers">Customers</a></div><h1>New customer</h1></div>
       <p class="muted" style="margin:0;max-width:70ch">Use the QuickBooks name when the customer is in QuickBooks, so jobs link to it.</p>
-      <label class="f" style="max-width:420px">Customer name<input id="ab-customer" data-ac="clients" autocomplete="off"></label>${addrForm(addrEdit)}</div>`}
+      <label class="f" style="max-width:420px">Customer name<input id="ab-customer" data-ac="clients" autocomplete="off"></label><div id="ab-dup"></div>${addrForm(addrEdit)}</div>`}
   const c=qboFor(name);const as=addrsFor(name);
   const editing_=addrEdit&&ckey(addrEdit.customer)===ckey(name)?addrEdit:null;
   const jobsN=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(name)).length;
   return `<div class="stack"><div><div class="crumb"><a href="#customers">Customers</a></div>
-    <div class="row spread"><h1>${esc(name)}</h1><button class="btn primary" data-act="ab-new" data-c="${esc(name)}">Add address</button></div></div>
-    <div class="panel"><div class="bd grid g3"><div><div class="note">Contact (QuickBooks)</div>${esc(c&&c.contact)||'<span class="muted">—</span>'}</div><div><div class="note">Email(s)</div>${esc(c&&c.emails.join(", "))||'<span class="muted">—</span>'}</div><div><div class="note">Phone</div>${esc(c&&formatPhone(phoneMain(c.phone)))||'<span class="muted">—</span>'}</div></div>
-      <div class="bd note" style="padding-top:0">${c?"":"Not in QuickBooks. "}${jobsN} job${jobsN===1?"":"s"} in the app.</div></div>
+    <div class="row spread"><h1>${esc(name)}</h1><button class="btn" data-act="ab-new" data-c="${esc(name)}">Add address</button></div></div>
+    ${custHub(name)}
+    <h2 style="margin:8px 0 0">Addresses</h2>
     ${editing_?addrForm(editing_):""}
     ${as.map(a=>`<div class="panel"><div class="bd row spread" style="align-items:flex-start">
       <div class="stack" style="gap:2px"><div><b>${esc(addrTitle(a))}</b> ${a.isDefault?'<span class="jstat approved">Default</span>':""} <span class="chip none" style="text-transform:none">${esc(a.source)}</span></div>
