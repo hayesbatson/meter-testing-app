@@ -18,3 +18,7 @@ QBO_ENV = "production"
 # CLIENT_ID, CLIENT_SECRET, QBO_CLIENT_ID and QBO_CLIENT_SECRET are set as Worker secrets by the GitHub Action (from the repo's secrets)
 # who may approve a new customer from a request and add it to QuickBooks (Microsoft 365 sign-in names, comma-separated)
 CUSTOMER_APPROVERS = "connor@midamericameter.com,hayes@midamericameter.com"
+
+# Cloudflare Workers AI: transcribes Sales mailbox voicemails (OpenAI Whisper; nothing is stored)
+[ai]
+binding = "AI"

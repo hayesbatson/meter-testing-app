@@ -3,7 +3,8 @@
    in the SharePoint list "MTA Requests" with an app permission limited to the Meter Testing App site (Sites.Selected).
    Secrets/settings come from Cloudflare: TENANT_ID, CLIENT_ID, CLIENT_SECRET, SITE (host:path), ALLOWED_ORIGIN. */
 
-import { handleQbo } from "./qbo.js";
+import { handleQbo, verifyUser } from "./qbo.js";
+import { transcribe } from "./voicemail.js";
 
 const LIST_NAME = "MTA Requests";
 const MAX_BODY = 200_000;      // bytes
@@ -35,6 +36,10 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/" || url.pathname === "/health") return json({ ok: true, service: "MTA Requests" });
     if (url.pathname === "/diag") return json(await diag(env));
+    if (url.pathname === "/ai/transcribe") {
+      try { return await transcribe(req, env, json, verifyUser); }
+      catch (e) { return json({ error: "Couldn't transcribe the voicemail. Try again in a minute." }, 502); }
+    }
     if (url.pathname.startsWith("/qbo/")) {
       try { return await handleQbo(req, env, G(env), url, json); }
       catch (e) { return json({ error: "Something went wrong reaching QuickBooks. Try again in a minute." }, 502); }

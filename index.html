@@ -249,6 +249,7 @@ textarea{resize:vertical;min-height:64px}
 @media print{.noprint,header,nav{display:none!important}}
 #ob-banner{position:fixed;left:8px;right:8px;bottom:8px;z-index:50;background:#fff7e0;border:1px solid #e0b84a;border-radius:10px;padding:10px 12px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.15)}
 #ob-banner .btn{margin-left:6px}
+.vm-text{font-style:italic;white-space:pre-wrap;line-height:1.4}
 </style>
 
 <style>
@@ -482,6 +483,7 @@ function render(){
 }
 let renderPending=false;
 function userBusy(){
+  if([...document.querySelectorAll("#app audio")].some(a=>!a.paused&&!a.ended))return true;
   const nj=document.getElementById("newjob");if(nj&&!nj.hidden&&nj.querySelector("input"))return true;
   const ae=document.activeElement;return !!(ae&&ae.closest&&ae.closest("#app")&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.type!=="checkbox"&&ae.type!=="file");
 }
@@ -1153,6 +1155,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("req-")&&await reqAction(act,a))return;
     if(act==="fu-send"&&fuBox&&fuBox.saleRec){await saleSendEmail(a);return}
     if(act&&act.startsWith("fu-")&&await fuAction(act,a))return;
+    if(act==="vm-play"){await vmSourcePlay(a);return}
     if(act&&act.startsWith("ib-")&&await inboxAction(act,a))return;
     if(act&&act.startsWith("ord-")&&await ordAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
@@ -1404,7 +1407,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.24.0";
+const APP_VERSION="1.25.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1503,10 +1506,14 @@ const GraphStore={
   async sendMail(m){const rc=a=>a.map(x=>({emailAddress:{address:x}}));
     await gfetch(`/users/${encodeURIComponent(m.from)}/sendMail`,{method:"POST",scopes:MAIL_SCOPES,json:{message:{subject:m.subject,body:{contentType:"Text",content:m.body},toRecipients:rc(m.to),ccRecipients:rc(m.cc),from:{emailAddress:{address:m.from}},attachments:m.attachments},saveToSentItems:true}})},
   async listInbox(addr,since,silent){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
-    const sel="id,internetMessageId,subject,from,sender,receivedDateTime,bodyPreview,webLink,inferenceClassification";
+    const sel="id,internetMessageId,subject,from,sender,receivedDateTime,bodyPreview,webLink,inferenceClassification,hasAttachments";
     const q=h=>`${base}/mailFolders/inbox/messages?$top=50&$filter=${encodeURIComponent("receivedDateTime ge "+since)}&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=${sel}${h?",internetMessageHeaders":""}`;
     try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[]}
     catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];throw e}},
+  async mailAudio(addr,id,silent){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+    const list=((await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments`,{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];
+    const a=list.find(x=>/^audio\//i.test(x.contentType||"")||/\.(wav|mp3|m4a|ogg|wma)$/i.test(x.name||""));if(!a||!a.contentBytes)return null;
+    return {name:a.name||"voicemail.wav",type:a.contentType||"audio/wav",bytes:Uint8Array.from(atob(a.contentBytes),c=>c.charCodeAt(0))}},
   async folderUrl(path){const it=await gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}`);return it.webUrl},
   async putFile(path,blob){return gfetch(`/sites/${siteId}/drive/root:/${encPath(CFG.folder+"/"+path)}:/content`,{method:"PUT",body:blob,headers:{"Content-Type":blob.type||"application/octet-stream"}})},
   async getFile(path){
@@ -1541,6 +1548,9 @@ const MockStore={
   async folderUrl(path){return "#"},
   sent:[],async sendMail(m){this.sent.push(m)},
   inbox:{},async listInbox(addr){return (this.inbox||{})[addr||"me"]||[]},
+  async mailAudio(addr,id){const n=8000*2,b=new Uint8Array(44+n),v=new DataView(b.buffer);const w=(o,t)=>[...t].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
+    w(0,"RIFF");v.setUint32(4,36+n,true);w(8,"WAVE");w(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,7,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,"data");v.setUint32(40,n,true);
+    for(let i=0;i<n;i++)b[44+i]=Math.round(127+60*Math.sin(i/6))^0x55;return {name:"mock.wav",type:"audio/x-wav",bytes:b}},
   async putFile(path,blob){const id="f"+this.n++;this.files.set(path,{id,blob});this.files.set(id,{id,blob});return {id,webUrl:"#"}},
   async getFile(path){const f=this.files.get(path);if(!f){const e=new Error("Not found");e.status=404;throw e}return new Response(f.blob)},
   async getJson(path){const f=this.files.get("json:"+path);return f?{data:JSON.parse(f.text),etag:f.etag}:{data:null,etag:null}},
@@ -1581,6 +1591,7 @@ async function loadAll(){
     if(c.key==="batchCust")S.batchCust=c.cust||{};
     if(c.key==="qbo")S.qbCfg={map:{},items:[],itemsAt:0,connected:false,...c};
     if(c.key==="inbox")S.inboxCfg={handled:{},...c};
+    if(c.key==="voicemail")S.vmCfg={t:{},...c};
     if(c.key==="settings")S.settings={...S.settings,...c,techLinks:c.techLinks||{}}});
   S.loadedO=S.loadedM=true;
   const linked=(S.settings.techLinks||{})[userName().toLowerCase()];
@@ -2345,6 +2356,7 @@ function viewReq(id){
   return `<div class="stack"><div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></div>
     <div class="row spread"><h1>${esc(KIND_LABEL[reqKind(r)])} ${reqRef(r)} ${reqChip(r)}</h1>
       <div class="row">${r.status==="submitted"&&reqKind(r)==="service"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${reqKind(r)==="setup"&&r.custApproval&&r.purpose==="sale"&&qboFor(r.customer)?`<button class="btn primary" data-act="cust-sale" data-c="${esc(r.customer)}">Start the product estimate</button>`:""}${reqKind(r)==="setup"&&r.jobId&&S.orders.get(r.jobId)?`<a class="btn" href="#job-${r.jobId}">Open the field job</a>`:""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
+    ${r.sourceEmail&&r.sourceEmail.vm?vmSourceHtml(r.sourceEmail,false):""}
     ${["sent","submitted"].includes(r.status)?`<div class="panel"><div class="hd"><h2>Link for ${esc(r.contact||r.customer)}</h2><span class="note">${expired?"Expired":"Works until"} ${r.expires?fmtDay(r.expires):""}</span></div><div class="bd stack">
       <div class="row" style="flex-wrap:nowrap"><input id="rq-link" readonly value="${esc(link)}" class="mono" style="flex:1;min-width:0" aria-label="Link for the customer"><button class="btn" data-act="req-copy">Copy link</button></div>
       <div class="row"><button class="btn ${r.sentAt?"":"primary"}" data-act="req-mail-open">${r.sentAt?"Email the link again":"Email the link"}</button>${expired?`<button class="btn" data-act="req-extend">Extend ${REQ_DAYS} days</button>`:`<button class="btn small" data-act="req-extend">Extend ${REQ_DAYS} days</button>`}${r.status==="sent"&&r.sentAt?`<button class="btn ${reqNeedsRemind(r)?"primary":"small"}" data-act="req-remind-open">Send a reminder</button>`:""}<button class="btn small" data-act="req-cancel">Cancel</button></div>
@@ -2748,7 +2760,7 @@ function viewInq(){
     <td><select id="inqm-${i}-type" data-inqm="${i}|type">${["","Not sure","Displacement (disk/piston)","Multi-jet","Single-jet","Turbine","Propeller","Compound","Electromagnetic","Ultrasonic","Fire service","Other"].map(t=>`<option ${m.type===t?"selected":""} value="${esc(t)}">${t||"Type…"}</option>`).join("")}</select></td>
     <td><input id="inqm-${i}-brand" data-inqm="${i}|brand" value="${esc(m.brand)}" list="dl-mfr"></td><td><select id="inqm-${i}-service" data-inqm="${i}|service"><option value="test" ${m.service!=="clean"?"selected":""}>Test only</option><option value="clean" ${m.service==="clean"?"selected":""}>Clean, test &amp; repair</option></select></td><td><button class="btn small" data-act="inq-mrm" data-i="${i}">✕</button></td></tr>`;
   return `<div class="stack" style="max-width:900px"><div><div class="crumb"><a href="#desk">Sales desk</a></div><h1>New inquiry</h1></div>
-    ${d.source?`<div class="callout info">From an email to ${esc(d.source.box||"")}: <b>${esc(d.source.subject)}</b> · ${esc(d.source.from)} · ${fmtDay(d.source.at)}${d.source.webLink?` · <a href="${esc(d.source.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div>`:""}
+    ${d.source&&d.source.vm?vmSourceHtml(d.source,true):d.source?`<div class="callout info">From an email to ${esc(d.source.box||"")}: <b>${esc(d.source.subject)}</b> · ${esc(d.source.from)} · ${fmtDay(d.source.at)}${d.source.webLink?` · <a href="${esc(d.source.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div>`:""}
     <div class="panel"><div class="hd"><h2>1. Who is it?</h2></div><div class="bd stack">
       <div class="grid g2"><label class="f">Customer<input id="inq-customer" data-inq="customer" data-ac="custs" autocomplete="off" value="${esc(d.customer)}" placeholder="Type to search, or a new customer's name"></label>
         <label class="f">Contact name<input id="inq-contact" data-inq="contact" value="${esc(d.contact)}"></label>
@@ -2773,6 +2785,7 @@ async function inqMakeRecord(kind,extra){const d=inqDraft;const by=S.myTech||(ac
     messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),sourceEmail:d.source||null,newCustomer:kind==="setup"?true:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||d.contact.trim()}:null,...(extra||{})};
   stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);return r}
 async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
+  if(d.source&&d.source.vm&&vmText(d.source.key))d.source.transcript=vmText(d.source.key);
   if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
   if(QBO.state==="ready"&&!qboFor(customer)){const m=qboMatches(customer);if(autoMatch(customer,m)){d.customer=m[0].name;toast("Using the QuickBooks name: "+m[0].name);render();return}}
   const isNew=!qboFor(customer);const needsLink=d.choice==="service"||isNew;
@@ -2782,11 +2795,12 @@ async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
     if(d.choice==="service"){const meters=d.meters.filter(m=>m.size||m.type||m.brand).map(m=>({...m,qty:Math.max(1,num(m.qty)||1)}));
       const r=await inqMakeRecord("service",{prefillMeters:meters});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Service authorization created. Check the email below and send it.");return}
     if(d.choice==="field"){const by=userName();const o={id:uid("o"),client:customer,status:"Not received",statusLog:[{status:"Not received",at:Date.now(),by}],contact:d.contact.trim(),emails:d.email.trim(),phone:formatPhone(d.phone),po:"",approval:"",disposition:"return",showPassFail:true,fieldJob:true,createdAt:Date.now()};
+      if(d.source&&d.source.vm&&d.source.transcript)o.notes=[{id:uid("n"),text:`Voicemail ${fmtDay(d.source.at)} from ${formatPhone(d.source.phone)}: “${d.source.transcript}”`,by,at:Date.now()}];
       fillFromQbo(o,false);const oid=await createRec("orders",o);
       if(isNew){const r=await inqMakeRecord("setup",{purpose:"field",jobId:oid});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Field job created. Now send their account setup below.");return}
       inqDraft=null;go("job-"+oid);toast("Field job created");return}
     if(d.choice==="sale"){if(isNew){const r=await inqMakeRecord("setup",{purpose:"sale"});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Customer setup created. Check the email below and send it.");return}
-      saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};inqDraft=null;go("sale-new");return}
+      saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),source:d.source||null,lines:[{name:"",itemId:"",qty:1,price:"",desc:""}],memo:""};inqDraft=null;go("sale-new");return}
     toast("Choose what they need.")}
   catch(e){toast("Couldn't create it: "+e.message)}a.disabled=false}
 async function inqAction(act,a){
@@ -2806,8 +2820,10 @@ function viewSale(id){
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const q=rec&&rec.qbo;const st=q&&EST.map.get(String(q.id));
   const total=d.lines.reduce((t,l)=>t+(num(l.qty)||0)*(num(l.price)||0),0);
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
+  const vmSrc=(rec&&rec.sourceEmail&&rec.sourceEmail.vm)?rec.sourceEmail:(d.source&&d.source.vm?d.source:null);
   return `<div class="stack" style="max-width:1000px"><div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(d.customer)}">${esc(d.customer)}</a></div>
     <div class="row spread"><h1>Product estimate${q?" "+esc(q.docNumber||""):""}</h1>${rec?`<span class="jstat ${rec.status==="won"?"approved":rec.status==="lost"?"done":"info"}">${esc(REQ_STATUS[rec.status]||rec.status)}${st&&st.status?" · QuickBooks: "+esc(st.status):""}</span>`:""}</div></div>
+    ${vmSrc?vmSourceHtml(vmSrc,false):""}
     <div class="panel"><div class="bd stack">
       <div class="note">Prices start at the QuickBooks price; change them for this estimate if needed. Lines are non-taxable like the app's other estimates (sales tax is set at billing).</div>
       <div class="tablewrap"><table class="list"><thead><tr><th style="min-width:280px">QuickBooks item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody>
@@ -2845,7 +2861,7 @@ async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=S
       const qbo={id:r.id,docNumber:r.docNumber,syncToken:r.syncToken,total:r.total,sentAt:q?q.sentAt:Date.now(),updatedAt:q?Date.now():0,by};
       let saved=rec;
       if(rec){saved=await saveReq(rec,{lines,memo:d.memo,qbo,po:String(d.po||"").trim()})}
-      else{const nr={kind:"sale",status:"estimate",createdAt:Date.now(),createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,lines,memo:d.memo,po:String(d.po||"").trim(),files:[],qbo};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
+      else{const nr={kind:"sale",status:"estimate",createdAt:Date.now(),createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,lines,memo:d.memo,po:String(d.po||"").trim(),files:[],qbo,sourceEmail:d.source||null};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
       EST.map.set(String(r.id),r);
       const bad=await saleAttachPending(saved,r.id);
       toast(`Estimate ${r.docNumber||r.id} ${q?"updated":"created"} in QuickBooks${bad.length?`. Couldn't attach: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return true}}
@@ -2929,6 +2945,10 @@ async function inboxCheck(btn,auto){
     try{const list=await Store.listInbox(b.addr,since,auto);
       for(const m of list){const from=((m.from||m.sender||{}).emailAddress)||{};const addr=String(from.address||"").toLowerCase();const key=m.internetMessageId||m.id;
         if(byId.has(key)){byId.get(key).boxes.push(b.label);continue}
+        const vm=vmParse(m,addr);
+        if(vm){if(handled[key]){byId.set(key,{skip:true,boxes:[b.label]});continue}
+          const guess=vmGuess(vm.phone);byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],vm:true,phone:vm.phone,callerName:vm.name,subject:m.subject||"Voicemail",preview:"",fromName:vm.name,from:"",at:vm.at||Date.parse(m.receivedDateTime)||0,
+            webLink:m.webLink||"",guess,likely:true});continue}
         const hdr=(m.internetMessageHeaders||[]).some(h=>/^list-unsubscribe$/i.test(h.name));
         const auto=!addr||OUR_DOMAINS.includes(mailDomain(addr))||AUTO_SENDER.test(addr)||hdr||m.inferenceClassification==="other";
         if(auto||handled[key]){if(auto)filtered++;byId.set(key,{skip:true,boxes:[b.label]});continue}
@@ -2938,7 +2958,7 @@ async function inboxCheck(btn,auto){
     catch(e){if(e.code==="consent"){INBOX.needsConsent=true;INBOX.state="idle";INBOX.errors=[];render();return}
       INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
   const all=[...byId.values()].filter(x=>!x.skip).sort((a,b)=>b.at-a.at);
-  INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render()}
+  INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render();vmTranscribeAll(auto)}
 async function inboxMarkAll(btn){const all=[...INBOX.items,...INBOX.other];if(!all.length)return;
   if(!confirmClick(btn,`Click again to clear all ${all.length}`))return;
   const by=S.myTech||(account&&account.name)||userName();const cfg=S.inboxCfg||{handled:{}};const h={...(cfg.handled||{})};
@@ -2949,7 +2969,7 @@ async function inboxMark(key,action,ref){const by=S.myTech||(account&&account.na
   const cut=Date.now()-60*864e5;Object.keys(h).forEach(k=>{if((h[k].at||0)<cut)delete h[k]}); // keep two months
   S.inboxCfg={...cfg,handled:h};INBOX.items=INBOX.items.filter(x=>x.key!==key);INBOX.other=INBOX.other.filter(x=>x.key!==key);
   try{await putConfig("inbox",S.inboxCfg)}catch(e){toast("Couldn't save: "+e.message)}}
-function inboxRow(m){return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
+function inboxRow(m){if(m.vm)return vmRow(m);return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
     <div><b>${esc(m.fromName||m.from)}</b> <span class="note">${esc(m.from)}</span>${m.guess?` · <a href="#cust-${encodeURIComponent(m.guess.name)}">${esc(m.guess.name)}</a> <span class="jstat approved">${m.guess.how==="email"?"Existing customer":"Same company domain"}</span>`:` <span class="jstat info">Not a known customer</span>`}</div>
     <div><b>${esc(m.subject)}</b></div><div class="note">${esc(m.preview)}</div>
     <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}</div></div></div>
@@ -2967,11 +2987,94 @@ function inboxPanel(){const I=INBOX;
 async function inboxAction(act,a){
   if(act==="ib-check"){await inboxCheck(a);return true}
   if(act==="ib-all"){await inboxMarkAll(a);return true}
-  const m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);if(!m)return true;
+  let m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);
+  if(!m&&act==="ib-trans"&&inqDraft&&inqDraft.source&&inqDraft.source.key===a.dataset.k){const s=inqDraft.source;m={key:s.key,box:s.boxAddr||"",id:s.msgId}}
+  if(!m)return true;
   if(act==="ib-skip"){await inboxMark(m.key,"not an inquiry");toast("Marked not an inquiry");render();return true}
+  if(act==="ib-play"){await vmPlay(m,a);return true}
+  if(act==="ib-trans"){await vmTranscribe(m,false,true);return true}
+  if(act==="ib-start"&&m.vm){await inboxMark(m.key,"inquiry");const t=vmText(m.key);
+    inqStart({customer:m.guess?m.guess.name:"",contact:m.callerName||"",phone:formatPhone(m.phone),source:{vm:true,subject:m.subject,from:m.callerName||"",phone:m.phone,at:m.at,webLink:m.webLink,box:m.boxes.join(", "),boxAddr:m.box,msgId:m.id,key:m.key,transcript:t}});
+    if(m.guess)inqPrefill(false);inqDraft.phone=formatPhone(m.phone);if(m.callerName)inqDraft.contact=m.callerName;render();return true}
   if(act==="ib-start"){await inboxMark(m.key,"inquiry");inqStart({customer:m.guess?m.guess.name:"",contact:m.fromName,email:m.from,source:{subject:m.subject,from:m.from,at:m.at,webLink:m.webLink,box:m.boxes.join(", ")}});
     if(m.guess)inqPrefill(false);return true}
   return false}
+/* ---------- Voicemails (Nextiva emails them to the Sales mailbox with the recording attached) ----------
+   Subject: "Voice Message Attached from 6512309016 - name unavailable". The app plays the recording here and gets a
+   transcript from the online service (Cloudflare Workers AI, Whisper). Transcripts are kept in MTA Config "voicemail". */
+const VM_SENDER=/(^|@)(voicemail@nextiva\.com|.*@(.*\.)?nextiva\.com)$/i;
+function vmParse(m,addr){const subj=String(m.subject||"");
+  if(!VM_SENDER.test(addr)&&!/^\s*voice ?(mail|message)\b.*\bfrom\b/i.test(subj))return null;
+  if(!/voice ?(mail|message)/i.test(subj))return null;
+  const mm=subj.match(/\bfrom\s+(.+)$/i);const rest=mm?mm[1]:"";
+  const pm=rest.match(/\+?1?[\s.(-]*\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}/);const phone=pm?pm[0].replace(/\D/g,"").replace(/^1(?=\d{10}$)/,""):"";
+  let name=rest.replace(pm?pm[0]:"","").replace(/[()]/g," ").replace(/^[\s-]+|[\s-]+$/g,"").replace(/\s{2,}/g," ").trim();
+  if(/^(name )?unavailable$|^unknown|^wireless caller$|^anonymous$/i.test(name))name="";
+  if(/^\d+$/.test(name.replace(/\D/g,""))&&name.replace(/\D/g,"").length>=7)name="";
+  return {phone,name:name.slice(0,80),at:Date.parse(m.receivedDateTime)||0}}
+const phoneDigits=p=>{let d=String(p||"").replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d.length>=10?d.slice(0,10):""};
+function vmGuess(phone){const d=phoneDigits(phone);if(!d)return null;
+  if(QBO.state==="ready"){const c=QBO.list.find(x=>phoneDigits(x.phone)===d);if(c)return {name:c.name,how:"phone"}}
+  const o=[...S.orders.values()].reverse().find(x=>phoneDigits(x.phone)===d);if(o&&o.client)return {name:o.client,how:"phone"};
+  const r=REQ.state==="ready"&&REQ.list.slice().reverse().find(x=>phoneDigits(x.phone)===d||(x.submission&&phoneDigits(x.submission.phone)===d));if(r&&r.customer)return {name:r.customer,how:"phone"};
+  return null}
+const VM={audio:{},busy:{},err:{}};
+const vmText=k=>(((S.vmCfg||{}).t||{})[k]||{}).text||"";
+const vmHas=k=>!!((S.vmCfg||{}).t||{})[k];
+/* Phone systems often send 8-bit mu-law/A-law WAVs: turn them into plain 16-bit PCM so every browser plays them and Whisper reads them */
+function vmPcm(bytes){try{const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);const tag=(o)=>String.fromCharCode(bytes[o],bytes[o+1],bytes[o+2],bytes[o+3]);
+  if(tag(0)!=="RIFF"||tag(8)!=="WAVE")return null;let p=12,fmt=null,data=null;
+  while(p+8<=bytes.length){const id=tag(p),len=v.getUint32(p+4,true);if(id==="fmt ")fmt={code:v.getUint16(p+8,true),ch:v.getUint16(p+10,true),rate:v.getUint32(p+12,true),bits:v.getUint16(p+22,true)};
+    if(id==="data"){data=bytes.subarray(p+8,Math.min(bytes.length,p+8+len));break}p+=8+len+(len&1)}
+  if(!fmt||!data)return null;if(fmt.code===1&&fmt.bits===16)return null; // already plain PCM
+  let pcm;
+  if(fmt.code===7){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++){const u=~data[i]&255;const t=((u&15)<<3)+132<<((u&112)>>4);pcm[i]=u&128?132-t:t-132}}
+  else if(fmt.code===6){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++){const a=data[i]^85;let t=(a&15)<<4;const seg=(a&112)>>4;t=seg===0?t+8:seg===1?t+264:(t+264)<<(seg-1);pcm[i]=a&128?t:-t}}
+  else if(fmt.code===1&&fmt.bits===8){pcm=new Int16Array(data.length);for(let i=0;i<data.length;i++)pcm[i]=(data[i]-128)<<8}
+  else return null;
+  const n=pcm.length*2,out=new Uint8Array(44+n),w=new DataView(out.buffer);const put=(o,t)=>[...t].forEach((c,i)=>out[o+i]=c.charCodeAt(0));
+  put(0,"RIFF");w.setUint32(4,36+n,true);put(8,"WAVE");put(12,"fmt ");w.setUint32(16,16,true);w.setUint16(20,1,true);w.setUint16(22,fmt.ch,true);w.setUint32(24,fmt.rate,true);w.setUint32(28,fmt.rate*fmt.ch*2,true);w.setUint16(32,fmt.ch*2,true);w.setUint16(34,16,true);put(36,"data");w.setUint32(40,n,true);
+  out.set(new Uint8Array(pcm.buffer),44);return out}catch(e){return null}}
+async function vmAudio(box,id,silent){const k=box+"|"+id;if(VM.audio[k])return VM.audio[k];
+  const a=await Store.mailAudio(box,id,silent);if(!a)throw new Error("No recording is attached to this voicemail email.");
+  const pcm=/wav/i.test(a.type+a.name)?vmPcm(a.bytes):null;const bytes=pcm||a.bytes;const type=pcm?"audio/wav":(/wav/i.test(a.type)?"audio/wav":a.type);
+  VM.audio[k]={bytes,type,url:URL.createObjectURL(new Blob([bytes],{type}))};return VM.audio[k]}
+async function vmPlay(m,btn){const box=m.box!==undefined?m.box:m.boxAddr,id=m.id||m.msgId;if(btn){btn.disabled=true;btn.textContent="Loading…"}
+  try{const a=await vmAudio(box,id,false);const el=document.getElementById("vm-p-"+vmSlug(m.key));
+    if(el){el.innerHTML=`<audio controls autoplay src="${a.url}" style="width:100%;max-width:420px"></audio>`;}}
+  catch(e){toast("Couldn't load the recording: "+e.message);if(btn){btn.disabled=false;btn.textContent="▶ Play"}}}
+const vmSlug=k=>String(k||"").replace(/[^A-Za-z0-9]/g,"").slice(-40);
+function vmTransHtml(k){if(VM.busy[k])return `<span class="note">Transcribing…</span>`;const t=((S.vmCfg||{}).t||{})[k];
+  if(t&&t.text)return `<div class="vm-text">“${esc(t.text)}”</div><div class="note">Automatic transcript: names and numbers may be off, so listen to check.</div>`;
+  if(t&&!t.text)return `<span class="note">No speech found in the recording.</span>`;
+  if(VM.err[k])return `<span class="note">Couldn't transcribe: ${esc(VM.err[k])}</span> <button class="btn small" data-act="ib-trans" data-k="${esc(k)}">Try again</button>`;
+  return reqApi()?`<button class="btn small" data-act="ib-trans" data-k="${esc(k)}">Transcribe</button>`:`<span class="note">Transcripts need the online service (Settings → Customer forms).</span>`}
+function vmPaint(k){const el=document.getElementById("vm-t-"+vmSlug(k));if(el)el.innerHTML=vmTransHtml(k)}
+async function vmTranscribe(m,silent,force){const k=m.key;if(VM.busy[k]||(!force&&(vmHas(k)||VM.err[k])))return;const api=reqApi();if(!api)return;
+  VM.busy[k]=true;delete VM.err[k];vmPaint(k);
+  try{const a=await vmAudio(m.box,m.id,silent);
+    const r=await fetch(`https://${api}/ai/transcribe`,{method:"POST",headers:{Authorization:"Bearer "+(MOCK?"mock":await getToken(undefined,silent)),"Content-Type":a.type},body:a.bytes});
+    const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));
+    const cfg=S.vmCfg||{t:{}};const t={...(cfg.t||{})};t[k]={text:String(j.text||"").slice(0,4000),at:Date.now()};
+    const cut=Date.now()-60*864e5;Object.keys(t).forEach(x=>{if((t[x].at||0)<cut)delete t[x]}); // keep two months
+    S.vmCfg={...cfg,t};try{await putConfig("voicemail",S.vmCfg)}catch(e){}}
+  catch(e){VM.err[k]=e.code==="consent"?"sign-in needed":e.message}
+  VM.busy[k]=false;vmPaint(k);
+  if(inqDraft&&inqDraft.source&&inqDraft.source.key===k&&vmText(k)){inqDraft.source.transcript=vmText(k);vmPaint(k)}}
+async function vmTranscribeAll(silent){for(const m of [...INBOX.items,...INBOX.other].filter(x=>x.vm&&!vmHas(x.key)))await vmTranscribe(m,silent)}
+function vmRow(m){const p=formatPhone(m.phone)||"Unknown number";const sk=vmSlug(m.key);
+  return `<div class="fu vm"><div class="stack" style="gap:4px;min-width:0">
+    <div><span title="Voicemail" aria-label="Voicemail">📞</span> <b>Voicemail from ${esc(m.callerName||p)}</b>${m.callerName?` <span class="note">${esc(p)}</span>`:""}${m.guess?` · <a href="#cust-${encodeURIComponent(m.guess.name)}">${esc(m.guess.name)}</a> <span class="jstat approved">Customer's phone number</span>`:` <span class="jstat info">Not a known number</span>`}</div>
+    <div id="vm-p-${sk}"><button class="btn small" data-act="ib-play" data-k="${esc(m.key)}">▶ Play</button></div>
+    <div id="vm-t-${sk}">${vmTransHtml(m.key)}</div>
+    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}</div></div>
+    <div class="row" style="margin-top:6px"><button class="btn small primary" data-act="ib-start" data-k="${esc(m.key)}">Enter as new inquiry</button><button class="btn small" data-act="ib-skip" data-k="${esc(m.key)}">Not an inquiry</button>${m.webLink?`<a class="btn small" href="${esc(m.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div></div>`}
+function vmSourceHtml(s,live){const k=s.key||"";const sk=vmSlug(k);const t=live?vmText(k)||s.transcript:s.transcript;
+  return `<div class="callout info"><div><span aria-hidden="true">📞</span> From a voicemail to ${esc(s.box||"")}: <b>${esc(s.from||formatPhone(s.phone))}</b>${s.from&&s.phone?" · "+esc(formatPhone(s.phone)):""} · ${fmtDay(s.at)} ${fmtTime(s.at)}${s.webLink?` · <a href="${esc(s.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div>
+    ${s.msgId?`<div id="vm-p-${sk}" style="margin-top:6px"><button class="btn small" data-act="vm-play" data-k="${esc(k)}">▶ Play</button></div>`:""}
+    ${live?`<div id="vm-t-${sk}" style="margin-top:6px">${vmTransHtml(k)}</div>`:t?`<div class="vm-text" style="margin-top:6px">“${esc(t)}”</div>`:""}</div>`}
+async function vmSourcePlay(a){const k=a.dataset.k;const s=(inqDraft&&inqDraft.source&&inqDraft.source.key===k)?inqDraft.source:(REQ.list.map(r=>r.sourceEmail).find(x=>x&&x.key===k));
+  if(!s)return;await vmPlay({key:k,box:s.boxAddr||"",id:s.msgId},a)}
 function inboxSettingsHtml(){return `<div class="stack" style="gap:6px"><b>Mailboxes checked for new inquiries</b> <span class="note">plus the mailbox of whoever clicks Check for new inquiries</span>
   <div class="row">${inboxBoxes().map((b,i)=>`<label class="toggle"><input type="checkbox" id="ib-box-${i}" ${b.on?"checked":""}> ${esc(b.label)} <span class="note">${esc(b.addr)}</span></label>`).join("")}</div></div>`}
 const isAdmin=()=>custApprover();

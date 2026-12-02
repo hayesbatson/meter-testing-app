@@ -23,7 +23,7 @@ const apiBase = env => (env.QBO_ENV === "production" ? "https://quickbooks.api.i
 
 /* ---------- who is calling: a MAM Microsoft 365 user ---------- */
 const userCache = new Map();
-async function verifyUser(req, env) {
+export async function verifyUser(req, env) {
   const h = req.headers.get("Authorization") || "";
   const tok = h.startsWith("Bearer ") ? h.slice(7) : "";
   if (!tok) return null;
