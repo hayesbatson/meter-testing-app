@@ -12,6 +12,7 @@ const UPS_SERVICES = { "03": "UPS Ground", "12": "UPS 3 Day Select", "02": "UPS 
 
 const fedexLive = env => String(env.FEDEX_ENV || "sandbox") === "production";
 const upsLive = env => String(env.UPS_ENV || "test") === "production";
+const fxAcct = env => (fedexLive(env) ? env.FEDEX_ACCOUNT : (env.FEDEX_TEST_ACCOUNT || env.FEDEX_ACCOUNT));
 const fedexBase = (env, live) => `https://${(live ?? fedexLive(env)) ? "apis" : "apis-sandbox"}.fedex.com`;
 const upsBase = (env, live) => `https://${(live ?? upsLive(env)) ? "onlinetools" : "wwwcie"}.ups.com`;
 const s = (v, n = 100) => String(v == null ? "" : v).replace(/[\u0000-\u001F]/g, " ").trim().slice(0, n);
@@ -83,7 +84,7 @@ const upsPkg = (p, ref, forShip) => ({ [forShip ? "Packaging" : "PackagingType"]
 
 /* ---------- rates ---------- */
 async function fedexRates(env, to, pkgs) {
-  const j = await fx(env, "/rate/v1/rates/quotes", { accountNumber: { value: env.FEDEX_ACCOUNT }, rateRequestControlParameters: { returnTransitTimes: true },
+  const j = await fx(env, "/rate/v1/rates/quotes", { accountNumber: { value: fxAcct(env) }, rateRequestControlParameters: { returnTransitTimes: true },
     requestedShipment: { shipper: { address: fxAddr(FROM) }, recipient: { address: fxAddr(to) }, pickupType: "USE_SCHEDULED_PICKUP", rateRequestType: ["ACCOUNT", "LIST"], requestedPackageLineItems: pkgs.map(p => fxPkg(p)) } });
   return arr(j.output && j.output.rateReplyDetails).map(d => {
     const det = arr(d.ratedShipmentDetails); const acct = det.find(x => x.rateType === "ACCOUNT") || det[0] || {};
@@ -104,22 +105,22 @@ async function upsRates(env, to, pkgs) {
     return { carrier: "UPS", service: code, name: UPS_SERVICES[code] || "UPS service " + code, amount: money(neg != null ? neg : r.TotalCharges && r.TotalCharges.MonetaryValue), list: money(r.TotalCharges && r.TotalCharges.MonetaryValue),
       days: t.BusinessDaysInTransit ? t.BusinessDaysInTransit + " business day" + (t.BusinessDaysInTransit === "1" ? "" : "s") : (r.GuaranteedDelivery && r.GuaranteedDelivery.BusinessDaysInTransit ? r.GuaranteedDelivery.BusinessDaysInTransit + " business days" : ""),
       arrives: t.Arrival && t.Arrival.Date ? `${t.Arrival.Date.slice(4, 6)}/${t.Arrival.Date.slice(6, 8)}` : "" };
-  }).filter(r => r.amount > 0);
+  }).filter(r => r.amount > 0).sort((a, c) => a.amount - c.amount).filter((r, i, all) => all.findIndex(x => x.service === r.service) === i);
 }
 
 /* ---------- labels ---------- */
 async function fedexLabel(env, b, to, pkgs) {
-  const j = await fx(env, "/ship/v1/shipments", { labelResponseOptions: "LABEL", accountNumber: { value: env.FEDEX_ACCOUNT }, requestedShipment: {
+  const j = await fx(env, "/ship/v1/shipments", { labelResponseOptions: "LABEL", accountNumber: { value: fxAcct(env) }, requestedShipment: {
     shipper: fxParty(FROM), recipients: [fxParty(to)], shipDatestamp: b.date || new Date().toISOString().slice(0, 10), serviceType: s(b.service, 40), packagingType: "YOUR_PACKAGING",
     pickupType: "USE_SCHEDULED_PICKUP", blockInsightVisibility: false, shippingChargesPayment: { paymentType: "SENDER" },
-    labelSpecification: { imageType: b.zpl ? "ZPLII" : "PDF", labelStockType: b.zpl ? "STOCK_4X6" : "PAPER_4X6", labelFormatType: "COMMON2D" },
+    labelSpecification: { imageType: b.zpl ? "ZPLII" : "PNG", labelStockType: b.zpl ? "STOCK_4X6" : "PAPER_4X6", labelFormatType: "COMMON2D" },
     rateRequestType: ["ACCOUNT"], requestedPackageLineItems: pkgs.map(p => fxPkg(p, b.ref)) } });
   const t = arr(j.output && j.output.transactionShipments)[0] || {};
   const pieces = arr(t.pieceResponses);
   const rate = t.completedShipmentDetail && t.completedShipmentDetail.shipmentRating && arr(t.completedShipmentDetail.shipmentRating.shipmentRateDetails)[0];
   const charge = rate ? (rate.totalNetCharge != null ? rate.totalNetCharge : rate.totalNetFedExCharge) : pieces.reduce((a, p) => a + (Number(p.netRateAmount) || 0), 0);
   return { carrier: "FedEx", service: b.service, tracking: t.masterTrackingNumber || (pieces[0] && pieces[0].trackingNumber) || "", trackings: pieces.map(p => p.trackingNumber),
-    charge: money(charge), labels: pieces.flatMap(p => arr(p.packageDocuments).filter(d => d.encodedLabel).map(d => ({ format: b.zpl ? "zpl" : "pdf", data: d.encodedLabel }))) };
+    charge: money(charge), labels: pieces.flatMap(p => arr(p.packageDocuments).filter(d => d.encodedLabel).map(d => ({ format: b.zpl ? "zpl" : "png", data: d.encodedLabel }))) };
 }
 async function upsLabel(env, b, to, pkgs) {
   const j = await ups(env, "/api/shipments/v2409/ship", { ShipmentRequest: { Request: { RequestOption: "nonvalidate" }, Shipment: {
@@ -138,7 +139,7 @@ async function upsLabel(env, b, to, pkgs) {
 /* ---------- pickups (one call books the driver; fees are charged by the carrier) ---------- */
 async function fedexPickup(env, b) {
   const sameDay = b.date === new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
-  const j = await fx(env, "/pickup/v1/pickups", { associatedAccountNumber: { value: env.FEDEX_ACCOUNT }, originDetail: {
+  const j = await fx(env, "/pickup/v1/pickups", { associatedAccountNumber: { value: fxAcct(env) }, originDetail: {
     pickupLocation: { contact: { personName: FROM.attn, companyName: FROM.company, phoneNumber: FROM.phone }, address: fxAddr(FROM) },
     readyDateTimestamp: `${b.date}T${b.ready || "13:00"}:00`, customerCloseTime: `${b.close || "16:30"}:00`, pickupDateType: sameDay ? "SAME_DAY" : "FUTURE_DAY", packageLocation: "FRONT" },
     carrierCode: b.express ? "FDXE" : "FDXG", totalWeight: { units: "LB", value: Math.max(1, Number(b.weight) || 1) }, packageCount: Math.max(1, Number(b.count) || 1) });
@@ -156,7 +157,7 @@ async function upsPickup(env, b) {
 
 /* ---------- void a label made by mistake ---------- */
 async function voidLabel(env, carrier, tracking) {
-  if (carrier === "FedEx") { await fx(env, "/ship/v1/shipments/cancel", { accountNumber: { value: env.FEDEX_ACCOUNT }, trackingNumber: s(tracking, 40), deletionControl: "DELETE_ALL_PACKAGES" }, "PUT"); return { ok: true }; }
+  if (carrier === "FedEx") { await fx(env, "/ship/v1/shipments/cancel", { accountNumber: { value: fxAcct(env) }, trackingNumber: s(tracking, 40), deletionControl: "DELETE_ALL_PACKAGES" }, "PUT"); return { ok: true }; }
   await ups(env, `/api/shipments/v2409/void/cancel/${encodeURIComponent(s(tracking, 40))}`, null, "DELETE"); return { ok: true };
 }
 
@@ -166,7 +167,7 @@ export async function handleShip(req, env, url, json, verifyUser) {
   const path = url.pathname;
   if (path === "/ship/check") {
     const has = k => !!(env[k] && String(env[k]).trim());
-    const out = { fedexEnv: fedexLive(env) ? "production" : "sandbox", upsEnv: upsLive(env) ? "production" : "test", secrets: Object.fromEntries(["FEDEX_API_KEY", "FEDEX_SECRET_KEY", "FEDEX_ACCOUNT", "UPS_CLIENT_ID", "UPS_CLIENT_SECRET", "UPS_ACCOUNT"].map(k => [k, has(k)])) };
+    const out = { fedexEnv: fedexLive(env) ? "production" : "sandbox", upsEnv: upsLive(env) ? "production" : "test", secrets: Object.fromEntries(["FEDEX_API_KEY", "FEDEX_SECRET_KEY", "FEDEX_ACCOUNT", "FEDEX_TEST_ACCOUNT", "UPS_CLIENT_ID", "UPS_CLIENT_SECRET", "UPS_ACCOUNT"].map(k => [k, has(k)])) };
     for (const [k, f] of [["fedexTest", () => fedexToken(env, false)], ["fedexLive", () => fedexToken(env, true)], ["upsTest", () => upsToken(env, false)], ["upsLive", () => upsToken(env, true)]]) {
       try { await f(); out[k] = { ok: true }; } catch (e) { out[k] = { ok: false, why: e.message }; }
     }

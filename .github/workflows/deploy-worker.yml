@@ -33,6 +33,7 @@ jobs:
             FEDEX_API_KEY
             FEDEX_SECRET_KEY
             FEDEX_ACCOUNT
+            FEDEX_TEST_ACCOUNT
             UPS_CLIENT_ID
             UPS_CLIENT_SECRET
             UPS_ACCOUNT
@@ -44,6 +45,7 @@ jobs:
           FEDEX_API_KEY: ${{ secrets.FEDEX_API_KEY }}
           FEDEX_SECRET_KEY: ${{ secrets.FEDEX_SECRET_KEY }}
           FEDEX_ACCOUNT: ${{ secrets.FEDEX_ACCOUNT }}
+          FEDEX_TEST_ACCOUNT: ${{ secrets.FEDEX_TEST_ACCOUNT || secrets.FEDEX_ACCOUNT }}
           UPS_CLIENT_ID: ${{ secrets.UPS_CLIENT_ID }}
           UPS_CLIENT_SECRET: ${{ secrets.UPS_CLIENT_SECRET }}
           UPS_ACCOUNT: ${{ secrets.UPS_ACCOUNT }}
