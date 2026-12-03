@@ -374,7 +374,7 @@ async function createCustomer(env, g, user, b) {
     DisplayName: name, CompanyName: cut(b.company || name, 100),
     GivenName: parts.length > 1 ? cut(parts.slice(0, -1).join(" "), 100) : cut(parts[0], 100) || undefined,
     FamilyName: parts.length > 1 ? cut(parts[parts.length - 1], 100) : undefined,
-    PrimaryEmailAddr: /@/.test(b.email || "") ? { Address: cut(b.email, 100) } : undefined,
+    PrimaryEmailAddr: /@/.test(b.email || "") ? { Address: cut(b.email, 100) } : undefined, // may hold several addresses, comma-separated
     PrimaryPhone: b.phone ? { FreeFormNumber: cut(b.phone, 30) } : undefined,
     BillAddr: qbAddr(b.bill), ShipAddr: qbAddr(b.ship),
     ResaleNum: b.resaleNum ? cut(b.resaleNum, 16) : undefined,
@@ -385,6 +385,9 @@ async function createCustomer(env, g, user, b) {
     const t = await qb(env, g, "/query?query=" + encodeURIComponent("select Id, Name from Term where Active = true"));
     const term = ((t.QueryResponse || {}).Term || []).find(x => /^net\s*30$/i.test(String(x.Name || "").trim()));
     if (term) c.SalesTermRef = { value: term.Id }; else termNote = "QuickBooks has no “Net 30” term, so terms were left as they are.";
+  }
+  if (b.customerType) { // e.g. "Distributors"
+    try { const t = await qb(env, g, "/query?query=" + encodeURIComponent(`select Id, Name from CustomerType where Name = '${qstr(cut(b.customerType, 100))}'`)); const ct = ((t.QueryResponse || {}).CustomerType || [])[0]; if (ct) c.CustomerTypeRef = { value: ct.Id }; } catch (e) {}
   }
   const j = await qb(env, g, "/customer", { method: "POST", json: c });
   console.log(JSON.stringify({ qbo: "customer-created", id: j.Customer.Id, by: user.email }));
