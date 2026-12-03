@@ -562,7 +562,7 @@ function viewJob(id){
     <td class="accs">${accList(normalize(clone(m)))}</td>
     <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
-  return `<div class="stack">
+  return `<div class="stack">${timeElsewhereHtml(o)}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
     <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${jsChip(o)}</h1>
       <div class="row"><button class="btn primary" data-act="add-meter" data-id="${id}">Add meter</button></div></div></div>
@@ -620,7 +620,7 @@ function viewMeter(id){
   const ms=metersOf(m.orderId);const idx=ms.findIndex(x=>x.id===id);
   const dupWo=m.wo&&[...S.meters.values()].some(x=>x.id!==m.id&&String(x.wo)===String(m.wo));
   const photos=photosHTML(m);
-  return `<div class="stack">
+  return `<div class="stack">${timeElsewhereHtml(o)}
   <div><div class="crumb"><a href="#jobs">Jobs</a> › <a href="#job-${m.orderId}">${esc(o.client)} · ${esc(jobName(o))}</a> › ${editing.isNew?"new meter":`meter ${idx+1} of ${ms.length}`}</div>
   <div class="row spread"><h1>WO <span class="mono" id="h-wo">${esc(m.wo)||"—"}</span> · <span class="mono" id="h-serial">${esc(m.serial)||"no serial"}</span></h1>
    <div class="row"><span class="savestate" id="savestate">${editing.isNew&&!editing.touched?"Not saved until you enter something":editing.dirty?"Unsaved changes":"All changes saved"}</span>
@@ -1006,7 +1006,11 @@ function timePanel(o,fromMeter){
     ${fromMeter?`<div class="note">One timer covers every meter on ${esc(o.client)} · ${esc(jobName(o))}. No need to restart it when you switch meters.</div>`:""}
     <div class="grid g2"><label class="f">Who<select id="t-who"><option value="">Choose…</option>${[...new Set([...techs,who].filter(Boolean))].map(t=>`<option ${t===who?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
       <label class="f">Activity<select id="t-act" data-oid="${o.id}">${(()=>{const cur=mine?mine.activity:(acts.includes(timeAct)?timeAct:acts[0]);return [...new Set([...acts,cur])].map(a=>`<option ${a===cur?"selected":""}>${esc(a)}</option>`).join("")})()}</select></label></div>
-    ${timePick&&timePick.oid===o.id&&timePick.who===who&&!mine?`<div class="callout warn stack"><div><b>${esc(who)}</b> already has timers running on ${MAX_TIMERS} jobs. Which one should stop so this job can start?</div>
+    ${timePick&&timePick.oid===o.id&&timePick.who===who&&!mine&&!timePick.max?`<div class="callout warn stack"><div><b>${esc(who)}</b> has a timer running on ${techRunning(who,o.id).length>1?"other jobs":"another job"}. Keep it running, or stop it?</div>
+      ${techRunning(who,o.id).map(({o:x,t})=>`<button class="btn small" data-act="time-start" data-oid="${o.id}" data-stop="${x.id}" style="justify-content:flex-start">Stop ${esc(x.client)} · ${esc(jobName(x))} (${esc(t.activity)}, <span class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</span>) and start here</button>`).join("")}
+      <button class="btn small" data-act="time-start" data-oid="${o.id}" data-keep="1" style="justify-content:flex-start">Keep ${techRunning(who,o.id).length>1?"them":"it"} running and start here too</button>
+      <button class="linkbtn" data-act="time-cancel">Cancel</button></div>`:""}
+    ${timePick&&timePick.oid===o.id&&timePick.who===who&&!mine&&timePick.max?`<div class="callout warn stack"><div><b>${esc(who)}</b> already has timers running on ${MAX_TIMERS} jobs. Which one should stop so this job can start?</div>
       ${techRunning(who,o.id).map(({o:x,t})=>`<button class="btn small" data-act="time-start" data-oid="${o.id}" data-stop="${x.id}" style="justify-content:flex-start">Stop ${esc(x.client)} · ${esc(jobName(x))} (${esc(t.activity)}, <span class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</span>) and start here</button>`).join("")}
       <button class="linkbtn" data-act="time-cancel">Cancel</button></div>`:""}
     ${mine?`<button class="btn" data-act="time-stop" data-oid="${o.id}" data-t="${mine.id}" style="justify-content:center;border-color:var(--fail);color:var(--fail)">Stop work · <span class="mono" data-since="${mine.start}">${fmtClock(Date.now()-mine.start)}</span></button>`
@@ -1023,6 +1027,11 @@ function timePanel(o,fromMeter){
       <button class="btn small" data-act="time-add" data-oid="${o.id}" style="align-self:flex-start">Add entry</button></div></details>
   </div></div>`;
 }
+/* a timer still running on another job when the tech opens this one: keep it or stop it (asked once per timer per session) */
+const timeKept=new Set();
+function timeElsewhereHtml(o){const who=timeWho;if(!who||!o||!o.id)return "";const list=techRunning(who,o.id).filter(({t})=>!timeKept.has(t.id));if(!list.length)return "";
+  return `<div class="callout warn stack" style="gap:6px"><div><b>${esc(who)}</b>, your timer is still running on ${list.length>1?"other jobs":"another job"}. Keep it running, or stop it?</div>
+    ${list.map(({o:x,t})=>`<div class="row spread"><span>${esc(x.client)} · ${esc(jobName(x))} · ${esc(t.activity)} · <span class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</span></span><span class="row"><button class="btn small" data-act="time-stop" data-oid="${x.id}" data-t="${t.id}">Stop it</button><button class="btn small" data-act="time-keep" data-t="${t.id}">Keep it running</button></span></div>`).join("")}</div>`}
 async function saveJob(n){n.updatedAt=Date.now();await put("orders",n.id,n);S.orders.set(n.id,n)}
 const techRunning=(who,exceptId)=>runningTimers().filter(r=>r.t.tech===who&&r.o.id!==exceptId);
 async function stopTechElsewhere(who,exceptId,onlyId){
@@ -1039,7 +1048,9 @@ async function timeAction(act,a){
     timeAct=activity;if(n.time.some(t=>!t.end&&t.tech===who))return;
     const others=techRunning(who,o.id);
     if(a.dataset.stop)await stopTechElsewhere(who,o.id,a.dataset.stop);
-    else if(others.length>=MAX_TIMERS){timePick={oid:o.id,who};render();return}
+    else if(others.length>=MAX_TIMERS){timePick={oid:o.id,who,max:true};render();return}
+    else if(others.length&&!a.dataset.keep){timePick={oid:o.id,who};render();return}
+    if(a.dataset.keep)others.forEach(({t})=>timeKept.add(t.id));
     timePick=null;
     n.time.push({id:uid("t"),by:userName(),tech:who,activity,start:Date.now(),end:null});}
   else if(act==="time-switch"){const t=n.time.find(x=>!x.end&&x.tech===a.dataset.who);if(!t||t.activity===a.dataset.v)return;const now=Date.now();t.end=now;
@@ -1253,6 +1264,7 @@ document.addEventListener("click",async e=>{
     else if(act==="setting"){editing.draft.setting=a.dataset.v;if(a.dataset.v==="Field"&&!editing.draft.fieldMethod)editing.draft.fieldMethod="strap";editing.touched=true;scheduleSave();render()}
     else if(["time-start","time-stop","time-del","time-add"].includes(act))timeAction(act,a);
     else if(act==="time-cancel"){timePick=null;render()}
+    else if(act==="time-keep"){timeKept.add(a.dataset.t);render()}
     else if(act==="time-csv")timeCsv();
     else if(act==="print-cur"){if(editing.isNew&&!editing.touched){toast("Enter the meter details first.");return}await flushSave();const m=clone(editing.draft);S.meters.set(editing.id,m);await printPdf([m])}
     else if(act==="ma-on"){const ma=editing.draft.ma;ma.on=a.checked;if(ma.on&&!ma.points.length)ma.points=[{gpm:"0",found:"",cal:""},{gpm:"",found:"",cal:""}];scheduleSave();$("#ma-box").innerHTML=maHTML(editing.draft);const f=$("#ma-span");if(f&&ma.on)f.focus()}
@@ -1413,7 +1425,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.26.1";
+const APP_VERSION="1.26.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
