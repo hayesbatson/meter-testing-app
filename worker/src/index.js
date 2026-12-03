@@ -27,7 +27,7 @@ export default {
     const cors = {
       "Access-Control-Allow-Origin": allowed.includes(origin) ? origin : allowed[0],
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-File-Name",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-File-Name, X-File-Kind",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin",
     };
@@ -62,7 +62,7 @@ export default {
 
       if (isFile) {
         if (req.method !== "POST") return json({ error: "Not allowed" }, 405);
-        if (expired || data.status === "converted" || !data.newCustomer) return json({ error: "Files can't be added to this request." }, 409);
+        if (expired || data.status === "converted" || (data.kind !== "service" && !data.newCustomer)) return json({ error: "Files can't be added to this request." }, 409);
         return await uploadFile(env, req, itemId, json);
       }
       if (req.method === "GET") return json(publicView(data, itemId, expired));
@@ -148,8 +148,9 @@ async function uploadFile(env, req, itemId, json) {
   if (files.length >= MAX_FILES) return json({ error: `You can upload up to ${MAX_FILES} files.` }, 409);
   let raw = "";
   try { raw = decodeURIComponent(req.headers.get("X-File-Name") || ""); } catch (e) {}
-  const base = raw.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^A-Za-z0-9 _.-]+/g, "").replace(/\.{2,}/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 60) || "certificate";
-  const name = `${new Date().toISOString().slice(0, 10)} ${base} ${files.length + 1}.${ext}`;
+  const isPo = String(req.headers.get("X-File-Kind") || "").toLowerCase() === "po";
+  const base = raw.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^A-Za-z0-9 _.-]+/g, "").replace(/\.{2,}/g, ".").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 60) || (isPo ? "PO" : "certificate");
+  const name = `${new Date().toISOString().slice(0, 10)} ${isPo ? "PO " : ""}${base} ${files.length + 1}.${ext}`;
   const path = `requests/R${itemId}/${name}`;
   const { site } = await resolveIds(env);
   const r = await fetch(`https://graph.microsoft.com/v1.0/sites/${site}/drive/root:/MeterTestingApp/${path.split("/").map(encodeURIComponent).join("/")}:/content?@microsoft.graph.conflictBehavior=rename`, {
@@ -173,6 +174,7 @@ function cleanSubmission(x, data = {}, itemId = "") {
     company: s(x.company), contact: s(x.contact), phone: s(x.phone, 60), email: s(x.email, 200), po: s(x.po, 100),
     billTo: addr(x.billTo), shipTo: addr(x.shipTo), callFirst: !!x.callFirst, instructions: s(x.instructions, LONG), meters,
     newCust: cleanNewCust(x.newCust, data, itemId),
+    poFiles: data.kind === "service" ? (Array.isArray(x.poFiles) ? x.poFiles : []).map(f => (data.files || []).find(k => k.path === (f && f.path))).filter(Boolean).slice(0, MAX_FILES) : [],
     authorizeService: !!x.authorizeService,
   };
 }
