@@ -30,8 +30,20 @@ jobs:
             CLIENT_SECRET
             QBO_CLIENT_ID
             QBO_CLIENT_SECRET
+            FEDEX_API_KEY
+            FEDEX_SECRET_KEY
+            FEDEX_ACCOUNT
+            UPS_CLIENT_ID
+            UPS_CLIENT_SECRET
+            UPS_ACCOUNT
         env:
           CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
           QBO_CLIENT_ID: ${{ secrets.QBO_CLIENT_ID }}
           QBO_CLIENT_SECRET: ${{ secrets.QBO_CLIENT_SECRET }}
+          FEDEX_API_KEY: ${{ secrets.FEDEX_API_KEY }}
+          FEDEX_SECRET_KEY: ${{ secrets.FEDEX_SECRET_KEY }}
+          FEDEX_ACCOUNT: ${{ secrets.FEDEX_ACCOUNT }}
+          UPS_CLIENT_ID: ${{ secrets.UPS_CLIENT_ID }}
+          UPS_CLIENT_SECRET: ${{ secrets.UPS_CLIENT_SECRET }}
+          UPS_ACCOUNT: ${{ secrets.UPS_ACCOUNT }}
