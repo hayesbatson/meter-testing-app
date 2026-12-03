@@ -1428,7 +1428,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.27.0";
+const APP_VERSION="1.27.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2941,7 +2941,9 @@ function estShipHtml(d,pre,locked){const sh=d.ship||(d.ship={});const dis=locked
   return `<div class="grid g3"><label class="f">Shipped by<select id="${pre}-carrier" data-ef="${pre}|ship.carrier" ${dis}><option value="">Not shipped yet</option>${SHIP_CARRIERS.map(c=>`<option ${sh.carrier===c?"selected":""}>${c}</option>`).join("")}</select></label>
     <label class="f">Carrier charge <span class="note">exactly what the carrier charges</span><input id="${pre}-charge" data-ef="${pre}|ship.charge" value="${esc(sh.charge||"")}" inputmode="decimal" class="num" ${dis}></label>
     <label class="f">Tracking #<input id="${pre}-tracking" data-ef="${pre}|ship.tracking" value="${esc(sh.tracking||"")}" ${dis}></label></div>
-    <div class="note">The ${esc(shipItemName())} line is the carrier charge plus ${money(h)} per shipment for pickup fees and later carrier adjustments.</div>
+    <div class="row">${!locked&&reqApi()&&!(SHP&&SHP.mode==="quote"&&SHP.pre===pre)?`<button class="btn small" data-act="shp-quote" data-pre="${pre}">Get a FedEx / UPS shipping quote</button>`:""}${sh.quote?`<span class="note">Quoted ${esc(sh.quote.name)} for ${esc(sh.quote.boxes)}, ${fmtDay(sh.quote.at)}</span>`:""}</div>
+    ${SHP&&SHP.mode==="quote"&&SHP.pre===pre?shipPanelHtml(shipQuoteTarget(pre)):""}
+    <div class="note">On the estimate this is the expected shipping. The label itself is made when it ships: <b>Ship with FedEx / UPS</b> on the Orders tab (or the job page), which replaces this with the real charge. The ${esc(shipItemName())} line is the carrier charge plus ${money(h)} per shipment for pickup fees and later carrier adjustments.</div>
     <label class="toggle"><input type="checkbox" id="${pre}-tax" data-ef="${pre}|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice <span class="note">(leave off for tax-exempt customers: QuickBooks won't add any)</span></label>`}
 function estUpdateTotals(pre){const d=estDraft(pre);if(!d)return;d.lines.forEach((l,i)=>{const el=$(`#${pre}l-${i}-amt`);if(el)el.textContent=money((num(l.qty)||0)*(num(l.price)||0))});
   const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);[["items",it],["ship",sh],["total",it+sh]].forEach(([k,v])=>{const el=$(`#${pre}-${k}`);if(el)el.textContent=money(v)})}
@@ -3342,6 +3344,7 @@ function viewOrders(){
   const done=all.filter(r=>r.order.status==="Complete").reverse();
   return `<div class="stack"><div class="row spread"><h1>Orders</h1><span class="note">Product orders the customer accepted. Testing jobs are on the Jobs tab.</span></div>
     ${pickupPanelHtml()}
+    ${shipJobsPanelHtml()}
     ${open.map(([st,list])=>`<div class="panel"><div class="hd"><h2>${esc(st)} ${list.length?`<span class="count">${list.length}</span>`:""}</h2></div><div class="bd stack" style="gap:8px">${list.map(ordCard).join("")||'<span class="muted">None.</span>'}</div></div>`).join("")}
     <div class="panel"><div class="hd"><h2>Complete (${done.length})</h2><button class="btn small" data-act="ord-done">${ordShowDone?"Hide":"Show"}</button></div>${ordShowDone?`<div class="bd stack" style="gap:8px">${done.map(ordCard).join("")||'<span class="muted">None.</span>'}</div>`:""}</div></div>`}
 async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||userName();const o={...(r.order||{})};
@@ -3420,7 +3423,7 @@ function shipPanelHtml(t){const s=SHP;const to=s.to;const locked=estLocked(t.est
   const f=(k,l,w)=>`<label class="f">${l}<input id="shp-to-${k}" data-shp="to.${k}" value="${esc(to[k]||"")}"${w?` style="${w}"`:""}${k==="state"||k==="zip"?' class="mono"':""}></label>`;
   const anyTest=s.test&&(s.test.FedEx||s.test.UPS);
   return `<div class="panel" style="margin-top:8px"><div class="bd stack" style="gap:8px">
-    <div class="row spread"><b>Ship with FedEx / UPS</b><button class="btn small" data-act="shp-close">Close</button></div>
+    <div class="row spread"><b>${s.mode==="quote"?"Shipping quote":"Ship with FedEx / UPS"}</b><button class="btn small" data-act="shp-close">Close</button></div>
     <div class="grid g3">${f("company","Company")}${f("attn","Attention")}${f("phone","Phone")}${f("street1","Street")}${f("street2","Line 2")}${f("city","City")}${f("state","State")}${f("zip","ZIP")}
       <label class="toggle" style="align-self:end"><input type="checkbox" id="shp-to-res" data-shp="to.residential" ${to.residential?"checked":""}> Residential</label></div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Box</th><th>Weight (lb)</th><th>Length (in)</th><th>Width</th><th>Height</th><th></th></tr></thead><tbody>
@@ -3433,15 +3436,27 @@ function shipPanelHtml(t){const s=SHP;const to=s.to;const locked=estLocked(t.est
     ${s.rates?(s.rates.length?`${anyTest?`<div class="callout warn">Test system for ${["FedEx","UPS"].filter(c=>s.test[c]).join(" and ")}: labels are samples, not billed and can't be shipped.</div>`:""}
       ${s.stale?'<div class="callout warn">The address or boxes changed. Get rates again.</div>':""}
       <div class="stack" style="gap:2px">${s.rates.map((r,i)=>`<label class="toggle"><input type="radio" name="shp-pick" id="shp-pick-${i}" data-shp="pick" value="${i}" ${s.pick===i?"checked":""}> <b>${money(r.amount)}</b> ${esc(r.name)} <span class="note">${esc([r.days,r.arrives&&"arrives "+r.arrives].filter(Boolean).join(", "))}</span></label>`).join("")}</div>
-      <div class="row"><button class="btn primary" data-act="shp-buy" ${s.busy||s.stale?"disabled":""}>${s.busy==="buy"?"Making the label…":"Buy the label and print it"}</button>
-        <span class="note">Reference on the label: ${esc(t.ref)}. The ${esc(shipItemName())} line becomes the carrier charge + ${money(shipHandling())}.</span></div>`
+      ${s.mode==="quote"?`<div class="row"><button class="btn primary" data-act="shp-use" ${s.stale?"disabled":""}>Use this rate on the estimate</button><span class="note">No label is made. The ${esc(shipItemName())} line becomes this rate + ${money(shipHandling())}.</span></div>`
+      :`<div class="row"><button class="btn primary" data-act="shp-buy" ${s.busy||s.stale?"disabled":""}>${s.busy==="buy"?"Making the label…":"Buy the label and print it"}</button>
+        <span class="note">Reference on the label: ${esc(t.ref)}. The ${esc(shipItemName())} line becomes the carrier charge + ${money(shipHandling())}.</span></div>`}`
       :'<div class="note">No rates came back for this address.</div>'):""}
   </div></div>`}
+function shipQuoteTarget(pre){const d=estDraft(pre)||{};const o=pre==="job"?S.orders.get(String(d.id)):null;
+  return {kind:"quote",pre,id:d.id,est:null,ref:"",customer:o?o.client:d.customer,shipTo:pre==="sale"?d.shipTo:"",holder:{}}}
 function shipOpenBtn(kind,id){return reqApi()?`<button class="btn small" data-act="shp-open" data-kind="${kind}" data-id="${id}">Ship with FedEx / UPS</button>`:""}
 const shipOpenFor=(kind,id)=>SHP&&SHP.kind===kind&&String(SHP.id)===String(id);
 function shipJobPanel(o){if(!reqApi())return "";const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);
   return `<div class="panel"><div class="hd"><h2>Shipping</h2>${open?"":shipOpenBtn("job",o.id)}</div><div class="bd stack">
     ${shipListHtml(t)||(open?"":`<span class="note">Ship the meters back with a FedEx or UPS label; the charge fills the estimate's ${esc(shipItemName())} line. Spee-Dee: type it on the estimate.</span>`)}${open?shipPanelHtml(t):""}</div></div>`}
+/* Orders tab: testing jobs ready to go back to the customer (and any job labeled today) */
+function shipJobsPanelHtml(){const d=today();
+  const list=[...S.orders.values()].filter(o=>!o.batch&&(jobStatus(o)==="Ready to ship"||((o.est||o).shipments||[]).some(x=>x.date===d&&!x.voided)));
+  if(!list.length)return "";
+  return `<div class="panel"><div class="hd"><h2>Jobs to ship back <span class="count">${list.length}</span></h2><span class="note">Testing jobs marked Ready to ship</span></div><div class="bd stack" style="gap:8px">${list.map(o=>{const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};
+    return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
+      <div class="note">${metersOf(o.id).length} meter${metersOf(o.id).length===1?"":"s"}${ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
+      ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div>${jsChip(o)}</div>
+      <div class="row" style="margin-top:6px">${open?"":shipOpenBtn("job",o.id)}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}</div>`}).join("")}</div></div>`}
 /* today's pickups (Orders tab): book a driver once a day per carrier */
 async function pickLoad(){if(PICK.state!=="idle")return;PICK.state="loading";
   try{const {data}=await Store.getJson("ship/pickups.json");PICK.data=data||{};PICK.state="ready"}catch(e){if(e.status===404){PICK.data={};PICK.state="ready"}else{PICK.state="error";PICK.err=e.message}}render()}
@@ -3466,7 +3481,15 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
     try{const r=await shipCall("/ship/pickup",{carrier:c,date:today(),ready:PICK.ready||"13:00",close:PICK.close||"16:30",count:list.reduce((x,s)=>x+(s.pkgs||1),0)||1,weight:Math.ceil(list.reduce((x,s)=>x+(num(s.weight)||1),0))||1,express:list.some(s=>!/GROUND|HOME/.test(String(s.service||"")))});
       const d=today();PICK.data=await updateJson("ship/pickups.json",j=>{const cut=new Date(Date.now()-60*864e5).toISOString().slice(0,10);for(const k of Object.keys(j))if(k<cut)delete j[k];j[d]={...(j[d]||{}),[c]:{confirmation:r.confirmation||"",at:Date.now(),by,test:!!r.test}};return j},{});
       toast(`${c} pickup booked${r.confirmation?": confirmation "+r.confirmation:""}`)}catch(e){toast(`Couldn't book the ${c} pickup: ${e.message}`)}PICK.busy="";render();return true}
-  const t=shipTarget(a.dataset.kind||(SHP&&SHP.kind),a.dataset.id||(SHP&&SHP.id));if(!t){toast("Couldn't find that order.");return true}
+  if(act==="shp-quote"){const t=shipQuoteTarget(a.dataset.pre);if(!t.customer){toast("Pick the customer first.");return true}
+    SHP={mode:"quote",pre:a.dataset.pre,kind:"quote",id:t.id,to:shipToFor(t),pkgs:[{weight:"",length:"",width:"",height:""}],carriers:{FedEx:true,UPS:true},rates:null,pick:0};render();
+    setTimeout(()=>{const el=document.getElementById(SHP&&SHP.to.street1?"shp-pk-0-weight":"shp-to-street1");if(el)el.focus()},0);return true}
+  if(act==="shp-use"){const r=SHP&&SHP.rates&&SHP.rates[SHP.pick];const d=estDraft(SHP&&SHP.pre);if(!r||!d)return true;
+    const n=SHP.pkgs.length,w=SHP.pkgs.reduce((x,p)=>x+(num(p.weight)||0),0);
+    d.ship={...(d.ship||{}),carrier:r.carrier,charge:String(r.amount),quote:{name:r.name,service:r.service,boxes:`${n} box${n>1?"es":""}, ${w} lb`,at:Date.now()}};
+    if(d.ship.handling===undefined||d.ship.handling===null||d.ship.handling==="")d.ship.handling=shipHandling();
+    SHP=null;render();toast(`${r.name} ${money(r.amount)} put on the estimate. Save the estimate to keep it.`);return true}
+  const t=(SHP&&SHP.mode==="quote"&&act==="shp-rates")?shipQuoteTarget(SHP.pre):shipTarget(a.dataset.kind||(SHP&&SHP.kind),a.dataset.id||(SHP&&SHP.id));if(!t){toast("Couldn't find that order.");return true}
   if(act==="shp-open"){SHP={kind:t.kind,id:t.id,to:shipToFor(t),pkgs:[{weight:"",length:"",width:"",height:""}],carriers:{FedEx:true,UPS:true},rates:null,pick:0};render();
     setTimeout(()=>{const el=document.getElementById(SHP&&SHP.to.street1?"shp-pk-0-weight":"shp-to-street1");if(el)el.focus()},0);return true}
   if(act==="shp-rates"){const cars=["FedEx","UPS"].filter(c=>SHP.carriers[c]);if(!cars.length){toast("Tick FedEx, UPS or both.");return true}
