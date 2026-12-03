@@ -90,7 +90,7 @@ async function fedexRates(env, to, pkgs) {
     const det = arr(d.ratedShipmentDetails); const acct = det.find(x => x.rateType === "ACCOUNT") || det[0] || {};
     const c = d.commit || {}; const dd = c.dateDetail || {};
     return { carrier: "FedEx", service: d.serviceType, name: FEDEX_SERVICES[d.serviceType] || d.serviceName || d.serviceType, amount: money(acct.totalNetCharge != null ? acct.totalNetCharge : acct.totalNetFedExCharge), list: money((det.find(x => x.rateType === "LIST") || {}).totalNetCharge), days: c.transitDays && c.transitDays.description || "", arrives: dd.dayFormat || d.operationalDetail && d.operationalDetail.deliveryDate || "" };
-  }).filter(r => r.amount > 0);
+  }).filter(r => r.amount > 0).sort((a, c) => a.amount - c.amount).filter((r, i, all) => all.findIndex(x => x.service === r.service) === i);
 }
 async function upsRates(env, to, pkgs) {
   const j = await ups(env, "/api/rating/v2409/Shoptimeintransit", { RateRequest: { Request: { RequestOption: "Shoptimeintransit" }, Shipment: {
