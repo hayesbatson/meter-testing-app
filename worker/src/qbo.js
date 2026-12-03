@@ -168,7 +168,7 @@ function summarizeEstimate(e) {
     id: e.Id, docNumber: e.DocNumber || "", syncToken: e.SyncToken, total: e.TotalAmt, status: e.TxnStatus || "", txnDate: e.TxnDate || "",
     created: e.MetaData && e.MetaData.CreateTime, emailStatus: e.EmailStatus || "", email: (e.BillEmail && e.BillEmail.Address) || "",
     updated: e.MetaData && e.MetaData.LastUpdatedTime, customer: e.CustomerRef && e.CustomerRef.name,
-    lines: (e.Line || []).filter(l => l.DetailType === "SalesItemLineDetail").map(l => ({ item: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.name, qty: l.SalesItemLineDetail.Qty, desc: l.Description || "", amount: l.Amount })),
+    lines: (e.Line || []).filter(l => l.DetailType === "SalesItemLineDetail").map(l => ({ item: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.name, itemId: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.value, qty: l.SalesItemLineDetail.Qty, price: l.SalesItemLineDetail.UnitPrice, desc: l.Description || "", amount: l.Amount })),
   };
 }
 async function findCustomer(env, g, name) {
@@ -249,6 +249,16 @@ export async function handleQbo(req, env, g, url, json) {
       else if (name) { const c = await findCustomer(env, g, name); if (c) rows = await queryAll(env, g, `select * from Estimate where CustomerRef = '${qstr(c.Id)}'`); }
       return json({ estimates: rows.map(summarizeEstimate) });
     }
+    if (path === "/estimates/lastnum" && req.method === "GET") return json({ last: await lastDocNumber(env, g, "Estimate") });
+    if (path === "/invoice" && req.method === "POST") return json(...await createInvoice(env, g, user, await req.json().catch(() => null)));
+    let ia = path.match(/^\/invoice\/(\d+)\/attach$/);
+    if (ia && req.method === "POST") {
+      if (!isApprover(env, user)) return json({ error: "Only Connor or Hayes can create invoices." }, 403);
+      const b = await req.json().catch(() => null);
+      if (!b || !QB_TYPES.has(b.type) || typeof b.data !== "string" || b.data.length > 14_000_000) return json({ error: "Attach a PDF or a JPG/PNG picture up to 10 MB." }, 400);
+      await qbUpload(env, g, "Invoice", ia[1], { name: cut(b.name || "PO", 100), type: b.type, bytes: unb64(b.data) });
+      return json({ ok: true });
+    }
     let am = path.match(/^\/estimate\/(\d+)\/attach$/);
     if (am && req.method === "POST") {
       const b = await req.json().catch(() => null);
@@ -304,6 +314,49 @@ export async function handleQbo(req, env, g, url, json) {
   } catch (e) {
     return json({ error: e.message || "QuickBooks error" }, e.status || 502);
   }
+}
+
+/* highest numeric DocNumber used so far for a transaction type (MAM numbers its own estimates and invoices) */
+async function lastDocNumber(env, g, type) {
+  const r = await qb(env, g, "/query?query=" + encodeURIComponent(`select DocNumber from ${type} orderby MetaData.CreateTime desc STARTPOSITION 1 MAXRESULTS 1000`));
+  const nums = ((r.QueryResponse || {})[type] || []).map(e => String(e.DocNumber || "").trim()).filter(d => /^\d{1,12}$/.test(d)).map(Number);
+  return nums.length ? Math.max(...nums) : 0;
+}
+
+/* ---------- invoices made from an estimate kept in the app (Connor or Hayes only) ----------
+   Lines are non-taxable unless tax is true; shipping is one line on the item named "Shipping" (or b.shipping.itemName).
+   If the estimate also exists in QuickBooks (made before v1.26), the invoice is linked to it so QuickBooks closes it. */
+async function createInvoice(env, g, user, b) {
+  if (!isApprover(env, user)) return [{ error: "Only Connor or Hayes can create invoices." }, 403];
+  if (!b || !Array.isArray(b.lines) || !b.lines.length || b.lines.length > 400) return [{ error: "The estimate has no lines." }, 400];
+  const cust = await findCustomer(env, g, String(b.customer || ""));
+  if (!cust) return [{ error: `“${b.customer}” isn't a customer in QuickBooks.` }, 400];
+  const ids = [...new Set(b.lines.map(l => String(l.itemId)))];
+  if (ids.some(x => !/^\d+$/.test(x))) return [{ error: "Some lines aren't linked to a QuickBooks item." }, 400];
+  const tax = { value: b.tax ? "TAX" : "NON" };
+  const money = v => Math.max(0, Math.round((Number(v) || 0) * 10000) / 10000);
+  const Line = b.lines.map(l => {
+    const qty = Math.max(0, Number(l.qty) || 1), p = money(l.price);
+    return { DetailType: "SalesItemLineDetail", Amount: Math.round(qty * p * 100) / 100, Description: cut(l.desc, 4000), SalesItemLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: p, TaxCodeRef: tax } };
+  });
+  if (b.shipping && Number(b.shipping.amount) > 0) {
+    const name = cut(b.shipping.itemName || "Shipping", 100);
+    const r = await qb(env, g, "/query?query=" + encodeURIComponent(`select Id, Name from Item where Name = '${qstr(name)}'`));
+    const it = ((r.QueryResponse || {}).Item || [])[0];
+    if (!it) return [{ error: `QuickBooks has no item named “${name}” for the shipping line. Check the name in Settings → Sales desk.` }, 400];
+    const amt = Math.round(money(b.shipping.amount) * 100) / 100;
+    Line.push({ DetailType: "SalesItemLineDetail", Amount: amt, Description: cut(b.shipping.desc || "Shipping", 4000), SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: 1, UnitPrice: amt, TaxCodeRef: { value: "NON" } } });
+  }
+  const inv = { CustomerRef: { value: cust.Id }, Line, PrivateNote: cut(b.memo, 4000), ...(b.po ? await poFields(env, g, String(b.po)) : {}) };
+  const shipLines = String(b.shipTo || "").split(/\r?\n/).map(x => cut(x, 500)).filter(Boolean).slice(0, 5);
+  if (shipLines.length) { inv.ShipAddr = {}; shipLines.forEach((x, i) => { inv.ShipAddr["Line" + (i + 1)] = x; }); }
+  if (b.estimateId && /^\d+$/.test(String(b.estimateId))) inv.LinkedTxn = [{ TxnId: String(b.estimateId), TxnType: "Estimate" }];
+  const last = await lastDocNumber(env, g, "Invoice");
+  if (last) inv.DocNumber = String(last + 1);
+  const j = await qb(env, g, "/invoice", { method: "POST", json: inv });
+  const I = j.Invoice;
+  console.log(JSON.stringify({ qbo: "invoice-created", id: I.Id, doc: I.DocNumber, by: user.email }));
+  return [{ id: I.Id, docNumber: I.DocNumber || "", total: I.TotalAmt, tax: (I.TxnTaxDetail && I.TxnTaxDetail.TotalTax) || 0, balance: I.Balance }, 200];
 }
 
 /* ---------- add an approved new customer (from a customer request) ---------- */
