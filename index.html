@@ -1174,6 +1174,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("ib-")&&await inboxAction(act,a))return;
     if(act&&act.startsWith("ord-")&&await ordAction(act,a))return;
     if(act&&act.startsWith("shp-")&&await shipAction(act,a))return;
+    if(act&&act.startsWith("po-")&&await poAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
@@ -1428,7 +1429,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.27.2";
+const APP_VERSION="1.28.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1910,7 +1911,7 @@ async function loadQbStatus(){if(QB.loading||!reqApi())return;QB.loading=true;QB
     if(on&&!c.items.length)await qbLoadItems().catch(()=>{})}
   catch(e){QB.err=e.message}
   QB.loading=false;softRender()}
-async function qbLoadItems(){const j=await qbCall("/items");const c=qbCfg();c.items=j.items.map(i=>({id:i.id,name:i.name,type:i.type,price:i.price||0}));c.itemsAt=Date.now();await saveQbCfg();
+async function qbLoadItems(){const j=await qbCall("/items");const c=qbCfg();c.items=j.items.map(i=>({id:i.id,name:i.name,type:i.type,price:i.price||0,cost:i.cost||0,vendorId:i.vendorId||"",purchaseDesc:i.purchaseDesc||""}));c.itemsAt=Date.now();await saveQbCfg();
   try{await Store.putFile("customers/qbo-items.json",new Blob([JSON.stringify({loaded:new Date().toISOString(),env:c.env||"",items:j.items})],{type:"application/json"}))}catch(e){} // full list (with prices) for the office to review
   return c.items.length}
 const normSize=x=>String(x||"").replace(/["”″\s]/g,"").toLowerCase();
@@ -2978,7 +2979,7 @@ function estJobPanel(o,ms){const e=o.est;
     ${workChanged?`<div class="callout warn">Work needed changed since the estimate was saved. Use <b>Refill from Work needed</b> to update the lines.</div>`:""}
     ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(", ")} (attached to the invoice)</div>`:""}
     ${estLinesHtml(d,"job",locked)}${estShipHtml(d,"job",locked)}
-    ${estActionsHtml("job",o,e,locked)}
+    ${estActionsHtml("job",o,e,locked)}${e?poBlockHtml("job",o.id):""}
     ${fuBox&&fuBox.key===`est:job:${o.id}`?fuBoxHtml({}):""}</div></div>`}
 
 async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.lines.filter(l=>l.name||l.itemId||String(l.price||"").trim());
@@ -3329,7 +3330,7 @@ function ordShipBox(r){const e=r.est;const sh=(e?e.ship:r.ship)||{};const dv=(e&
     ${shipListHtml(t)}${open?shipPanelHtml(t):""}`}
 function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const next=ORDER_STEPS[i+1];const q=r.qbo||{};const last=(o.log||[])[o.log.length-1];const e=r.est;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
-      <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}</div>
+      <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
@@ -3339,7 +3340,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
     <div class="row" style="margin-top:6px">${next?`<button class="btn small primary" data-act="ord-set" data-id="${r.id}" data-st="${esc(next)}">Mark ${esc(next.toLowerCase())}</button>`:""}
       <select data-ordst="${r.id}" style="width:auto" aria-label="Order status">${ORDER_STEPS.map(s=>`<option ${s===o.status?"selected":""}>${esc(s)}</option>`).join("")}</select>
       <input id="ordnote-${r.id}" placeholder="Note or tracking #" value="${esc(o.note||"")}" style="width:220px"><button class="btn small" data-act="ord-note" data-id="${r.id}">Save note</button>
-      ${q.id&&!e?`<a class="btn small" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>${ordShipBox(r)}</div>`}
+      ${q.id&&!e?`<a class="btn small" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>${e?poBlockHtml("sale",r.id):""}${ordShipBox(r)}</div>`}
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   const all=ordersAll().sort((a,b)=>((a.order.log||[])[0]||{}).at-((b.order.log||[])[0]||{}).at);
@@ -3515,6 +3516,86 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
     let note="";try{await shipCall("/ship/void",{carrier:s.carrier,tracking:s.tracking})}catch(e){if(!s.test){toast("Couldn't void it: "+e.message);render();return true}note=" (the test system didn't answer, so it's only marked here)"}
     const h={...t.holder};h.shipments=(h.shipments||[]).map((x,j)=>j===i?{...x,voided:true,voidedAt:Date.now(),voidedBy:by}:x);h.ship=shipSummary(h,h.shipments);
     try{await t.save(h);toast(`Label ${s.tracking} voided${note}`)}catch(e){toast("Voided with the carrier, but couldn't save: "+e.message)}render();return true}
+  return false}
+/* ================= Vendor purchase orders (v1.28) =================
+   From an Accepted estimate (Orders card or job page), Connor or Hayes creates a QuickBooks purchase order to the vendor
+   (lines picked from the estimate at the item's QuickBooks cost; ship to MAM or drop ship to the customer) and QuickBooks emails it.
+   est.pos = [{id, docNumber, vendorId, vendor, total, lines:[{itemId,name,qty,cost,desc}], drop, shipTo, at, by, sentTo, sentAt, received, receivedAt, receivedBy}]
+   Receiving and the vendor bill stay in QuickBooks. */
+const VEND={state:"idle",list:[],err:""};let POD=null;
+const qbPoUrl=id=>`https://qbo.intuit.com/app/purchaseorder?txnId=${encodeURIComponent(id)}`;
+async function vendLoad(){if(VEND.state==="loading")return;VEND.state="loading";try{const j=await qbCall("/vendors");VEND.list=j.vendors||[];VEND.state="ready";if(POD&&POD.vendorId&&!POD.email){const v=VEND.list.find(x=>x.id===POD.vendorId);if(v)POD.email=v.email||""}}catch(e){VEND.state="error";VEND.err=e.message}render()}
+function poTarget(kind,id){
+  if(kind==="sale"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r||!r.est)return null;
+    return {kind,id:r.id,est:r.est,customer:r.customer,ref:r.est.num,shipTo:r.est.shipTo||ordShipTo(r),save:async e=>{await saveReq(r,{est:e});if(saleDraft&&saleDraft.id===r.id)saleDraft=null}}}
+  const o=S.orders.get(String(id));if(!o||!o.est)return null;
+  return {kind,id:o.id,est:o.est,customer:o.client,ref:o.est.num,shipTo:ordShipTo({customer:o.client}),save:async e=>{await put("orders",o.id,{...S.orders.get(o.id),est:e});jobEst=null}}}
+const itemById=id=>qbCfg().items.find(i=>String(i.id)===String(id));
+const poOpen=e=>(e&&e.pos||[]).filter(p=>!p.received);
+function poShipText(t){const a=ADDR.state==="ready"&&!String(t.est.shipTo||"").trim()?defaultAddr(t.customer):null;
+  if(a)return [a.company||t.customer,a.attn?"Attn: "+a.attn:"",a.street1,[a.street2,a.street3].filter(Boolean).join(", "),`${a.city||""}, ${a.state||""} ${a.zip||""}`].filter(x=>String(x).trim()).join("\n");
+  const s=String(t.est.shipTo||"").trim();if(s)return s;const c=qboFor(t.customer);return c&&c.ship?t.customer+"\n"+String(c.ship).trim():""}
+function poStart(t){const lines=(t.est.lines||[]).map(l=>{const it=itemById(l.itemId)||{};return {itemId:l.itemId,name:l.name,qty:l.qty,cost:String(it.cost||""),desc:it.purchaseDesc||l.desc||l.name,vendorId:it.vendorId||""}});
+  const cnt={};lines.forEach(l=>{if(l.vendorId)cnt[l.vendorId]=(cnt[l.vendorId]||0)+1});const vid=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]||"";
+  lines.forEach(l=>l.on=vid?l.vendorId===vid:true);
+  const v=VEND.list.find(x=>x.id===vid);const drop=t.est.delivery==="vendor";
+  POD={kind:t.kind,id:t.id,vendorId:vid,email:v?v.email:"",lines,drop,shipTo:poShipText(t),send:true,arm:false,busy:false,
+    memo:`For ${t.customer} (our estimate ${t.ref}).${drop?" Please ship directly to the ship-to address with a packing slip that shows no prices.":""}`};
+  if(!poStart.loaded&&!qbCfg().items.some(i=>"cost" in i)){poStart.loaded=true;qbLoadItems().then(()=>{if(POD&&String(POD.id)===String(t.id))poStart(t);render()}).catch(()=>{})}}
+function poBlockHtml(kind,id){const t=poTarget(kind,id);if(!t||!qbOn())return "";const e=t.est;const pos=e.pos||[];const open=POD&&POD.kind===kind&&String(POD.id)===String(id);
+  if(!pos.length&&!open&&!(e.status==="Accepted"||e.status==="Closed"))return "";
+  const list=pos.map((p,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Vendor PO ${esc(p.docNumber)}</b> <span>${esc(p.vendor)} · ${money(num(p.total)||0)}${p.drop?" · drop ship":""}${p.sentTo?` · emailed to ${esc(p.sentTo)}`:" · not emailed"}</span>
+    ${p.received?`<span class="jstat done">${p.drop?"Vendor shipped":"Received"} ${fmtDay(p.receivedAt)}</span>`:`<span class="jstat warn">Waiting on vendor</span>`}
+    <a class="btn small" href="${qbPoUrl(p.id)}" target="_blank" rel="noopener">Open in QuickBooks</a>${isAdmin()?`<button class="btn small" data-act="po-pdf" data-kind="${kind}" data-id="${t.id}" data-i="${i}">PDF</button>`:""}
+    ${p.received?"":`<button class="btn small" data-act="po-recv" data-kind="${kind}" data-id="${t.id}" data-i="${i}">${p.drop?"Vendor shipped it":"Received"}</button>`}
+    ${!p.sentTo&&isAdmin()?`<button class="btn small" data-act="po-send" data-kind="${kind}" data-id="${t.id}" data-i="${i}">Email it to the vendor</button>`:""}</div>`).join("");
+  const btn=isAdmin()&&!open&&e.status==="Accepted"?`<button class="btn small" data-act="po-open" data-kind="${kind}" data-id="${t.id}">Order from a vendor</button>`:"";
+  return `<div class="stack" style="gap:4px;margin-top:6px">${list}${btn?`<div class="row">${btn}</div>`:""}${open?poPanelHtml(t):""}</div>`}
+function poPanelHtml(t){const d=POD;if(VEND.state==="idle"){setTimeout(vendLoad,0)}
+  const total=d.lines.filter(l=>l.on).reduce((a,l)=>a+(num(l.qty)||0)*(num(l.cost)||0),0);
+  return `<div class="panel" style="margin-top:6px"><div class="bd stack" style="gap:8px"><div class="row spread"><b>Purchase order to a vendor</b><button class="btn small" data-act="po-close">Close</button></div>
+    ${VEND.state==="error"?`<div class="callout warn">Couldn't load vendors: ${esc(VEND.err)}</div>`:""}
+    <div class="grid g3"><label class="f">Vendor<select id="po-vendor" data-po="vendorId"><option value="">${VEND.state==="ready"?"Pick the vendor…":"Loading vendors…"}</option>${VEND.list.map(v=>`<option value="${esc(v.id)}" ${v.id===d.vendorId?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label>
+      <label class="f">Email the PO to<input id="po-email" data-po="email" value="${esc(d.email)}" placeholder="vendor@example.com"></label>
+      <label class="toggle" style="align-self:end"><input type="checkbox" id="po-send" data-po="send" ${d.send?"checked":""}> Email it from QuickBooks now</label></div>
+    <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Item</th><th>Description for the vendor</th><th>Qty</th><th>Our cost each</th><th class="num">Amount</th></tr></thead><tbody>
+      ${d.lines.map((l,i)=>`<tr><td><input type="checkbox" id="po-on-${i}" data-po="l.${i}.on" ${l.on?"checked":""} aria-label="Order ${esc(l.name)}"></td><td>${esc(l.name)}</td>
+        <td><input id="po-desc-${i}" data-po="l.${i}.desc" value="${esc(l.desc)}"></td><td><input id="po-qty-${i}" data-po="l.${i}.qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal"></td>
+        <td><input id="po-cost-${i}" data-po="l.${i}.cost" value="${esc(l.cost)}" class="num" style="width:100px" inputmode="decimal"></td><td class="num" id="po-amt-${i}">${l.on?money((num(l.qty)||0)*(num(l.cost)||0)):""}</td></tr>`).join("")}
+      </tbody><tfoot><tr><td colspan="5" class="num"><b>PO total</b></td><td class="num"><b id="po-total">${money(total)}</b></td></tr></tfoot></table></div>
+    <div class="row"><label class="toggle"><input type="radio" name="po-ship" id="po-ship-mam" data-po="drop" value="" ${d.drop?"":"checked"}> Ship to Mid America Meter</label><label class="toggle"><input type="radio" name="po-ship" id="po-ship-drop" data-po="drop" value="1" ${d.drop?"checked":""}> Drop ship to the customer</label></div>
+    ${d.drop?`<label class="f">Ship to<textarea id="po-shipto" data-po="shipTo" rows="4">${esc(d.shipTo)}</textarea></label>`:""}
+    <label class="f">Message to the vendor <span class="note">printed on the PO</span><textarea id="po-memo" data-po="memo" rows="2">${esc(d.memo)}</textarea></label>
+    <div class="row"><button class="btn primary" data-act="po-create" ${d.busy?"disabled":""}>${d.busy?"Creating…":d.arm?`Click again to create the PO for ${money(total)}`:"Create the PO in QuickBooks"}</button>
+      <span class="note">Costs come from each item's QuickBooks cost; change them if the vendor quoted different.</span></div></div></div>`}
+function poUpdateTotals(){if(!POD)return;let t=0;POD.lines.forEach((l,i)=>{const a=(num(l.qty)||0)*(num(l.cost)||0);if(l.on)t+=a;const el=$("#po-amt-"+i);if(el)el.textContent=l.on?money(a):""});const el=$("#po-total");if(el)el.textContent=money(t)}
+document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-po]");if(!el||!POD)return;const k=el.dataset.po;const v=el.type==="checkbox"?el.checked:el.value;POD.arm=false;
+  if(k.startsWith("l.")){const [,i,f]=k.split(".");if(POD.lines[+i])POD.lines[+i][f]=v;poUpdateTotals();return}
+  if(k==="drop"){POD.drop=!!v;render();return}
+  if(k==="vendorId"){POD.vendorId=v;const vd=VEND.list.find(x=>x.id===v);if(vd&&vd.email)POD.email=vd.email;render();return}
+  POD[k]=v});
+async function poAction(act,a){const by=userBy();
+  if(act==="po-close"){POD=null;render();return true}
+  const t=poTarget(a.dataset.kind||(POD&&POD.kind),a.dataset.id||(POD&&POD.id));if(!t){toast("Couldn't find that estimate.");return true}
+  if(act==="po-open"){poStart(t);render();return true}
+  if(act==="po-create"){const d=POD;if(!d||d.busy)return true;const lines=d.lines.filter(l=>l.on);
+    if(!d.vendorId){toast("Pick the vendor.");return true}if(!lines.length){toast("Tick at least one line to order.");return true}
+    if(lines.some(l=>!(num(l.qty)>0))){toast("Enter the quantity for each line.");return true}
+    if(d.send&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(d.email||"").trim())){toast("Enter the vendor's email address, or untick Email it.");return true}
+    if(d.drop&&!String(d.shipTo||"").trim()){toast("Enter the drop-ship address.");return true}
+    if(!d.arm){d.arm=true;render();setTimeout(()=>{if(POD===d&&d.arm&&!d.busy){d.arm=false;render()}},8000);return true}
+    d.busy=true;render();const vendor=(VEND.list.find(v=>v.id===d.vendorId)||{}).name||"";
+    try{const r=await qbCall("/po",{method:"POST",json:{vendorId:d.vendorId,email:String(d.email||"").trim(),customer:t.customer,lines:lines.map(l=>({itemId:l.itemId,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),shipTo:d.drop?d.shipTo:"",memo:d.memo,note:`Estimate ${t.ref} · ${t.customer} · created in the Meter Testing App by ${by}`}});
+      const p={id:r.id,docNumber:r.docNumber,vendorId:d.vendorId,vendor,total:r.total,lines:lines.map(l=>({itemId:l.itemId,name:l.name,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),drop:!!d.drop,shipTo:d.drop?d.shipTo:"",at:Date.now(),by};
+      let note="";if(d.send){try{await qbCall(`/po/${encodeURIComponent(r.id)}/send`,{method:"POST",json:{email:String(d.email).trim()}});p.sentTo=String(d.email).trim();p.sentAt=Date.now()}catch(e){note=` It wasn't emailed (${e.message}); use Email it to the vendor.`}}
+      const fresh=poTarget(t.kind,t.id);await fresh.save({...fresh.est,pos:[...(fresh.est.pos||[]),p]});POD=null;
+      toast(`PO ${r.docNumber} to ${vendor} created in QuickBooks${p.sentTo?` and emailed to ${p.sentTo}`:""}.${note}`)}
+    catch(e){toast("Couldn't create the PO: "+e.message);if(POD)POD.busy=false;if(POD)POD.arm=false}render();return true}
+  const i=+a.dataset.i;const p=(t.est.pos||[])[i];if(!p)return true;
+  if(act==="po-pdf"){try{const j=await qbCall(`/po/${encodeURIComponent(p.id)}/pdf`);const bin=atob(j.pdf);const u=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);openPdf(new Blob([u],{type:"application/pdf"}),`PO ${p.docNumber}.pdf`)}catch(e){toast("Couldn't get the PDF: "+e.message)}return true}
+  if(act==="po-send"){const v=VEND.list.find(x=>x.id===p.vendorId);const to=(v&&v.email)||"";if(!to){toast("The vendor has no email in QuickBooks. Add it there, or email the PDF.");if(VEND.state==="idle")vendLoad();return true}
+    try{await qbCall(`/po/${encodeURIComponent(p.id)}/send`,{method:"POST",json:{email:to}});const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,sentTo:to,sentAt:Date.now()}:x);await t.save({...t.est,pos});toast(`PO ${p.docNumber} emailed to ${to}`)}catch(e){toast("Couldn't email it: "+e.message)}render();return true}
+  if(act==="po-recv"){const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,received:true,receivedAt:Date.now(),receivedBy:by}:x);try{await t.save({...t.est,pos});toast(p.drop?`PO ${p.docNumber}: vendor shipped it`:`PO ${p.docNumber} received`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
 async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)||userName();const notes=[];

@@ -126,7 +126,7 @@ async function qb(env, g, path, opt = {}, retried) {
   const sep = path.includes("?") ? "&" : "?";
   const r = await fetch(`${apiBase(env)}/v3/company/${c.realmId}${path}${sep}minorversion=${MINOR}`, {
     method: opt.method || "GET",
-    headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/json", ...(opt.json ? { "Content-Type": "application/json" } : {}) },
+    headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/json", ...(opt.json ? { "Content-Type": "application/json" } : opt.ctype ? { "Content-Type": opt.ctype } : {}) },
     body: opt.json ? JSON.stringify(opt.json) : undefined,
   });
   if (r.status === 401 && !retried) return qb(env, g, path, opt, true); // access token rejected early: refresh once and retry
@@ -233,11 +233,33 @@ export async function handleQbo(req, env, g, url, json) {
     }
     if (path === "/items" && req.method === "GET") {
       const rows = await queryAll(env, g, "select * from Item where Active = true");
-      return json({ items: rows.filter(i => i.Type !== "Category").map(i => ({ id: i.Id, name: i.FullyQualifiedName || i.Name, type: i.Type, price: i.UnitPrice || 0, desc: i.Description || "" })) });
+      return json({ items: rows.filter(i => i.Type !== "Category").map(i => ({ id: i.Id, name: i.FullyQualifiedName || i.Name, type: i.Type, price: i.UnitPrice || 0, desc: i.Description || "", cost: i.PurchaseCost || 0, vendorId: (i.PrefVendorRef && i.PrefVendorRef.value) || "", purchaseDesc: i.PurchaseDesc || "" })) });
     }
     if (path === "/customers" && req.method === "GET") {
       const rows = await queryAll(env, g, "select * from Customer where Active = true");
       return json({ customers: rows.map(mapCustomer) });
+    }
+    if (path === "/vendors" && req.method === "GET") {
+      const rows = await queryAll(env, g, "select * from Vendor where Active = true");
+      return json({ vendors: rows.map(v => ({ id: v.Id, name: v.DisplayName || v.CompanyName || "", email: (v.PrimaryEmailAddr && v.PrimaryEmailAddr.Address) || "" })).sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    if (path === "/po" && req.method === "POST") return json(...await createPO(env, g, user, await req.json().catch(() => null)));
+    let pom = path.match(/^\/po\/(\d+)(\/send|\/pdf)?$/);
+    if (pom) {
+      if (!isApprover(env, user)) return json({ error: "Only Connor or Hayes can order from vendors." }, 403);
+      if (pom[2] === "/pdf") return json(await qbPdf(env, g, "purchaseorder", pom[1]));
+      if (pom[2] === "/send" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const to = cut(b.email, 200);
+        if (!/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(to)) return json({ error: "Enter the vendor's email address." }, 400);
+        const j = await qb(env, g, `/purchaseorder/${pom[1]}/send?sendTo=${encodeURIComponent(to)}`, { method: "POST", ctype: "application/octet-stream" });
+        const P = j.PurchaseOrder || {};
+        console.log(JSON.stringify({ qbo: "po-sent", id: pom[1], to, by: user.email }));
+        return json({ ok: true, emailStatus: P.EmailStatus || "EmailSent", sentAt: (P.DeliveryInfo && P.DeliveryInfo.DeliveryTime) || "" });
+      }
+      const j = await qb(env, g, `/purchaseorder/${pom[1]}`);
+      const P = j.PurchaseOrder || {};
+      return json({ id: P.Id, docNumber: P.DocNumber || "", status: P.POStatus || "", total: P.TotalAmt, emailStatus: P.EmailStatus || "" });
     }
     if (path === "/customer" && req.method === "POST") return json(...await createCustomer(env, g, user, await req.json().catch(() => null)));
     if (path === "/customer/attach" && req.method === "POST") return json(...await attachToExisting(env, g, user, await req.json().catch(() => null)));
@@ -357,6 +379,45 @@ async function createInvoice(env, g, user, b) {
   const I = j.Invoice;
   console.log(JSON.stringify({ qbo: "invoice-created", id: I.Id, doc: I.DocNumber, by: user.email }));
   return [{ id: I.Id, docNumber: I.DocNumber || "", total: I.TotalAmt, tax: (I.TxnTaxDetail && I.TxnTaxDetail.TotalTax) || 0, balance: I.Balance }, 200];
+}
+
+/* ---------- vendor purchase orders (Connor or Hayes only) ----------
+   b = {vendorId, email, lines:[{itemId, qty, cost, desc}], customer (name; Customer/Project on each line, not billable), shipTo (text lines; empty = ship to MAM), memo (to the vendor), note (private)} */
+let apAcct = null;
+async function createPO(env, g, user, b) {
+  if (!isApprover(env, user)) return [{ error: "Only Connor or Hayes can order from vendors." }, 403];
+  if (!b || !/^\d+$/.test(String(b.vendorId || ""))) return [{ error: "Pick the vendor." }, 400];
+  if (!Array.isArray(b.lines) || !b.lines.length || b.lines.length > 200) return [{ error: "Pick at least one line to order." }, 400];
+  if (b.lines.some(l => !/^\d+$/.test(String(l.itemId || "")))) return [{ error: "Some lines aren't linked to a QuickBooks item." }, 400];
+  if (!apAcct) {
+    const r = await qb(env, g, "/query?query=" + encodeURIComponent("select Id, Name from Account where AccountType = 'Accounts Payable' and Active = true"));
+    const a = ((r.QueryResponse || {}).Account || [])[0];
+    if (!a) return [{ error: "QuickBooks has no Accounts Payable account." }, 400];
+    apAcct = a.Id;
+  }
+  const cust = b.customer ? await findCustomer(env, g, String(b.customer)) : null;
+  const money = v => Math.max(0, Math.round((Number(v) || 0) * 10000) / 10000);
+  const Line = b.lines.map(l => { const qty = Math.max(0, Number(l.qty) || 1), c = money(l.cost);
+    return { DetailType: "ItemBasedExpenseLineDetail", Amount: Math.round(qty * c * 100) / 100, Description: cut(l.desc, 4000) || undefined,
+      ItemBasedExpenseLineDetail: { ItemRef: { value: String(l.itemId) }, Qty: qty, UnitPrice: c, ...(cust ? { CustomerRef: { value: cust.Id }, BillableStatus: "NotBillable" } : {}) } }; });
+  const po = { VendorRef: { value: String(b.vendorId) }, APAccountRef: { value: apAcct }, Line, POStatus: "Open", Memo: cut(b.memo, 4000) || undefined, PrivateNote: cut(b.note, 4000) || undefined };
+  const email = cut(b.email, 200); if (/@/.test(email)) po.POEmail = { Address: email };
+  const shipLines = String(b.shipTo || "").split(/\r?\n/).map(x => cut(x, 500)).filter(Boolean).slice(0, 5);
+  if (shipLines.length) { po.ShipAddr = {}; shipLines.forEach((x, i) => { po.ShipAddr["Line" + (i + 1)] = x; }); }
+  const last = await lastDocNumber(env, g, "PurchaseOrder");
+  if (last) po.DocNumber = String(last + 1);
+  const j = await qb(env, g, "/purchaseorder", { method: "POST", json: po });
+  const P = j.PurchaseOrder;
+  console.log(JSON.stringify({ qbo: "po-created", id: P.Id, doc: P.DocNumber, vendor: b.vendorId, by: user.email }));
+  return [{ id: P.Id, docNumber: P.DocNumber || "", total: P.TotalAmt }, 200];
+}
+async function qbPdf(env, g, entity, id, retried) {
+  const c = await getConn(env, g, false, !!retried);
+  if (!c) { const e = new Error("QuickBooks isn't connected yet."); e.status = 409; throw e; }
+  const r = await fetch(`${apiBase(env)}/v3/company/${c.realmId}/${entity}/${id}/pdf?minorversion=${MINOR}`, { headers: { Authorization: "Bearer " + c.tokens.access, Accept: "application/pdf" } });
+  if (r.status === 401 && !retried) return qbPdf(env, g, entity, id, true);
+  if (!r.ok) { const e = new Error("QuickBooks couldn't make the PDF (" + r.status + ")"); e.status = 502; throw e; }
+  return { pdf: b64big(new Uint8Array(await r.arrayBuffer())) };
 }
 
 /* ---------- add an approved new customer (from a customer request) ---------- */
