@@ -1430,7 +1430,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.30.0";
+const APP_VERSION="1.30.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3404,7 +3404,8 @@ function shipParse(txt,cust){let ls=String(txt||"").split(/\n/).map(x=>x.trim())
   if(si>=0){o.street1=rest[si];o.street2=rest.slice(si+1).join(", ");const pre=rest.slice(0,si);if(pre.length){o.company=pre[0];o.attn=pre.slice(1).join(", ")}}
   else if(rest.length){o.street1=rest[rest.length-1];if(rest.length>1)o.company=rest[0];if(rest.length>2)o.attn=rest.slice(1,-1).join(", ")}
   return o}
-function shipToFor(t){if(String(t.shipTo||"").trim())return shipParse(t.shipTo,t.customer);
+function shipToFor(t){const o=shipToFor0(t);if(!o.phone){const c=qboFor(t.customer);const ph=c&&String(c.phone||"").replace(/\D/g,"");if(ph&&ph.length>=10)o.phone=ph.slice(-10)}return o}
+function shipToFor0(t){if(String(t.shipTo||"").trim())return shipParse(t.shipTo,t.customer);
   const a=ADDR.state==="ready"?defaultAddr(t.customer):null;
   if(a){const s=addrToShip(a);return {company:s.company,attn:s.attn,street1:s.street1,street2:s.street2,city:s.city,state:String(s.state||"").toUpperCase(),zip:s.zip,phone:a.phone||"",email:s.email,residential:!!a.residential}}
   return shipParse((qboFor(t.customer)||{}).ship||"",t.customer)}
