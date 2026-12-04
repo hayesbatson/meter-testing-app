@@ -432,7 +432,7 @@ function route(){
   if(h.startsWith("fieldrep-"))return{v:"fieldrep",id:h.slice(9)};
   if(h.startsWith("bphone-"))return{v:"bphone",id:h.slice(7)};
   if(h.startsWith("batch-")){const [id,tab,n]=h.slice(6).split(".");return{v:"batch",id,tab:tab||"job",n}}
-  if(h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders")return{v:h};
+  if(h==="reports"||h==="shoptime"||h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders")return{v:h};
   return{v:String(userName()).toLowerCase().startsWith("mid@")?"jobs":"desk"}; // the shop terminal opens on jobs; everyone else on the Sales desk
 }
 function go(h){if(location.hash==="#"+h)render();else location.hash=h}
@@ -447,8 +447,8 @@ function render(){
   const reviewN=[...S.meters.values()].filter(m=>m.status==="ready"||m.status==="question").length;
   const deskN=REQ.state==="ready"?deskCount():0;
   const ordN=REQ.state==="ready"?ordersReadyN():0;
-  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Orders"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["setup","Settings"]]:[])]
-    .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
+  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Orders"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["reports","Reports"],["setup","Settings"]]:[])]
+    .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto","shoptime"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
   $("#nav").hidden=mode!=="ready";{const g=$("#gsearch");g.hidden=mode!=="ready";if(r.v==="find"&&document.activeElement!==g)g.value=r.id||"";}
   const app=$("#app");
@@ -475,6 +475,8 @@ function render(){
   else if(r.v==="desk")app.innerHTML=viewDesk();
   else if(r.v==="orders")app.innerHTML=viewOrders();
   else if(r.v==="find")app.innerHTML=viewFind(r.id||"");
+  else if(r.v==="reports")app.innerHTML=viewReports();
+  else if(r.v==="shoptime")app.innerHTML=viewShopTime();
   else if(r.v==="inq")app.innerHTML=viewInq();
   else if(r.v==="sale")app.innerHTML=viewSale(r.id);
   else if(r.v==="req")app.innerHTML=viewReq(r.id);
@@ -522,7 +524,7 @@ function viewJobs(){
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`}).join("");
   return `<div class="stack">
-    <div class="row spread"><h1>Jobs</h1><div class="row"><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><button class="btn primary" data-act="new-job">New job</button></div></div>
+    <div class="row spread"><h1>Jobs</h1><div class="row"><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
     <div id="newjob" hidden></div>
     ${meterHits}
     ${histHits(q)}
@@ -1181,6 +1183,8 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("pord-")&&await pordAction(act,a))return;
     if(act&&act.startsWith("sch-")&&schedAction(act,a))return;
     if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
+    if(act&&act.startsWith("st-")&&await shopAction(act,a))return;
+    if(act&&act.startsWith("rp-")&&repAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
@@ -1334,6 +1338,7 @@ document.addEventListener("input",e=>{
   const t=e.target;
   if(t.id==="jsearch"){jobSearch=t.value;render();return}
   if(t.id==="osearch"){ordQ=t.value;render();return}
+  if(t.id==="rp-from"||t.id==="rp-to"){if(t.value){if(t.id==="rp-from")repFrom=t.value;else repTo=t.value;render()}return}
   if(t.id==="desk-search"){deskSearch=t.value;render();return}
   if(t.dataset&&t.dataset.ordst){const r=REQ.list.find(x=>String(x.id)===t.dataset.ordst);if(r&&r.order&&r.order.status!==t.value)ordSet(r,t.value).then(()=>{toast(`${r.customer}: ${t.value}`);render()}).catch(e=>toast("Couldn't save: "+e.message));return}
   if(t.dataset&&t.dataset.fu&&fuBox){fuBox[t.dataset.fu]=t.type==="checkbox"?t.checked:t.value;return}
@@ -1436,7 +1441,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.32.0";
+const APP_VERSION="1.33.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3771,6 +3776,99 @@ async function svcAction(act,a){const by=userBy();const list=svcList();
     try{const st=s.field?"Ready for service":"Not received";const o={client:s.customer,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],received:"",scheduled:date,svcId:s.id,disposition:"return",showPassFail:true,createdAt:Date.now(),...(s.field?{fieldJob:true}:{}),notes:s.notes?[{at:Date.now(),by,text:`${s.what}: ${s.notes}`}]:[]};
       const id=await createRec("orders",o);await svcPut(svcList().map(x=>x.id===s.id?advance({date,jobId:id,at:Date.now(),by}):x));
       toast(`Job created for ${fmtDay(date+"T12:00")}.${num(s.every)?` Next due ${fmtDay(addMonths(s.next,num(s.every))+"T12:00")}.`:""}`);go("job-"+id)}catch(e){toast("Couldn't create the job: "+e.message);a.disabled=false}return true}
+  return false}
+/* ================= Shop support time and Reports (v1.33) =================
+   Shop support time = work not tied to a job (cleaning, ordering, fixing our equipment, receiving, stocking). One category for now.
+   Stored per year in MeterTestingApp/time/shop-YYYY.json: {entries:[{id, tech, start, end, desc, by, at}]}.
+   Reports (Connor and Hayes): tech utilization (job time vs shop support vs weekly hours), job $/hour vs the year's target, backlog, sales by customer.
+   Settings: S.settings.rateTargets {year: $/h} (2026: 175, 2027: 185), S.settings.weekHours (40). */
+const SHOP_LABEL="Shop support";const RATE_DEFAULT={2026:175,2027:185};
+const SHOPT={years:{},state:{},busy:false};
+async function shopLoad(y){y=String(y);if(SHOPT.state[y]==="ready"||SHOPT.state[y]==="loading")return;SHOPT.state[y]="loading";
+  try{const {data}=await Store.getJson(`time/shop-${y}.json`);SHOPT.years[y]=(data&&data.entries)||[];SHOPT.state[y]="ready"}catch(e){SHOPT.state[y]="error";SHOPT.err=e.message}render()}
+const shopEntries=(fromMs,toMs)=>{const out=[];for(let y=new Date(fromMs).getFullYear();y<=new Date(toMs).getFullYear();y++){if(SHOPT.state[y]!=="ready"){shopLoad(y);continue}out.push(...SHOPT.years[y].filter(t=>t.end&&t.start>=fromMs&&t.start<=toMs))}return out};
+const shopReady=(fromMs,toMs)=>{for(let y=new Date(fromMs).getFullYear();y<=new Date(toMs).getFullYear();y++)if(SHOPT.state[y]!=="ready")return false;return true};
+const rateTarget=y=>num(((S.settings.rateTargets||{})[y]))||RATE_DEFAULT[y]||RATE_DEFAULT[2027];
+const weekHours=()=>num(S.settings.weekHours)||40;
+const weekStart=d=>{const x=new Date((d||today())+"T12:00");x.setDate(x.getDate()-((x.getDay()+6)%7));return x.toISOString().slice(0,10)}; // Monday
+let shopForm=null;
+function viewShopTime(){const who=timeWho||"";const techs=S.lists.techs||[];const ws=weekStart();const from=parseDay(ws),to=parseDay(addDays(ws,6))+864e5-1;
+  const d=shopForm||(shopForm={who,date:today(),start:"",end:"",desc:""});const mine=shopEntries(from,to).filter(t=>t.tech===(d.who||who)).sort((a,b)=>b.start-a.start);
+  const jobMin=[];S.orders.forEach(o=>jobTime(o).forEach(t=>{if(t.end&&t.tech===(d.who||who)&&t.start>=from&&t.start<=to)jobMin.push((t.end-t.start)/60000)}));
+  const jm=jobMin.reduce((a,b)=>a+b,0),sm=mine.reduce((a,t)=>a+(t.end-t.start)/60000,0);
+  return `<div class="stack"><div class="crumb"><a href="#jobs">Jobs</a></div><h1>${SHOP_LABEL} time</h1>
+    <p class="muted" style="margin:0;max-width:75ch">Time that keeps the shop running but isn't on a job: cleaning, ordering, fixing our equipment, receiving and stocking inventory. It counts toward your week just like job time.</p>
+    <div class="panel"><div class="bd stack">
+      <div class="grid g3"><label class="f">Who<select id="st-who" data-st="who"><option value="">Choose…</option>${[...new Set([...techs,d.who].filter(Boolean))].map(t=>`<option ${t===d.who?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
+        <label class="f">Date<input type="date" id="st-date" data-st="date" value="${esc(d.date)}"></label><div></div>
+        <label class="f">Start<input type="time" id="st-start" data-st="start" value="${esc(d.start)}"></label><label class="f">End<input type="time" id="st-end" data-st="end" value="${esc(d.end)}"></label><div></div></div>
+      <label class="f">What you did<input id="st-desc" data-st="desc" value="${esc(d.desc)}" placeholder="e.g. Received and stocked the TechnoFlo shipment"></label>
+      <div class="row"><button class="btn primary" data-act="st-add" ${SHOPT.busy?"disabled":""}>Save ${SHOP_LABEL.toLowerCase()} time</button></div></div></div>
+    <div class="panel"><div class="hd"><h2>${esc(d.who||"Pick who")} · week of ${esc(fmtDay(ws+"T12:00"))}</h2><span class="note">Job time ${(jm/60).toFixed(1)} h · ${SHOP_LABEL} ${(sm/60).toFixed(1)} h · total ${((jm+sm)/60).toFixed(1)} of ${weekHours()} h</span></div>
+      <div class="tablewrap"><table class="list"><tbody>${mine.map(t=>`<tr><td>${fmtDay(t.start)}<br><span class="note">${fmtTime(t.start)}–${fmtTime(t.end)}</span></td><td>${esc(t.desc)}</td><td class="num mono">${fmtDur(t.end-t.start)}</td><td><button class="btn small" data-act="st-del" data-id="${esc(t.id)}" data-y="${new Date(t.start).getFullYear()}" aria-label="Delete entry">✕</button></td></tr>`).join("")||`<tr><td><span class="muted">No ${SHOP_LABEL.toLowerCase()} time this week.</span></td></tr>`}</tbody></table></div></div></div>`}
+document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-st]");if(!el||!shopForm)return;shopForm[el.dataset.st]=el.value;if(el.dataset.st==="who"){timeWho=el.value;try{localStorage.setItem("mam-who",el.value)}catch(x){}render()}});
+async function shopAction(act,a){
+  if(act==="st-add"){const d=shopForm;if(!d.who){toast("Pick who.");return true}if(!d.date||!d.start||!d.end){toast("Enter the date, start and end times.");return true}
+    if(!String(d.desc||"").trim()){toast("Add a few words on what you did.");return true}
+    const start=new Date(`${d.date}T${d.start}`).getTime(),end=new Date(`${d.date}T${d.end}`).getTime();if(!(end>start)){toast("The end time has to be after the start.");return true}
+    if(end-start>14*36e5){toast("That's over 14 hours. Check the times.");return true}
+    const y=String(new Date(start).getFullYear());const t={id:uid("st"),tech:d.who,start,end,desc:String(d.desc).trim(),by:userName(),at:Date.now()};SHOPT.busy=true;render();
+    try{const j=await updateJson(`time/shop-${y}.json`,x=>({...x,entries:[...(x.entries||[]),t]}),{entries:[]});SHOPT.years[y]=j.entries;SHOPT.state[y]="ready";shopForm={...d,start:d.end,end:"",desc:""};toast(`${fmtDur(end-start)} of ${SHOP_LABEL.toLowerCase()} time saved`)}
+    catch(e){toast("Couldn't save: "+e.message)}SHOPT.busy=false;render();return true}
+  if(act==="st-del"){const y=a.dataset.y,id=a.dataset.id;try{const j=await updateJson(`time/shop-${y}.json`,x=>({...x,entries:(x.entries||[]).filter(t=>t.id!==id)}),{entries:[]});SHOPT.years[y]=j.entries;toast("Entry deleted")}catch(e){toast("Couldn't delete: "+e.message)}render();return true}
+  return false}
+/* ---------- Reports ---------- */
+let repFrom="",repTo="",repEdit=false;
+const REP={};
+/* revenue from services on a job = estimate lines on Service items, not the Shipping item; jobs count in the period they were invoiced */
+function jobServiceRev(o){const e=o.est;if(!e)return null;const items=qbCfg().items||[];const ship=shipItemName().toLowerCase();
+  return (e.lines||[]).reduce((a,l)=>{const it=items.find(i=>String(i.id)===String(l.itemId));if(String(l.name||"").toLowerCase()===ship)return a;if(it&&it.type&&!/service/i.test(it.type))return a;return a+(num(l.qty)||0)*(num(l.price)||0)},0)}
+function viewReports(){if(!isAdmin())return `<div class="empty">Reports are for Connor and Hayes.</div>`;
+  if(!repTo){repTo=today();repFrom=addDays(weekStart(),-28)}
+  const from=parseDay(repFrom),to=parseDay(repTo)+864e5-1;const weeks=Math.max(1,Math.round((to-from)/(7*864e5)));
+  /* 1. utilization */
+  const techs=new Map();const T=n=>{if(!techs.has(n))techs.set(n,{job:0,shop:0,jobs:new Map()});return techs.get(n)};
+  S.orders.forEach(o=>jobTime(o).forEach(t=>{if(t.end&&t.tech&&t.start>=from&&t.start<=to){const m=(t.end-t.start)/36e5;T(t.tech).job+=m}}));
+  const shop=shopEntries(from,to);shop.forEach(t=>{T(t.tech).shop+=(t.end-t.start)/36e5});
+  /* 2. job $/hour: jobs invoiced in the period, all their logged time */
+  const jobs=[...S.orders.values()].filter(o=>o.est&&o.est.inv&&o.est.inv.at>=from&&o.est.inv.at<=to).map(o=>{const rev=jobServiceRev(o)||0;const hrs=loggedMs(o)/36e5;const y=new Date(o.est.inv.at).getFullYear();
+    const byTech=new Map();jobTime(o).forEach(t=>{if(t.end&&t.tech)byTech.set(t.tech,(byTech.get(t.tech)||0)+(t.end-t.start)/36e5)});
+    byTech.forEach((h,tech)=>{const x=T(tech);x.rev=(x.rev||0)+(hrs?rev*h/hrs:0);x.revHrs=(x.revHrs||0)+h});
+    return {o,rev,hrs,rate:hrs?rev/hrs:null,target:rateTarget(y),inv:o.est.inv}}).sort((a,b)=>a.inv.at-b.inv.at);
+  const totRev=jobs.reduce((a,j)=>a+j.rev,0),totHrs=jobs.reduce((a,j)=>a+j.hrs,0);const tgtNow=rateTarget(new Date(to).getFullYear());
+  const techRows=[...techs.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([n,x])=>{const sched=weekHours()*weeks;const util=x.job/sched;const rate=x.revHrs?x.rev/x.revHrs:null;
+    return {n,job:x.job,shop:x.shop,total:x.job+x.shop,sched,util,logged:(x.job+x.shop)/sched,rate,rev:x.rev||0}});
+  /* 3. sales invoiced by customer, 4. backlog by month */
+  const sales=new Map();const addS=(c,v)=>sales.set(c,(sales.get(c)||0)+v);
+  S.orders.forEach(o=>{const i=o.est&&o.est.inv;if(i&&i.at>=from&&i.at<=to)addS(o.client,num(i.total)||0)});
+  if(REQ.state==="ready")REQ.list.forEach(r=>{const i=r.est&&r.est.inv;if(i&&i.at>=from&&i.at<=to)addS(r.customer,num(i.total)||0)});
+  const back=new Map();if(REQ.state==="ready")REQ.list.filter(r=>r.order&&r.est&&!r.est.inv&&r.est.status==="Accepted"&&!(r.order.scheduled&&!r.parentId)).forEach(r=>{const m=(r.order.due||today()).slice(0,7);const v=estItemsTotal(r.est.lines)+estShipAmt(r.est.ship);back.set(m,(back.get(m)||0)+v)});
+  REP.util=techRows;REP.jobs=jobs;REP.sales=[...sales.entries()].sort((a,b)=>b[1]-a[1]);REP.back=[...back.entries()].sort();
+  const pct=v=>v==null||!isFinite(v)?"—":Math.round(v*100)+"%";const usd=v=>v==null||!isFinite(v)?"—":money(v);const rateCell=(r,t)=>r==null?'<span class="muted">no time</span>':`<b style="color:${r>=t?"var(--pass,#1a7f37)":"var(--fail)"}">${money(r)}</b>`;
+  const shopWait=!shopReady(from,to);const yrs=[...new Set([new Date().getFullYear(),new Date().getFullYear()+1,...Object.keys(S.settings.rateTargets||{}).map(Number)])].sort();
+  return `<div class="stack"><div class="row spread"><h1>Reports</h1><div class="row"><label class="f">From<input type="date" id="rp-from" value="${repFrom}"></label><label class="f">To<input type="date" id="rp-to" value="${repTo}"></label></div></div>
+    <p class="muted" style="margin:0;max-width:80ch">For Connor and Hayes. ${weeks} week${weeks>1?"s":""} at ${weekHours()} h a week = ${weekHours()*weeks} scheduled hours per tech. Job revenue counts the Service items on the job's estimate (not shipping or parts) in the period the job was invoiced, against all the time logged on that job.</p>
+    <div class="panel"><div class="hd"><h2>Targets</h2>${repEdit?"":`<button class="btn small" data-act="rp-edit">Change</button>`}</div><div class="bd">${repEdit?`<div class="row" style="align-items:flex-end">${yrs.map(y=>`<label class="f">${y} target $/hour<input id="rp-tgt-${y}" value="${esc(rateTarget(y))}" class="num" style="width:90px"></label>`).join("")}<label class="f">Hours per week<input id="rp-wh" value="${esc(weekHours())}" class="num" style="width:70px"></label><button class="btn primary small" data-act="rp-save">Save</button><button class="btn small" data-act="rp-cancel">Cancel</button></div>`
+      :`<span class="note">${yrs.map(y=>`${y}: <b>${money(rateTarget(y))}/hour</b>`).join(" · ")} · ${weekHours()} hours a week</span>`}</div></div>
+    <div class="panel"><div class="hd"><h2>Tech time and utilization</h2><button class="btn small" data-act="rp-csv" data-r="util">Excel</button></div>${shopWait?`<div class="bd note">Loading ${SHOP_LABEL.toLowerCase()} time…</div>`:""}
+      <div class="tablewrap"><table class="list"><thead><tr><th>Tech</th><th class="num">Job hours</th><th class="num">${SHOP_LABEL} hours</th><th class="num">Total logged</th><th class="num">Scheduled</th><th class="num">Utilization<br><span class="note">job ÷ scheduled</span></th><th class="num">Logged<br><span class="note">total ÷ scheduled</span></th><th class="num">$/hour on invoiced jobs</th></tr></thead>
+      <tbody>${techRows.map(r=>`<tr><td><b>${esc(r.n)}</b></td><td class="num mono">${r.job.toFixed(1)}</td><td class="num mono">${r.shop.toFixed(1)}</td><td class="num mono">${r.total.toFixed(1)}</td><td class="num mono">${r.sched}</td><td class="num">${pct(r.util)}</td><td class="num">${pct(r.logged)}</td><td class="num">${rateCell(r.rate,tgtNow)}</td></tr>`).join("")||'<tr><td colspan="8"><div class="empty">No time logged in this period.</div></td></tr>'}</tbody></table></div></div>
+    <div class="panel"><div class="hd"><h2>Hourly rate on invoiced jobs</h2><span class="note">${jobs.length?`${money(totRev)} of services over ${totHrs.toFixed(1)} h = ${rateCell(totHrs?totRev/totHrs:null,tgtNow)} vs ${money(tgtNow)} target`:""}</span><button class="btn small" data-act="rp-csv" data-r="jobs">Excel</button></div>
+      <div class="tablewrap"><table class="list"><thead><tr><th>Invoiced</th><th>Client</th><th>Job</th><th class="num">Service revenue</th><th class="num">Hours</th><th class="num">$/hour</th><th class="num">Target</th></tr></thead>
+      <tbody>${jobs.map(j=>`<tr class="click" data-go="job-${j.o.id}"><td>${fmtDay(j.inv.at)} <span class="note">#${esc(j.inv.docNumber||"")}</span></td><td>${esc(j.o.client)}</td><td>${esc(jobName(j.o))}</td><td class="num">${usd(j.rev)}</td><td class="num mono">${j.hrs.toFixed(1)}</td><td class="num">${rateCell(j.rate,j.target)}</td><td class="num">${money(j.target)}</td></tr>`).join("")||'<tr><td colspan="7"><div class="empty">No jobs invoiced from the app in this period yet.</div></td></tr>'}</tbody></table></div></div>
+    <div class="grid g2"><div class="panel"><div class="hd"><h2>Invoiced by customer</h2><button class="btn small" data-act="rp-csv" data-r="sales">Excel</button></div><div class="tablewrap"><table class="list"><tbody>${REP.sales.map(([c,v])=>`<tr><td>${esc(c)}</td><td class="num">${money(v)}</td></tr>`).join("")||'<tr><td><span class="muted">No invoices from the app in this period.</span></td></tr>'}</tbody></table></div></div>
+      <div class="panel"><div class="hd"><h2>Order backlog by month</h2><span class="note">Accepted, not invoiced</span><button class="btn small" data-act="rp-csv" data-r="back">Excel</button></div><div class="tablewrap"><table class="list"><tbody>${REP.back.map(([m,v])=>`<tr><td>${esc(new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}))}</td><td class="num">${money(v)}</td></tr>`).join("")||'<tr><td><span class="muted">No open orders.</span></td></tr>'}</tbody></table></div></div></div>
+  </div>`}
+function repAction(act,a){
+  if(act==="rp-edit"){repEdit=true;render();return true}if(act==="rp-cancel"){repEdit=false;render();return true}
+  if(act==="rp-save"){const t={...(S.settings.rateTargets||{})};document.querySelectorAll("[id^=rp-tgt-]").forEach(el=>{const y=el.id.slice(7);const v=num(el.value);if(v>0)t[y]=v});S.settings.rateTargets=t;const wh=num(($("#rp-wh")||{}).value);if(wh>0)S.settings.weekHours=wh;
+    putConfig("settings",S.settings).then(()=>{repEdit=false;toast("Targets saved");render()}).catch(e=>toast("Couldn't save: "+e.message));return true}
+  if(act==="rp-csv"){const r=a.dataset.r;let rows;
+    if(r==="util")rows=[["Tech","Job hours","Shop support hours","Total logged","Scheduled","Utilization","Logged","$/hour on invoiced jobs"],...REP.util.map(x=>[x.n,x.job.toFixed(2),x.shop.toFixed(2),x.total.toFixed(2),x.sched,Math.round(x.util*100)+"%",Math.round(x.logged*100)+"%",x.rate==null?"":x.rate.toFixed(2)])];
+    if(r==="jobs")rows=[["Invoiced","Invoice #","Client","Job","Service revenue","Hours","$/hour","Target"],...REP.jobs.map(j=>[fmtDay(j.inv.at),j.inv.docNumber||"",j.o.client,jobName(j.o),j.rev.toFixed(2),j.hrs.toFixed(2),j.rate==null?"":j.rate.toFixed(2),j.target])];
+    if(r==="sales")rows=[["Customer","Invoiced"],...REP.sales.map(([c,v])=>[c,v.toFixed(2)])];
+    if(r==="back")rows=[["Month","Backlog"],...REP.back.map(([m,v])=>[m,v.toFixed(2)])];
+    offer(`MAM_${r}_${repFrom}_to_${repTo}.csv`,"﻿"+rows.map(x=>x.map(csvCell).join(",")).join("\r\n"));return true}
   return false}
 /* ================= Search everything (v1.31) ================= */
 document.addEventListener("keydown",e=>{if(e.target&&e.target.id==="gsearch"&&e.key==="Enter"){const q=e.target.value.trim();if(q)go("find-"+q)}});
