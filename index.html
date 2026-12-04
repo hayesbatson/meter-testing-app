@@ -1443,7 +1443,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.33.2";
+const APP_VERSION="1.33.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2989,7 +2989,9 @@ function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
     if(e.status==="Pending"){if(pre==="sale")b.push(`<button class="btn small primary" data-act="sale-won" title="Marks it Accepted, puts it on the Orders tab and emails the shop">Customer accepted: send to Orders</button><button class="btn small" data-act="sale-lost">Not going ahead</button>`);
       else b.push(`<button class="btn small primary" data-act="est-accept" data-pre="job" data-id="${id}">Customer approved</button><button class="btn small" data-act="est-decline" data-pre="job" data-id="${id}">Customer declined</button>`)}
     if(e.status==="Declined")b.push(`<button class="btn small" data-act="est-reopen" data-pre="${pre}" data-id="${id}">Reopen</button>`);
-    if(e.status==="Accepted"&&!e.inv&&isAdmin())b.push(`<button class="btn small primary" data-act="est-invoice" data-pre="${pre}" data-id="${id}">Create the invoice in QuickBooks</button>`);
+    const parent=pre==="sale"&&rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
+    if(parent)b.push(`<a class="btn small" href="#orders">Invoiced per shipment: see the shipments on the Orders tab</a>`);
+    else if(e.status==="Accepted"&&!e.inv&&isAdmin())b.push(`<button class="btn small primary" data-act="est-invoice" data-pre="${pre}" data-id="${id}">Create the invoice in QuickBooks</button>`);
     if(e.inv)b.push(`<a class="btn small" href="${qbInvUrl(e.inv.id)}" target="_blank" rel="noopener">Open invoice ${esc(e.inv.docNumber||"")} in QuickBooks</a>`)}
   const info=e?`<div class="note">Estimate ${esc(e.num)} · saved ${fmtDay(e.updatedAt||e.createdAt)}${e.sentAt?` · emailed ${fmtDay(e.sentAt)}`:" · not emailed yet"}${e.status!=="Pending"&&e.statusAt?` · ${esc(EST_LABEL[e.status])} ${fmtDay(e.statusAt)}${e.statusBy?" by "+esc(e.statusBy):""}`:""}${e.inv?` · invoice ${esc(e.inv.docNumber||"")} for ${money(num(e.inv.total))}${num(e.inv.tax)?` (incl. ${money(num(e.inv.tax))} tax)`:""}: review and send it from QuickBooks`:""}</div>`:"";
   return `<div class="row">${b.join("")}</div>${info}${e&&e.status==="Accepted"&&!e.inv&&!isAdmin()?'<div class="note">Connor or Hayes creates the invoice.</div>':""}`}
@@ -3123,7 +3125,7 @@ async function estAction(act,a){const pre=a.dataset.pre;
   const e=rec.est;if(!e)return true;const by=userBy();
   if(act==="est-pdf"){openPdf(estPdfBlob(estInfo(pre,rec,e,false)),`Estimate ${e.num}.pdf`);return true}
   if(act==="est-email"){estEmailOpen(pre,rec,e);return true}
-  if(act==="est-invoice"){await estInvoice(pre,rec,a);return true}
+  if(act==="est-invoice"){if(rec.order&&rec.order.scheduled&&!rec.parentId){toast("This order is invoiced one shipment at a time.");return true}await estInvoice(pre,rec,a);return true}
   try{
     if(act==="est-accept"){await estSetJobStatus(rec,{...e,status:"Accepted",statusAt:Date.now(),statusBy:by},jobStatus(rec)==="Waiting for approval"?"Ready for service":null);toast(`Estimate ${e.num} approved${jobStatus(S.orders.get(rec.id))==="Ready for service"?"; the job is Ready for service":""}`)}
     if(act==="est-decline"){await estSetJobStatus(rec,{...e,status:"Declined",statusAt:Date.now(),statusBy:by},null);toast(`Estimate ${e.num} marked declined`)}
@@ -3379,7 +3381,8 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
     <div class="row" style="margin-top:6px">${next?`<button class="btn small primary" data-act="ord-set" data-id="${r.id}" data-st="${esc(next)}">Mark ${esc(next.toLowerCase())}</button>`:""}
       <select data-ordst="${r.id}" style="width:auto" aria-label="Order status">${ORDER_STEPS.map(s=>`<option ${s===o.status?"selected":""}>${esc(s)}</option>`).join("")}</select>
       <input id="ordnote-${r.id}" placeholder="Note or tracking #" value="${esc(o.note||"")}" style="width:220px"><button class="btn small" data-act="ord-note" data-id="${r.id}">Save note</button>
-      ${q.id&&!e?`<a class="btn small" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>${e?poBlockHtml("sale",r.id):""}${ordShipBox(r)}</div>`}
+      ${q.id&&!e?`<a class="btn small" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}
+      ${e&&e.inv?`<a class="btn small" href="${qbInvUrl(e.inv.id)}" target="_blank" rel="noopener">Invoice ${esc(e.inv.docNumber||"")}</a>`:e&&e.status==="Accepted"&&isAdmin()&&["Picked up","Complete"].includes(o.status)?`<button class="btn small primary" data-act="est-invoice" data-pre="sale" data-id="${r.id}">Create the invoice in QuickBooks</button>`:""}</div>${e?poBlockHtml("sale",r.id):""}${ordShipBox(r)}</div>`}
 let ordTab="now",ordQ="";const ordOpen=new Set();
 function ordMatch(r,q){if(!q)return true;const e=r.est||{};const sh=e.ship||{};
   return [r.customer,r.po,e.num,reqRef(r),sh.tracking,(r.order||{}).note,...(r.lines||[]).map(l=>l.name+" "+(l.desc||"")),...(e.shipments||[]).map(x=>x.tracking),...(e.pos||[]).map(p=>"PO "+p.docNumber+" "+p.vendor)].some(v=>String(v||"").toLowerCase().includes(q))}
@@ -3389,11 +3392,12 @@ function ordParentRow(p){const ch=ordChildren(p);const open=ordOpen.has(String(p
       <div><b><a href="#cust-${encodeURIComponent(p.customer)}">${esc(p.customer)}</a></b> · <a href="#sale-${p.id}">${reqRef(p)}</a>${p.est?` · estimate ${esc(p.est.num)}`:""}${p.po?` · <b>PO ${esc(p.po)}</b>`:""} · ${ch.length} shipments</div>
       <div class="note">${next?`Next: <b>${esc(fmtDay(next.order.due+"T12:00"))}</b>, ${esc((next.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}`:"All shipped"} · ${done} of ${ch.length} shipped · ${inv} invoiced</div></div>
     <div class="row"><span class="jstat ${p.order.status==="Complete"?"done":"info"}">${p.order.status==="Complete"?"Complete":"Scheduled"}</span><button class="btn small" data-act="ord-exp" data-id="${p.id}">${open?"Hide shipments":"Show shipments"}</button></div></div>
-    ${open?`<div class="tablewrap" style="margin-top:6px"><table class="list"><thead><tr><th>#</th><th>Ship date</th><th>Items</th><th>Status</th><th>Shipping</th><th>Invoice</th></tr></thead><tbody>
+    ${open?`<div class="tablewrap" style="margin-top:6px"><table class="list"><thead><tr><th>#</th><th>Ship date</th><th>Items</th><th>Status</th><th>Shipping</th><th>Invoice</th><th></th></tr></thead><tbody>
       ${ch.map(c=>{const ce=c.est||{};const ld=c.order.due||"";return `<tr><td><a href="#sale-${c.id}">${esc(c.release.n)}</a></td>
         <td><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="orddue-${c.id}" value="${esc(ld)}" style="width:auto" aria-label="Ship date for shipment ${esc(c.release.n)}" ${["Picked up","Complete"].includes(c.order.status)?"disabled":""}>${["Picked up","Complete"].includes(c.order.status)?"":`<button class="btn small" data-act="ord-due" data-id="${c.id}">Save</button>`}</div></td>
         <td>${esc((c.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}</td><td><span class="jstat ${ORDER_CLS[c.order.status]||"info"}">${esc(c.order.status)}</span></td>
-        <td>${ce.ship&&ce.ship.tracking?esc([ce.ship.carrier,ce.ship.tracking].filter(Boolean).join(" ")):'<span class="muted">—</span>'}</td><td>${ce.inv?`<a href="${qbInvUrl(ce.inv.id)}" target="_blank" rel="noopener">${esc(ce.inv.docNumber||"Invoiced")}</a>`:'<span class="muted">—</span>'}</td></tr>`}).join("")}</tbody></table></div>`:""}</div>`}
+        <td>${ce.ship&&ce.ship.tracking?esc([ce.ship.carrier,ce.ship.tracking].filter(Boolean).join(" ")):'<span class="muted">—</span>'}</td><td>${ce.inv?`<a href="${qbInvUrl(ce.inv.id)}" target="_blank" rel="noopener">${esc(ce.inv.docNumber||"Invoiced")}</a>`:isAdmin()&&["Picked up","Complete"].includes(c.order.status)?`<button class="btn small primary" data-act="est-invoice" data-pre="sale" data-id="${c.id}">Create the invoice</button>`:'<span class="muted">—</span>'}</td>
+        <td><a class="btn small" href="#sale-${c.id}">Open</a></td></tr>`}).join("")}</tbody></table></div><div class="note" style="margin-top:4px">Each shipment comes onto the Orders tab as its own order 2 weeks before its date: enter the carrier, charge and tracking there, then create its invoice.</div>`:""}</div>`}
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   setTimeout(ordPromote,0);
