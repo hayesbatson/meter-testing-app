@@ -26,7 +26,7 @@ async function fedexToken(env, live) {
   live = live ?? fedexLive(env); const k = "fx" + live;
   if (tok[k] && tok[k].exp > Date.now()) return tok[k].v;
   const r = await fetch(`${fedexBase(env, live)}/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "client_credentials", client_id: env.FEDEX_API_KEY || "", client_secret: env.FEDEX_SECRET_KEY || "" }) });
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: (live && env.FEDEX_PROD_API_KEY) || env.FEDEX_API_KEY || "", client_secret: (live && env.FEDEX_PROD_SECRET_KEY) || env.FEDEX_SECRET_KEY || "" }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw carrierErr("FedEx", r.status, j);
   tok[k] = { v: j.access_token, exp: Date.now() + ((j.expires_in || 3600) - 120) * 1000 };
@@ -167,7 +167,7 @@ export async function handleShip(req, env, url, json, verifyUser) {
   const path = url.pathname;
   if (path === "/ship/check") {
     const has = k => !!(env[k] && String(env[k]).trim());
-    const out = { fedexEnv: fedexLive(env) ? "production" : "sandbox", upsEnv: upsLive(env) ? "production" : "test", secrets: Object.fromEntries(["FEDEX_API_KEY", "FEDEX_SECRET_KEY", "FEDEX_ACCOUNT", "FEDEX_TEST_ACCOUNT", "UPS_CLIENT_ID", "UPS_CLIENT_SECRET", "UPS_ACCOUNT"].map(k => [k, has(k)])) };
+    const out = { fedexEnv: fedexLive(env) ? "production" : "sandbox", upsEnv: upsLive(env) ? "production" : "test", secrets: Object.fromEntries(["FEDEX_API_KEY", "FEDEX_SECRET_KEY", "FEDEX_PROD_API_KEY", "FEDEX_PROD_SECRET_KEY", "FEDEX_ACCOUNT", "FEDEX_TEST_ACCOUNT", "UPS_CLIENT_ID", "UPS_CLIENT_SECRET", "UPS_ACCOUNT"].map(k => [k, has(k)])) };
     for (const [k, f] of [["fedexTest", () => fedexToken(env, false)], ["fedexLive", () => fedexToken(env, true)], ["upsTest", () => upsToken(env, false)], ["upsLive", () => upsToken(env, true)]]) {
       try { await f(); out[k] = { ok: true }; } catch (e) { out[k] = { ok: false, why: e.message }; }
     }
