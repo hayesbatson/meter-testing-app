@@ -1429,7 +1429,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.28.0";
+const APP_VERSION="1.28.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3523,8 +3523,11 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
    est.pos = [{id, docNumber, vendorId, vendor, total, lines:[{itemId,name,qty,cost,desc}], drop, shipTo, at, by, sentTo, sentAt, received, receivedAt, receivedBy}]
    Receiving and the vendor bill stay in QuickBooks. */
 const VEND={state:"idle",list:[],err:""};let POD=null;
+/* vendors often have several emails in QuickBooks (orders and accounting): send POs to a sales/orders address, not AP/AR */
+const vendEmails=v=>String((v&&v.email)||"").split(/[,;\s]+/).filter(x=>/@/.test(x));
+const vendEmail=v=>{const l=vendEmails(v);return l.find(x=>/sales|order|purchas|office|customerservice|cs@/i.test(x))||l.find(x=>!/^(ar|ap|accounting|billing|invoices?|ar\.[a-z]+)@|^ar\./i.test(x))||l[0]||""};
 const qbPoUrl=id=>`https://qbo.intuit.com/app/purchaseorder?txnId=${encodeURIComponent(id)}`;
-async function vendLoad(){if(VEND.state==="loading")return;VEND.state="loading";try{const j=await qbCall("/vendors");VEND.list=j.vendors||[];VEND.state="ready";if(POD&&POD.vendorId&&!POD.email){const v=VEND.list.find(x=>x.id===POD.vendorId);if(v)POD.email=v.email||""}}catch(e){VEND.state="error";VEND.err=e.message}render()}
+async function vendLoad(){if(VEND.state==="loading")return;VEND.state="loading";try{const j=await qbCall("/vendors");VEND.list=j.vendors||[];VEND.state="ready";if(POD&&POD.vendorId&&!POD.email){const v=VEND.list.find(x=>x.id===POD.vendorId);if(v)POD.email=vendEmail(v)}}catch(e){VEND.state="error";VEND.err=e.message}render()}
 function poTarget(kind,id){
   if(kind==="sale"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r||!r.est)return null;
     return {kind,id:r.id,est:r.est,customer:r.customer,ref:r.est.num,shipTo:r.est.shipTo||ordShipTo(r),save:async e=>{await saveReq(r,{est:e});if(saleDraft&&saleDraft.id===r.id)saleDraft=null}}}
@@ -3539,7 +3542,7 @@ function poStart(t){const lines=(t.est.lines||[]).map(l=>{const it=itemById(l.it
   const cnt={};lines.forEach(l=>{if(l.vendorId)cnt[l.vendorId]=(cnt[l.vendorId]||0)+1});const vid=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]||"";
   lines.forEach(l=>l.on=vid?l.vendorId===vid:true);
   const v=VEND.list.find(x=>x.id===vid);const drop=t.est.delivery==="vendor";
-  POD={kind:t.kind,id:t.id,vendorId:vid,email:v?v.email:"",lines,drop,shipTo:poShipText(t),send:true,arm:false,busy:false,
+  POD={kind:t.kind,id:t.id,vendorId:vid,email:v?vendEmail(v):"",lines,drop,shipTo:poShipText(t),send:true,arm:false,busy:false,
     memo:`For ${t.customer} (our estimate ${t.ref}).${drop?" Please ship directly to the ship-to address with a packing slip that shows no prices.":""}`};
   if(!poStart.loaded&&!qbCfg().items.some(i=>"cost" in i)){poStart.loaded=true;qbLoadItems().then(()=>{if(POD&&String(POD.id)===String(t.id))poStart(t);render()}).catch(()=>{})}}
 function poBlockHtml(kind,id){const t=poTarget(kind,id);if(!t||!qbOn())return "";const e=t.est;const pos=e.pos||[];const open=POD&&POD.kind===kind&&String(POD.id)===String(id);
@@ -3556,7 +3559,7 @@ function poPanelHtml(t){const d=POD;if(VEND.state==="idle"){setTimeout(vendLoad,
   return `<div class="panel" style="margin-top:6px"><div class="bd stack" style="gap:8px"><div class="row spread"><b>Purchase order to a vendor</b><button class="btn small" data-act="po-close">Close</button></div>
     ${VEND.state==="error"?`<div class="callout warn">Couldn't load vendors: ${esc(VEND.err)}</div>`:""}
     <div class="grid g3"><label class="f">Vendor<select id="po-vendor" data-po="vendorId"><option value="">${VEND.state==="ready"?"Pick the vendor…":"Loading vendors…"}</option>${VEND.list.map(v=>`<option value="${esc(v.id)}" ${v.id===d.vendorId?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label>
-      <label class="f">Email the PO to<input id="po-email" data-po="email" value="${esc(d.email)}" placeholder="vendor@example.com"></label>
+      <label class="f">Email the PO to<input id="po-email" data-po="email" value="${esc(d.email)}" placeholder="vendor@example.com" list="dl-vendemail">${(()=>{const l=vendEmails(VEND.list.find(x=>x.id===d.vendorId));return l.length>1?`<datalist id="dl-vendemail">${l.map(x=>`<option value="${esc(x)}">`).join("")}</datalist><span class="note">QuickBooks also has ${esc(l.filter(x=>x!==d.email).join(", "))}</span>`:""})()}</label>
       <label class="toggle" style="align-self:end"><input type="checkbox" id="po-send" data-po="send" ${d.send?"checked":""}> Email it from QuickBooks now</label></div>
     <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Item</th><th>Description for the vendor</th><th>Qty</th><th>Our cost each</th><th class="num">Amount</th></tr></thead><tbody>
       ${d.lines.map((l,i)=>`<tr><td><input type="checkbox" id="po-on-${i}" data-po="l.${i}.on" ${l.on?"checked":""} aria-label="Order ${esc(l.name)}"></td><td>${esc(l.name)}</td>
@@ -3572,7 +3575,7 @@ function poUpdateTotals(){if(!POD)return;let t=0;POD.lines.forEach((l,i)=>{const
 document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-po]");if(!el||!POD)return;const k=el.dataset.po;const v=el.type==="checkbox"?el.checked:el.value;POD.arm=false;
   if(k.startsWith("l.")){const [,i,f]=k.split(".");if(POD.lines[+i])POD.lines[+i][f]=v;poUpdateTotals();return}
   if(k==="drop"){POD.drop=!!v;render();return}
-  if(k==="vendorId"){POD.vendorId=v;const vd=VEND.list.find(x=>x.id===v);if(vd&&vd.email)POD.email=vd.email;render();return}
+  if(k==="vendorId"){POD.vendorId=v;const vd=VEND.list.find(x=>x.id===v);if(vd)POD.email=vendEmail(vd);render();return}
   POD[k]=v});
 async function poAction(act,a){const by=userBy();
   if(act==="po-close"){POD=null;render();return true}
@@ -3593,7 +3596,7 @@ async function poAction(act,a){const by=userBy();
     catch(e){toast("Couldn't create the PO: "+e.message);if(POD)POD.busy=false;if(POD)POD.arm=false}render();return true}
   const i=+a.dataset.i;const p=(t.est.pos||[])[i];if(!p)return true;
   if(act==="po-pdf"){try{const j=await qbCall(`/po/${encodeURIComponent(p.id)}/pdf`);const bin=atob(j.pdf);const u=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);openPdf(new Blob([u],{type:"application/pdf"}),`PO ${p.docNumber}.pdf`)}catch(e){toast("Couldn't get the PDF: "+e.message)}return true}
-  if(act==="po-send"){const v=VEND.list.find(x=>x.id===p.vendorId);const to=(v&&v.email)||"";if(!to){toast("The vendor has no email in QuickBooks. Add it there, or email the PDF.");if(VEND.state==="idle")vendLoad();return true}
+  if(act==="po-send"){const v=VEND.list.find(x=>x.id===p.vendorId);const to=vendEmail(v);if(!to){toast("The vendor has no email in QuickBooks. Add it there, or email the PDF.");if(VEND.state==="idle")vendLoad();return true}
     try{await qbCall(`/po/${encodeURIComponent(p.id)}/send`,{method:"POST",json:{email:to}});const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,sentTo:to,sentAt:Date.now()}:x);await t.save({...t.est,pos});toast(`PO ${p.docNumber} emailed to ${to}`)}catch(e){toast("Couldn't email it: "+e.message)}render();return true}
   if(act==="po-recv"){const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,received:true,receivedAt:Date.now(),receivedBy:by}:x);try{await t.save({...t.est,pos});toast(p.drop?`PO ${p.docNumber}: vendor shipped it`:`PO ${p.docNumber} received`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
