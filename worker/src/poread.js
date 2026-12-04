@@ -2,7 +2,7 @@
    The app sends the PO's text (text PDFs) and/or up to 2 page images (scans, photos); Cloudflare Workers AI (Llama 4 Scout, vision)
    returns the PO number, ship-to, bill-to, shipping instructions and items as JSON. Nothing is stored here. */
 const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
-const MODELS = new Set([MODEL, "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-3-12b-it"]);
+const MODELS = new Set([MODEL, "@cf/mistralai/mistral-small-3.1-24b-instruct"]);
 const ADDR = { type: "object", properties: { name: { type: "string" }, attn: { type: "string" }, street1: { type: "string" }, street2: { type: "string" }, city: { type: "string" }, state: { type: "string" }, zip: { type: "string" } } };
 const SCHEMA = { type: "object", properties: {
   poNumber: { type: "string" }, poDate: { type: "string" }, buyer: { type: "string" }, buyerCompany: { type: "string" },

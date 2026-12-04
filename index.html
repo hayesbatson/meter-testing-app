@@ -1175,6 +1175,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("ord-")&&await ordAction(act,a))return;
     if(act&&act.startsWith("shp-")&&await shipAction(act,a))return;
     if(act&&act.startsWith("po-")&&await poAction(act,a))return;
+    if(act&&act.startsWith("pord-")&&await pordAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
@@ -1343,7 +1344,7 @@ document.addEventListener("input",e=>{
   if(t.id==="sale-file"&&saleDraft){const ok=/^(application\/pdf|image\/jpeg|image\/png)$/;const fs=[...t.files];t.value="";
     fs.forEach(f=>{if(!ok.test(f.type)){toast(`“${f.name}”: use a PDF, JPG or PNG.`);return}if(f.size>10*1024*1024){toast(`“${f.name}” is larger than 10 MB.`);return}(saleDraft.pending=saleDraft.pending||[]).push({name:f.name,type:f.type,blob:f})});
     const rec=saleDraft.id&&REQ.list.find(x=>String(x.id)===String(saleDraft.id));
-    if(rec&&saleDraft.pending.length){saleAttachPending(rec).then(bad=>{toast(bad.length?"Couldn't save: "+bad.join(", "):"PO saved with the estimate. It's attached to the invoice in QuickBooks.");render()})}else render();return}
+    if(rec&&saleDraft.pending.length){saleAttachPending(rec).then(bad=>{toast(bad.length?"Couldn't save: "+bad.join(", "):"PO saved with the estimate. It's attached to the invoice in QuickBooks.");render();pordRun("sale",rec.id,true)})}else{render();if((saleDraft.pending||[]).length)pordRun("sale",saleDraft.id||"",true)}return}
   if(t.id==="ab-customer"){const box=$("#ab-dup");if(box){const v=t.value.trim();const m=v&&!qboFor(v)?qboMatches(v):[];const app=v?allCustomerNames().filter(n=>ckey(n)!==ckey(v)&&normName(n)===normName(v)):[];
     box.innerHTML=qboFor(v)?'<div class="callout info">Already a QuickBooks customer.</div>':m.length||app.length?`<div class="callout warn">Similar customers already exist: ${[...new Set([...m.map(x=>x.name),...app])].map(esc).join(", ")}. Use that name if it's the same customer.</div>`:v&&QBO.state==="ready"?'<div class="note">Not in QuickBooks. To set up a new customer in QuickBooks, use <a href="#desk">New inquiry</a> so they fill in their details and get approved.</div>':""}}
   if(t.id==="csearch"){custSearch=t.value;render();return}
@@ -1429,7 +1430,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.28.1";
+const APP_VERSION="1.29.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2870,6 +2871,7 @@ function viewSale(id){
       <div class="grid g2"><label class="f">Customer's PO # <span class="note">goes in the invoice's PO Number field</span><input id="sale-po" data-sale="po" value="${esc(d.po||"")}" ${dis}></label>
         <label class="f">Attach the PO <span class="note">PDF, JPG or PNG; kept with the estimate and attached to the invoice in QuickBooks</span><input type="file" id="sale-file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" multiple ${dis}></label></div>
       ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map(f=>esc(f.name)).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
+      ${(()=>{const has=[...(rec&&rec.files||[]),...(d.pending||[])].length;const pr=d.poRead||(rec&&rec.poRead);return has?`<div class="row" style="margin-top:4px">${poReadBtn("sale",d.id||"",has)}</div>${poReadHtml("sale",d.id||"",pr,!locked)}`:""})()}
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
         <label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label></div>
       ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:estShipHtml(d,"sale",locked)}
@@ -2998,7 +3000,7 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
       const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
-      else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
+      else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
       const bad=await saleAttachPending(saved);
       toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
   }catch(e){toast("Couldn't save: "+e.message)}finally{a.disabled=false;a.textContent=label}render()}
@@ -3387,7 +3389,7 @@ function shipTarget(kind,id){
     return {kind,id:r.id,rec:r,customer:r.customer,holder:r.est||r,est:r.est,ref:r.po?"PO "+r.po:r.est?"Est "+r.est.num:reqRef(r),shipTo:r.est&&r.est.shipTo,
       save:async h=>{await saveReq(r,r.est?{est:h}:{ship:h.ship,shipments:h.shipments});if(saleDraft&&saleDraft.id===r.id)saleDraft=null}}}
   const o=S.orders.get(String(id));if(!o)return null;
-  return {kind,id:o.id,rec:o,customer:o.client,holder:o.est||o,est:o.est,ref:o.po?"PO "+o.po:o.est?"Est "+o.est.num:jobName(o),shipTo:"",
+  return {kind,id:o.id,rec:o,customer:o.client,holder:o.est||o,est:o.est,ref:o.po?"PO "+o.po:o.est?"Est "+o.est.num:jobName(o),shipTo:o.shipTo||"",
     save:async h=>{const n={...S.orders.get(o.id)};if(n.est)n.est=h;else{n.ship=h.ship;n.shipments=h.shipments}await put("orders",o.id,n);jobEst=null}}}
 /* ship-to: the estimate's own ship-to (drop ship) first, then the address book, then QuickBooks */
 function shipParse(txt,cust){let ls=String(txt||"").split(/\n/).map(x=>x.trim()).filter(Boolean);if(ls.length<=2)ls=ls.flatMap(x=>x.split(/\s*,\s*/)).filter(Boolean);
@@ -3450,7 +3452,8 @@ function shipQuoteTarget(pre){const d=estDraft(pre)||{};const o=pre==="job"?S.or
 function shipOpenBtn(kind,id){return reqApi()?`<button class="btn small" data-act="shp-open" data-kind="${kind}" data-id="${id}">Ship with FedEx / UPS</button>`:""}
 const shipOpenFor=(kind,id)=>SHP&&SHP.kind===kind&&String(SHP.id)===String(id);
 function shipJobPanel(o){if(!reqApi())return "";const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);
-  return `<div class="panel"><div class="hd"><h2>Shipping</h2>${open?"":shipOpenBtn("job",o.id)}</div><div class="bd stack">
+  return `<div class="panel"><div class="hd"><h2>Shipping</h2><div class="row">${(o.poFiles||[]).length?poReadBtn("job",o.id,true):""}${open?"":shipOpenBtn("job",o.id)}</div></div><div class="bd stack">
+    ${(o.poFiles||[]).length?poReadHtml("job",o.id,o.poRead,true):""}${o.shipTo?`<div class="note">Ships back to (from the PO): ${esc(String(o.shipTo).replace(/\n/g,", "))}</div>`:""}
     ${shipListHtml(t)||(open?"":`<span class="note">Ship the meters back with a FedEx or UPS label; the charge fills the estimate's ${esc(shipItemName())} line. Spee-Dee: type it on the estimate.</span>`)}${open?shipPanelHtml(t):""}</div></div>`}
 /* Orders tab: testing jobs ready to go back to the customer (and any job labeled today) */
 function shipJobsPanelHtml(){const d=today();
@@ -3599,6 +3602,64 @@ async function poAction(act,a){const by=userBy();
   if(act==="po-send"){const v=VEND.list.find(x=>x.id===p.vendorId);const to=vendEmail(v);if(!to){toast("The vendor has no email in QuickBooks. Add it there, or email the PDF.");if(VEND.state==="idle")vendLoad();return true}
     try{await qbCall(`/po/${encodeURIComponent(p.id)}/send`,{method:"POST",json:{email:to}});const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,sentTo:to,sentAt:Date.now()}:x);await t.save({...t.est,pos});toast(`PO ${p.docNumber} emailed to ${to}`)}catch(e){toast("Couldn't email it: "+e.message)}render();return true}
   if(act==="po-recv"){const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,received:true,receivedAt:Date.now(),receivedBy:by}:x);try{await t.save({...t.est,pos});toast(p.drop?`PO ${p.docNumber}: vendor shipped it`:`PO ${p.docNumber} received`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  return false}
+/* ================= Reading the customer's PO (v1.29) =================
+   The PO's first 2 pages go as pictures to the online service (/ai/po, Cloudflare Workers AI, nothing stored), which returns
+   the PO number, ship-to, instructions and items. If the ship-to isn't one of the customer's own addresses (address book or
+   QuickBooks), it's flagged as a likely drop ship. Suggestions only: Connor clicks to use them.
+   Saved as rec.poRead / o.poRead = {file, at, by, po:{poNumber, shipTo{name,attn,street1,street2,city,state,zip}, shipInstructions, dropShipWords, items[]}} */
+const PORD={busy:"",err:""};
+async function pdfLib(){if(window.pdfjsLib)return pdfjsLib;await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=ok;s.onerror=()=>no(new Error("The PDF reader didn't load. Check the connection."));document.head.appendChild(s)});pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";return pdfjsLib}
+function poJpg(src,w,h){const sc=Math.min(1,1600/Math.max(w,h));const c=document.createElement("canvas");c.width=Math.round(w*sc);c.height=Math.round(h*sc);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.85)}
+async function poImages(blob,type){const out=[];
+  if(/pdf/i.test(type||blob.type)){const L=await pdfLib();const pdf=await L.getDocument({data:await blob.arrayBuffer()}).promise;
+    for(let i=1;i<=Math.min(pdf.numPages,2);i++){const pg=await pdf.getPage(i);const v=pg.getViewport({scale:2});const c=document.createElement("canvas");c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext("2d"),viewport:v}).promise;out.push(poJpg(c,c.width,c.height))}}
+  else{const u=URL.createObjectURL(blob);try{const im=new Image();im.src=u;await im.decode();out.push(poJpg(im,im.width,im.height))}finally{URL.revokeObjectURL(u)}}
+  return out}
+async function poReadBlob(blob,type,customer){if(MOCK){await sleep(200);return window.__mockPoRead||{poNumber:"3100116",shipTo:{name:"HUTCHINSON KANSAS CITY OF",attn:"ryan",street1:"803 E 23RD WATER TRMNT PLANT",city:"HUTCHINSON",state:"KS",zip:"67504-1567"},shipInstructions:"BEST WAY",dropShipWords:false,items:[{qty:1,partNumber:"45018824680",description:"TECHNOFLO 10\" FLANGED TUBE PM04",unitPrice:5135}]}}
+  const images=await poImages(blob,type);const api=reqApi();if(!api)throw new Error("The online service isn't set up yet.");
+  const r=await fetch(`https://${api}/ai/po`,{method:"POST",headers:{Authorization:"Bearer "+await getToken(),"Content-Type":"application/json"},body:JSON.stringify({images,customer})});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));return j.po||{}}
+const poZip=z=>String(z||"").replace(/\D/g,"").slice(0,5);
+const poStreetKey=s=>String(s||"").toLowerCase().replace(/\b(street|st|avenue|ave|road|rd|drive|dr|highway|hwy|county|cty|co|suite|ste|n|s|e|w|north|south|east|west)\b/g,"").replace(/[^a-z0-9]/g,"");
+function poShipLines(st){st=st||{};return [st.name,st.attn?"Attn: "+st.attn:"",st.street1,st.street2,[st.city,[st.state,st.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].map(x=>String(x||"").trim()).filter(Boolean)}
+/* is the PO's ship-to one of the customer's own addresses? */
+function poIsOwn(st,customer){st=st||{};const z=poZip(st.zip);if(!z)return null;const k=poStreetKey(st.street1).slice(0,8);
+  const own=[...(ADDR.state==="ready"?addrsFor(customer):[]).map(a=>({zip:a.zip,street:a.street1}))];const c=qboFor(customer);
+  [c&&c.ship,c&&c.bill].forEach(t=>{if(!t)return;const p=shipParse(t,customer);own.push({zip:p.zip,street:p.street1})});
+  if(!own.length)return null;return own.some(a=>poZip(a.zip)===z&&(!k||!poStreetKey(a.street)||poStreetKey(a.street).slice(0,8)===k))}
+function poReadHtml(kind,id,r,canUse){if(!r||!r.po)return "";const p=r.po;const own=poIsOwn(p.shipTo,kind==="sale"?((saleDraft&&String(saleDraft.id||"")===String(id||"")&&saleDraft.customer)||(REQ.list.find(x=>String(x.id)===String(id))||{}).customer):(S.orders.get(String(id))||{}).client);
+  const drop=own===false||p.dropShipWords;const lines=poShipLines(p.shipTo);const items=(p.items||[]).slice(0,12);
+  return `<div class="callout ${drop?"warn":""}" style="margin-top:6px"><div><b>From the PO${r.file?` (${esc(r.file)})`:""}:</b> ${p.poNumber?`PO # <b>${esc(p.poNumber)}</b>`:"no PO number found"}</div>
+    ${lines.length?`<div>Ship to: ${esc(lines.join(", "))}</div>`:"<div>No ship-to address found.</div>"}
+    <div>${drop?`<b>Looks like a drop ship</b>: ${own===false?"this isn't one of the customer's own addresses":"the PO says to ship direct"}.`:own===true?"Ships to the customer's own address.":"Couldn't compare the ship-to with the customer's addresses."}</div>
+    ${p.shipInstructions?`<div>Instructions: ${esc(p.shipInstructions)}</div>`:""}
+    ${items.length?`<div class="note">Items on the PO: ${items.map(i=>`${esc(i.qty==null?"":i.qty)} × ${esc([i.partNumber,i.description].filter(Boolean).join(" "))}${num(i.unitPrice)?` @ ${money(num(i.unitPrice))}`:""}`).join("; ")}</div>`:""}
+    ${canUse?`<div class="row" style="margin-top:4px">${p.poNumber?`<button class="btn small" data-act="pord-usepo" data-kind="${kind}" data-id="${id}">Use PO # ${esc(p.poNumber)}</button>`:""}${lines.length?`<button class="btn small" data-act="pord-useship" data-kind="${kind}" data-id="${id}">${kind==="sale"?(drop?"Use this ship-to as a drop ship":"Use this ship-to"):"Ship the meters back here"}</button>`:""}</div>`:""}
+    <div class="note">Read by AI: check it against the PO.</div></div>`}
+function poReadBtn(kind,id,has){return has?`<button class="btn small" data-act="pord-read" data-kind="${kind}" data-id="${id}" ${PORD.busy?"disabled":""}>${PORD.busy===`${kind}-${id}`?"Reading the PO…":"Read the PO"}</button>`:""}
+async function pordRun(kind,id,auto){const key=`${kind}-${id}`;if(PORD.busy)return;
+  let file=null,blob=null,customer="";
+  if(kind==="sale"){const d=saleDraft;const rec=REQ.list.find(x=>String(x.id)===String(id));customer=(rec&&rec.customer)||(d&&d.customer)||"";
+    const pend=(d&&String(d.id||"")===String(id||"")?d.pending:[])||[];const saved=(rec&&rec.files)||[];
+    if(pend.length){file=pend[pend.length-1];blob=file.blob}else if(saved.length){file=saved[saved.length-1]}}
+  else{const o=S.orders.get(String(id));customer=o&&o.client;const f=(o&&o.poFiles)||[];if(f.length)file=f[f.length-1]}
+  if(!file){if(!auto)toast("Attach the PO first.");return}
+  PORD.busy=key;render();
+  try{if(!blob){const res=await Store.getFile(file.path);blob=await res.blob()}
+    const po=await poReadBlob(blob,file.type||blob.type,customer);const r={file:file.name,at:Date.now(),by:userBy(),po};
+    if(kind==="sale"){const rec=REQ.list.find(x=>String(x.id)===String(id));if(rec)await saveReq(rec,{poRead:r});if(saleDraft)saleDraft.poRead=r}
+    else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,poRead:r})}
+    if(!auto)toast("PO read: check what it found")}
+  catch(e){toast("Couldn't read the PO: "+e.message)}PORD.busy="";render()}
+async function pordAction(act,a){const kind=a.dataset.kind,id=a.dataset.id;
+  if(act==="pord-read"){await pordRun(kind,id,false);return true}
+  const r=kind==="sale"?((saleDraft&&saleDraft.poRead)||(REQ.list.find(x=>String(x.id)===String(id))||{}).poRead):(S.orders.get(String(id))||{}).poRead;if(!r||!r.po)return true;const p=r.po;
+  if(act==="pord-usepo"){if(kind==="sale"){if(saleDraft){saleDraft.po=p.poNumber;saleDraft.dirty=true}toast(`PO # ${p.poNumber} filled in. Save the estimate to keep it.`)}
+    else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,po:p.poNumber});toast(`PO # ${p.poNumber} saved on the job`)}render();return true}
+  if(act==="pord-useship"){const txt=poShipLines(p.shipTo).join("\n");
+    if(kind==="sale"){if(saleDraft){const own=poIsOwn(p.shipTo,saleDraft.customer);saleDraft.shipTo=txt;if(own===false||p.dropShipWords)saleDraft.delivery="drop";saleDraft.dirty=true}toast("Ship-to filled in. Save the estimate to keep it.")}
+    else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,shipTo:txt});toast("The return shipment will go to the PO's ship-to.")}render();return true}
   return false}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
 async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)||userName();const notes=[];
