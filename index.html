@@ -1338,7 +1338,7 @@ document.addEventListener("input",e=>{
     estUpdateTotals(pre);return}
   if(t.dataset&&t.dataset.ef){const [pre,path]=t.dataset.ef.split("|");const d=estDraft(pre);if(!d)return;const v=t.type==="checkbox"?t.checked:t.value;d.dirty=true;
     if(path.startsWith("ship.")){d.ship=d.ship||{};d.ship[path.slice(5)]=v}else d[path]=v;
-    estUpdateTotals(pre);if(path==="tax"||path==="delivery")render();return}
+    estUpdateTotals(pre);if(path==="tax"||path==="delivery"||path==="ship.carrier")render();return}
   if(t.id==="sale-file"&&saleDraft){const ok=/^(application\/pdf|image\/jpeg|image\/png)$/;const fs=[...t.files];t.value="";
     fs.forEach(f=>{if(!ok.test(f.type)){toast(`“${f.name}”: use a PDF, JPG or PNG.`);return}if(f.size>10*1024*1024){toast(`“${f.name}” is larger than 10 MB.`);return}(saleDraft.pending=saleDraft.pending||[]).push({name:f.name,type:f.type,blob:f})});
     const rec=saleDraft.id&&REQ.list.find(x=>String(x.id)===String(saleDraft.id));
@@ -1428,7 +1428,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.27.1";
+const APP_VERSION="1.27.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2901,12 +2901,14 @@ const EST_CLS={Pending:"warn",Accepted:"approved",Closed:"done",Declined:"done"}
 const EST_LABEL={Pending:"Pending",Accepted:"Accepted",Closed:"Closed (invoiced)",Declined:"Declined"};
 const shipHandling=()=>{const v=S.settings.shipHandling;return v===undefined||v===null||v===""?5:Math.max(0,num(v)||0)};
 const shipItemName=()=>String(S.settings.shipItem||"").trim()||"Shipping";
-const SHIP_CARRIERS=["FedEx","UPS","Spee-Dee","Other"];
+const SHIP_CARRIERS=["FedEx","UPS","Spee-Dee","Echo (LTL)","Other"];
+/* LTL freight through Echo: the charge is Echo's actual bill, with no handling added */
+const shipNoHandling=sh=>/^Echo\b/i.test(String((sh&&sh.carrier)||""));
 const DELIVERY={ship:"We ship to the customer",drop:"Drop ship: we ship to a jobsite or the customer's customer",vendor:"The vendor ships directly to the customer"};
 const blankLine=()=>({name:"",itemId:"",qty:1,price:"",desc:""});
 const qbInvUrl=id=>`https://qbo.intuit.com/app/invoice?txnId=${encodeURIComponent(id)}`;
 const userBy=()=>S.myTech||(account&&account.name)||userName();
-function estShipAmt(sh){if(!sh)return 0;const c=num(sh.charge);if(!(c>0))return 0;const h=sh.handling===undefined||sh.handling===null||sh.handling===""?shipHandling():num(sh.handling)||0;return Math.round((c+h)*100)/100}
+function estShipAmt(sh){if(!sh)return 0;const c=num(sh.charge);if(!(c>0))return 0;if(shipNoHandling(sh))return Math.round(c*100)/100;const h=sh.handling===undefined||sh.handling===null||sh.handling===""?shipHandling():num(sh.handling)||0;return Math.round((c+h)*100)/100}
 const estItemsTotal=lines=>Math.round((lines||[]).reduce((t,l)=>t+(num(l.qty)||0)*(num(l.price)||0),0)*100)/100;
 const estTotal=e=>Math.round((estItemsTotal(e.lines)+estShipAmt(e.ship))*100)/100;
 const estLocked=e=>!!(e&&(e.status==="Closed"||e.inv));
@@ -2943,6 +2945,7 @@ function estShipHtml(d,pre,locked){const sh=d.ship||(d.ship={});const dis=locked
     <label class="f">Tracking #<input id="${pre}-tracking" data-ef="${pre}|ship.tracking" value="${esc(sh.tracking||"")}" ${dis}></label></div>
     <div class="row">${!locked&&reqApi()&&!(SHP&&SHP.mode==="quote"&&SHP.pre===pre)?`<button class="btn small" data-act="shp-quote" data-pre="${pre}">Get a FedEx / UPS shipping quote</button>`:""}${sh.quote?`<span class="note">Quoted ${esc(sh.quote.name)} for ${esc(sh.quote.boxes)}, ${fmtDay(sh.quote.at)}</span>`:""}</div>
     ${SHP&&SHP.mode==="quote"&&SHP.pre===pre?shipPanelHtml(shipQuoteTarget(pre)):""}
+    ${shipNoHandling(sh)?`<div class="note"><b>Echo (LTL):</b> enter Echo's quote here, including liftgate or residential delivery if needed. When it ships, change it to the total on Echo's bill and put the PRO or BOL number in Tracking. Nothing is added on.</div>`:""}
     <div class="note">On the estimate this is the expected shipping. The label itself is made when it ships: <b>Ship with FedEx / UPS</b> on the Orders tab (or the job page), which replaces this with the real charge. The ${esc(shipItemName())} line is the carrier charge plus ${money(h)} per shipment for pickup fees and later carrier adjustments.</div>
     <label class="toggle"><input type="checkbox" id="${pre}-tax" data-ef="${pre}|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice <span class="note">(leave off for tax-exempt customers: QuickBooks won't add any)</span></label>`}
 function estUpdateTotals(pre){const d=estDraft(pre);if(!d)return;d.lines.forEach((l,i)=>{const el=$(`#${pre}l-${i}-amt`);if(el)el.textContent=money((num(l.qty)||0)*(num(l.price)||0))});
