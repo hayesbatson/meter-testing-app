@@ -1182,6 +1182,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("po-")&&await poAction(act,a))return;
     if(act&&act.startsWith("pord-")&&await pordAction(act,a))return;
     if(act&&act.startsWith("sch-")&&schedAction(act,a))return;
+    if(act==="matt-add"){await mattAction(act,a);return}
     if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
     if(act&&act.startsWith("st-")&&await shopAction(act,a))return;
     if(act&&act.startsWith("rp-")&&repAction(act,a))return;
@@ -1441,7 +1442,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.33.0";
+const APP_VERSION="1.33.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1544,6 +1545,13 @@ const GraphStore={
     const q=h=>`${base}/mailFolders/inbox/messages?$top=50&$filter=${encodeURIComponent("receivedDateTime ge "+since)}&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=${sel}${h?",internetMessageHeaders":""}`;
     try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[]}
     catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];throw e}},
+  async mailFiles(addr,id){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+    return (((await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments?$select=id,name,contentType,size,isInline`,{scopes:MAIL_READ_SCOPES}))||{}).value||[]).filter(a=>!a.isInline)},
+  async mailFile(addr,id,aid){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";const a=await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(aid)}`,{scopes:MAIL_READ_SCOPES});
+    return new Blob([Uint8Array.from(atob(a.contentBytes||""),c=>c.charCodeAt(0))],{type:a.contentType||"application/octet-stream"})},
+  async mailFind(addr,subject,at){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+    const j=await gfetch(`${base}/messages?$search=${encodeURIComponent('"'+String(subject).replace(/"/g,"")+'"')}&$top=10&$select=id,subject,receivedDateTime,hasAttachments`,{scopes:MAIL_READ_SCOPES});
+    const l=((j||{}).value||[]).filter(m=>m.hasAttachments&&m.subject===subject);l.sort((a,b)=>Math.abs(Date.parse(a.receivedDateTime)-(at||0))-Math.abs(Date.parse(b.receivedDateTime)-(at||0)));return l[0]?l[0].id:null},
   async mailAudio(addr,id,silent){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
     const list=((await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments`,{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];
     const a=list.find(x=>/^audio\//i.test(x.contentType||"")||/\.(wav|mp3|m4a|ogg|wma)$/i.test(x.name||""));if(!a||!a.contentBytes)return null;
@@ -1582,6 +1590,9 @@ const MockStore={
   async folderUrl(path){return "#"},
   sent:[],async sendMail(m){this.sent.push(m)},
   inbox:{},async listInbox(addr){return (this.inbox||{})[addr||"me"]||[]},
+  async mailFiles(addr,id){return [{id:"a1",name:"PO 19163.pdf",contentType:"application/pdf",size:120000},{id:"a2",name:"logo.png",contentType:"image/png",size:3000}]},
+  async mailFile(addr,id,aid){return new Blob(["%PDF-1.4 mock"],{type:aid==="a1"?"application/pdf":"image/png"})},
+  async mailFind(){return "m1"},
   async mailAudio(addr,id){const n=8000*2,b=new Uint8Array(44+n),v=new DataView(b.buffer);const w=(o,t)=>[...t].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
     w(0,"RIFF");v.setUint32(4,36+n,true);w(8,"WAVE");w(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,7,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,"data");v.setUint32(40,n,true);
     for(let i=0;i<n;i++)b[44+i]=Math.round(127+60*Math.sin(i/6))^0x55;return {name:"mock.wav",type:"audio/x-wav",bytes:b}},
@@ -2884,6 +2895,7 @@ function viewSale(id){
       ${estLinesHtml(d,"sale",locked)}
       <div class="grid g2"><label class="f">Customer's PO # <span class="note">goes in the invoice's PO Number field</span><input id="sale-po" data-sale="po" value="${esc(d.po||"")}" ${dis}></label>
         <label class="f">Attach the PO <span class="note">PDF, JPG or PNG; kept with the estimate and attached to the invoice in QuickBooks</span><input type="file" id="sale-file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" multiple ${dis}></label></div>
+      ${mattHtml(rec,d,locked)}
       ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map(f=>esc(f.name)).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
       ${(()=>{const has=[...(rec&&rec.files||[]),...(d.pending||[])].length;const pr=d.poRead||(rec&&rec.poRead);return has?`<div class="row" style="margin-top:4px">${poReadBtn("sale",d.id||"",has)}</div>${poReadHtml("sale",d.id||"",pr,!locked)}`:""})()}
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
@@ -3237,7 +3249,7 @@ async function inboxAction(act,a){
   if(act==="ib-start"&&m.vm){await inboxMark(m.key,"inquiry");const t=vmText(m.key);
     inqStart({customer:m.guess?m.guess.name:"",contact:m.callerName||"",phone:formatPhone(m.phone),source:{vm:true,subject:m.subject,from:m.callerName||"",phone:m.phone,at:m.at,webLink:m.webLink,box:m.boxes.join(", "),boxAddr:m.box,msgId:m.id,key:m.key,transcript:t}});
     if(m.guess)inqPrefill(false);inqDraft.phone=formatPhone(m.phone);if(m.callerName)inqDraft.contact=m.callerName;render();return true}
-  if(act==="ib-start"){await inboxMark(m.key,"inquiry");inqStart({customer:m.guess?m.guess.name:"",contact:m.fromName,email:m.from,source:{subject:m.subject,from:m.from,at:m.at,webLink:m.webLink,box:m.boxes.join(", ")}});
+  if(act==="ib-start"){await inboxMark(m.key,"inquiry");inqStart({customer:m.guess?m.guess.name:"",contact:m.fromName,email:m.from,source:{subject:m.subject,from:m.from,at:m.at,webLink:m.webLink,box:m.boxes.join(", "),boxAddr:m.box,msgId:m.id}});
     if(m.guess)inqPrefill(false);return true}
   return false}
 /* ---------- Voicemails (Nextiva emails them to the Sales mailbox with the recording attached) ----------
@@ -3870,6 +3882,27 @@ function repAction(act,a){
     if(r==="back")rows=[["Month","Backlog"],...REP.back.map(([m,v])=>[m,v.toFixed(2)])];
     offer(`MAM_${r}_${repFrom}_to_${repTo}.csv`,"﻿"+rows.map(x=>x.map(csvCell).join(",")).join("\r\n"));return true}
   return false}
+/* ================= Attach files straight from the customer's email (v1.33.1) ================= */
+const MATT={};// key -> {state, list, err, box, id}
+function mattSrc(rec,d){const s=(rec&&rec.sourceEmail)||(d&&d.source);if(!s||s.vm||!s.subject)return null;return s}
+async function mattLoad(key,s){const M=MATT[key]={state:"loading"};
+  try{let box=s.boxAddr;if(box===undefined){const lbl=String(s.box||"").split(",")[0].trim();const b=inboxBoxes().find(x=>x.label===lbl);box=b?b.addr:""}
+    let id=s.msgId;if(!id)id=await Store.mailFind(box,s.subject,s.at);if(!id){M.state="none";render();return}
+    M.box=box;M.id=id;M.list=(await Store.mailFiles(box,id)).filter(a=>/^(application\/pdf|image\/jpeg|image\/png)$/i.test(a.contentType||"")&&(a.size||0)>5000);M.state="ready"}
+  catch(e){M.state="error";M.err=e.message}render()}
+function mattHtml(rec,d,locked){const s=mattSrc(rec,d);if(!s||locked)return "";const key=(rec&&rec.id)||"new";const M=MATT[key];
+  if(!M){setTimeout(()=>{if(!MATT[key])mattLoad(key,s)},0);return ""}
+  if(M.state!=="ready"||!M.list.length)return M.state==="error"?`<div class="note">Couldn't read the email's attachments: ${esc(M.err)}</div>`:"";
+  const have=new Set([...(rec&&rec.files||[]),...(d.pending||[])].map(f=>String(f.name).toLowerCase()));
+  return `<div class="row" style="gap:6px;align-items:center"><span class="note">On the customer's email:</span>${M.list.map(a=>{const got=[...have].some(n=>n.includes(String(a.name).toLowerCase().replace(/\.[a-z]+$/,"")));
+    return `<button class="btn small" data-act="matt-add" data-k="${esc(key)}" data-a="${esc(a.id)}" ${got||M.busy?"disabled":""}>${got?"✓ ":"Attach "}${esc(a.name)}</button>`}).join("")}</div>`}
+async function mattAction(act,a){const M=MATT[a.dataset.k];if(!M||!saleDraft)return true;const att=(M.list||[]).find(x=>x.id===a.dataset.a);if(!att)return true;
+  M.busy=true;render();
+  try{const blob=await Store.mailFile(M.box,M.id,att.id);(saleDraft.pending=saleDraft.pending||[]).push({name:att.name,type:att.contentType,blob});
+    const rec=saleDraft.id&&REQ.list.find(x=>String(x.id)===String(saleDraft.id));
+    if(rec){const bad=await saleAttachPending(rec);toast(bad.length?"Couldn't save: "+bad.join(", "):`${att.name} attached. It goes on the invoice in QuickBooks.`);M.busy=false;render();pordRun("sale",rec.id,true)}
+    else{M.busy=false;render();pordRun("sale",saleDraft.id||"",true)}}
+  catch(e){M.busy=false;toast("Couldn't get the attachment: "+e.message);render()}return true}
 /* ================= Search everything (v1.31) ================= */
 document.addEventListener("keydown",e=>{if(e.target&&e.target.id==="gsearch"&&e.key==="Enter"){const q=e.target.value.trim();if(q)go("find-"+q)}});
 function viewFind(raw){const q=String(raw||"").trim().toLowerCase();if(!q)return `<div class="empty">Type in the search box and press Enter.</div>`;
