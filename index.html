@@ -1173,7 +1173,8 @@ document.addEventListener("click",async e=>{
     if(act==="track-copy"){copyText(a.dataset.t).then(ok=>{if(ok)toast("Tracking number copied. Paste it on the carrier's page.")});return}
     if(act&&act.startsWith("req-")&&await reqAction(act,a))return;
     if(act==="fu-send"&&fuBox&&fuBox.estRef){await estSendEmail(a);return}
-    if(act&&act.startsWith("est-")&&await estAction(act,a))return;
+    if(act==="est-pick"){const d=estDraft(a.dataset.pre);const l=d&&d.lines[+a.dataset.i];const it=(qbCfg().items||[]).find(x=>String(x.id)===a.dataset.id);if(l&&it){l.itemId=String(it.id);l.name=it.name;if(!l.price)l.price=String(it.price||0);if(!l.desc)l.desc=it.desc||"";l.how="picked";d.dirty=true}render();return}
+  if(act&&act.startsWith("est-")&&await estAction(act,a))return;
     if(act&&act.startsWith("fu-")&&await fuAction(act,a))return;
     if(act==="vm-play"){await vmSourcePlay(a);return}
     if(act&&act.startsWith("ib-")&&await inboxAction(act,a))return;
@@ -1442,7 +1443,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.33.1";
+const APP_VERSION="1.33.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1638,6 +1639,7 @@ async function loadAll(){
     if(c.key==="inbox")S.inboxCfg={handled:{},...c};
     if(c.key==="voicemail")S.vmCfg={t:{},...c};
     if(c.key==="services")S.svcCfg={list:[],...c};
+    if(c.key==="poitems")S.poItemsCfg={map:{},...c};
     if(c.key==="settings")S.settings={...S.settings,...c,techLinks:c.techLinks||{}}});
   S.loadedO=S.loadedM=true;
   const linked=(S.settings.techLinks||{})[userName().toLowerCase()];
@@ -2961,7 +2963,7 @@ const estDraft=pre=>pre==="sale"?saleDraft:jobEst;
 
 function estLinesHtml(d,pre,locked){const items=qbCfg().items||[];const dis=locked?"disabled":"";const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);
   return `<div class="tablewrap"><table class="list"><thead><tr><th style="min-width:260px">QuickBooks item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-  ${d.lines.map((l,i)=>`<tr><td><input id="${pre}l-${i}-name" data-el="${pre}|${i}|name" list="dl-qbitems" value="${esc(l.name)}" placeholder="Type to search items" style="width:100%" ${dis}>${l.name&&!l.itemId?'<div class="note" style="color:var(--fail)">Pick an item from the list</div>':""}</td>
+  ${d.lines.map((l,i)=>`<tr><td><input id="${pre}l-${i}-name" data-el="${pre}|${i}|name" list="dl-qbitems" value="${esc(l.name)}" placeholder="Type to search items" style="width:100%" ${dis}>${l.name&&!l.itemId?'<div class="note" style="color:var(--fail)">Pick an item from the list</div>':""}${l.poText&&!locked?`<div class="note">PO says: ${esc(l.poText)}${l.itemId&&l.how?` · ${l.how==="remembered"?"matched like last time":"matched by the app: check it"}`:""}${l.poPrice&&l.itemId&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)!==l.poPrice?` · PO price ${money(l.poPrice)} (QuickBooks ${money(num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price))})`:""}</div>${!l.itemId&&(l.sugg||[]).length?`<div class="row" style="gap:4px">${l.sugg.map(id=>{const it=(qbCfg().items||[]).find(x=>String(x.id)===id);return it?`<button class="btn small" data-act="est-pick" data-pre="${pre}" data-i="${i}" data-id="${esc(id)}">${esc(it.name)}</button>`:""}).join("")}</div>`:""}`:""}</td>
     <td><input id="${pre}l-${i}-desc" data-el="${pre}|${i}|desc" value="${esc(l.desc)}" ${dis}></td><td><input id="${pre}l-${i}-qty" data-el="${pre}|${i}|qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal" ${dis}></td>
     <td><input id="${pre}l-${i}-price" data-el="${pre}|${i}|price" value="${esc(l.price)}" class="num" style="width:100px" inputmode="decimal" ${dis}></td><td class="num" id="${pre}l-${i}-amt">${money((num(l.qty)||0)*(num(l.price)||0))}</td><td>${locked?"":`<button class="btn small" data-act="est-rm" data-pre="${pre}" data-i="${i}" aria-label="Remove line">✕</button>`}</td></tr>`).join("")}
   </tbody><tfoot><tr><td colspan="4" class="num">Items</td><td class="num" id="${pre}-items">${money(it)}</td><td></td></tr>
@@ -3029,7 +3031,7 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
       if(rec)saved=await saveReq(rec,common);
       else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
       const bad=await saleAttachPending(saved);
-      d.dirty=false;toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
+      d.dirty=false;poRemember(d.customer,d.lines);toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
   }catch(e){toast("Couldn't save: "+e.message)}finally{a.disabled=false;a.textContent=label}render()}
 
 /* PDF: the estimate, or a packing slip (no prices) */
@@ -3715,7 +3717,7 @@ function poReadHtml(kind,id,r,canUse){if(!r||!r.po)return "";const p=r.po;const 
     ${p.shipInstructions?`<div>Instructions: ${esc(p.shipInstructions)}</div>`:""}
     ${(p.releases||[]).length?`<div><b>Delivery schedule: ${p.releases.length} shipments</b>, ${esc(fmtDay(p.releases[0].date+"T12:00"))} to ${esc(fmtDay(p.releases[p.releases.length-1].date+"T12:00"))}${kind==="sale"?". Use <b>Fill from the PO</b> under Shipping schedule.":""}</div>`:""}
     ${items.length?`<div class="note">Items on the PO: ${items.map(i=>`${esc(i.qty==null?"":i.qty)} × ${esc([i.partNumber,i.description].filter(Boolean).join(" "))}${num(i.unitPrice)?` @ ${money(num(i.unitPrice))}`:""}`).join("; ")}</div>`:""}
-    ${canUse?`<div class="row" style="margin-top:4px">${p.poNumber?`<button class="btn small" data-act="pord-usepo" data-kind="${kind}" data-id="${id}">Use PO # ${esc(p.poNumber)}</button>`:""}${lines.length?`<button class="btn small" data-act="pord-useship" data-kind="${kind}" data-id="${id}">${kind==="sale"?(drop?"Use this ship-to as a drop ship":"Use this ship-to"):"Ship the meters back here"}</button>`:""}</div>`:""}
+    ${canUse?`<div class="row" style="margin-top:4px">${kind==="sale"&&(p.items||[]).length?`<button class="btn small" data-act="pord-uselines" data-kind="${kind}" data-id="${id}">Use the PO's ${p.items.length===1?"item":p.items.length+" items"} as the estimate lines</button>`:""}${p.poNumber?`<button class="btn small" data-act="pord-usepo" data-kind="${kind}" data-id="${id}">Use PO # ${esc(p.poNumber)}</button>`:""}${lines.length?`<button class="btn small" data-act="pord-useship" data-kind="${kind}" data-id="${id}">${kind==="sale"?(drop?"Use this ship-to as a drop ship":"Use this ship-to"):"Ship the meters back here"}</button>`:""}</div>`:""}
     <div class="note">Read by AI: check it against the PO.</div></div>`}
 function poReadBtn(kind,id,has){return has?`<button class="btn small" data-act="pord-read" data-kind="${kind}" data-id="${id}" ${PORD.busy?"disabled":""}>${PORD.busy===`${kind}-${id}`?"Reading the PO…":"Read the PO"}</button>`:""}
 async function pordRun(kind,id,auto){const key=`${kind}-${id}`;if(PORD.busy)return;
@@ -3728,13 +3730,17 @@ async function pordRun(kind,id,auto){const key=`${kind}-${id}`;if(PORD.busy)retu
   PORD.busy=key;render();
   try{if(!blob){const res=await Store.getFile(file.path);blob=await res.blob()}
     const po=await poReadBlob(blob,file.type||blob.type,customer);const r={file:file.name,at:Date.now(),by:userBy(),po};
-    if(kind==="sale"){const rec=REQ.list.find(x=>String(x.id)===String(id));if(rec)await saveReq(rec,{poRead:r});if(saleDraft)saleDraft.poRead=r}
+    if(kind==="sale"){const rec=REQ.list.find(x=>String(x.id)===String(id));if(rec)await saveReq(rec,{poRead:r});if(saleDraft){saleDraft.poRead=r;
+        /* a new estimate with nothing typed yet: fill it from the PO (suggestions, nothing is saved until Save) */
+        const empty=!saleDraft.lines.some(l=>l.name||l.itemId);if(empty&&(po.items||[]).length)poFillLines(saleDraft,po,saleDraft.customer);if(!String(saleDraft.po||"").trim()&&po.poNumber)saleDraft.po=po.poNumber;
+        if(empty&&(po.releases||[]).length>1&&!(saleDraft.schedule||[]).length)schedAction("sch-from-po",{dataset:{}})}}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,poRead:r})}
     if(!auto)toast("PO read: check what it found")}
   catch(e){toast("Couldn't read the PO: "+e.message)}PORD.busy="";render()}
 async function pordAction(act,a){const kind=a.dataset.kind,id=a.dataset.id;
   if(act==="pord-read"){await pordRun(kind,id,false);return true}
   const r=kind==="sale"?((saleDraft&&saleDraft.poRead)||(REQ.list.find(x=>String(x.id)===String(id))||{}).poRead):(S.orders.get(String(id))||{}).poRead;if(!r||!r.po)return true;const p=r.po;
+  if(act==="pord-uselines"){if(saleDraft){const n=poFillLines(saleDraft,p,saleDraft.customer);const un=saleDraft.lines.filter(l=>!l.itemId).length;toast(`${n} line${n===1?"":"s"} filled from the PO${un?`; pick the QuickBooks item for ${un}`:""}. Check them, then save.`)}render();return true}
   if(act==="pord-usepo"){if(kind==="sale"){if(saleDraft){saleDraft.po=p.poNumber;saleDraft.dirty=true}toast(`PO # ${p.poNumber} filled in. Save the estimate to keep it.`)}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,po:p.poNumber});toast(`PO # ${p.poNumber} saved on the job`)}render();return true}
   if(act==="pord-useship"){const txt=poShipLines(p.shipTo).join("\n");
@@ -3882,6 +3888,30 @@ function repAction(act,a){
     if(r==="back")rows=[["Month","Backlog"],...REP.back.map(([m,v])=>[m,v.toFixed(2)])];
     offer(`MAM_${r}_${repFrom}_to_${repTo}.csv`,"﻿"+rows.map(x=>x.map(csvCell).join(",")).join("\r\n"));return true}
   return false}
+/* ================= Fill estimate lines from the PO (v1.33.2) =================
+   Each PO item is matched to a QuickBooks item: a remembered match for this customer first (config "poitems": {customer: {po text: itemId}},
+   saved when an estimate filled from a PO is saved), then the part number in the item name or description, then shared words
+   (items this customer bought before get a nudge). Price = the PO's price when it has one (that's what they agreed to), else the QuickBooks price.
+   Lines with no confident match stay unpicked with up to 3 suggestions. */
+const poTok=t=>String(t||"").toLowerCase().replace(/(\d)\s*\/\s*(\d)/g,"$1/$2").split(/[^a-z0-9/".]+/).map(w=>w.replace(/^[".]+|[".]+$/g,"")).filter(w=>w.length>=2&&!/^(the|and|for|with|per|each|ea|pcs?|qty|inch|in|of|to)$/.test(w));
+const poKey=it=>poTok([it.partNumber,it.description].filter(Boolean).join(" ")).join(" ");
+function poItemMatch(it,customer){const items=(qbCfg().items||[]).filter(i=>!/^shipping$/i.test(i.name));const key=poKey(it);
+  const mem=(((S.poItemsCfg||{}).map||{})[ckey(customer)]||{})[key];if(mem&&items.some(i=>String(i.id)===String(mem)))return {id:String(mem),sure:true,how:"remembered"};
+  const pn=String(it.partNumber||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const bought=new Set();if(REQ.state==="ready")REQ.list.filter(r=>ckey(r.customer)===ckey(customer)&&r.est).forEach(r=>(r.est.lines||[]).forEach(l=>bought.add(String(l.itemId))));
+  const words=poTok([it.partNumber,it.description].join(" "));
+  const scored=items.map(i=>{const hay=(i.name+" "+(i.desc||"")+" "+(i.purchaseDesc||"")).toLowerCase();const hz=hay.replace(/[^a-z0-9]/g,"");let sc=0;
+    if(pn.length>=4&&hz.includes(pn))sc+=10;const iw=new Set(poTok(hay));words.forEach(w=>{if(iw.has(w))sc+=/\d/.test(w)?2:1});if(bought.has(String(i.id)))sc+=1.5;return {i,sc}}).filter(x=>x.sc>0).sort((a,b)=>b.sc-a.sc);
+  const top=scored[0];if(!top)return {id:"",sugg:[]};
+  const sure=top.sc>=10||(top.sc>=3&&(!scored[1]||top.sc-scored[1].sc>=2));
+  return sure?{id:String(top.i.id),sure:true,how:"matched"}:{id:"",sugg:scored.slice(0,3).map(x=>String(x.i.id))}}
+const poNum=v=>num(String(v==null?"":v).replace(/[$,\s]/g,""));
+function poFillLines(d,po,customer){const items=qbCfg().items||[];const L=(po.items||[]).filter(x=>poNum(x.qty)>0||x.description||x.partNumber);if(!L.length)return 0;
+  d.lines=L.map(x=>{const m=poItemMatch(x,customer);const it=m.id?items.find(i=>String(i.id)===m.id):null;const poText=[x.partNumber,x.description].filter(Boolean).join(" ");
+    return {itemId:it?String(it.id):"",name:it?it.name:"",desc:it?(it.desc||x.description||""):String(x.description||""),qty:poNum(x.qty)||1,price:String(poNum(x.unitPrice)||(it?it.price:"")||""),poText,poKey:poKey(x),sugg:m.sugg||[],how:m.how||"",poPrice:poNum(x.unitPrice)}});
+  d.dirty=true;return d.lines.length}
+async function poRemember(customer,lines){const add=lines.filter(l=>l.poKey&&l.itemId);if(!add.length)return;const cfg=S.poItemsCfg||{map:{}};const map={...(cfg.map||{})};const k=ckey(customer);map[k]={...(map[k]||{})};
+  add.forEach(l=>{map[k][l.poKey]=String(l.itemId)});S.poItemsCfg={...cfg,map};try{await putConfig("poitems",S.poItemsCfg)}catch(e){}}
 /* ================= Attach files straight from the customer's email (v1.33.1) ================= */
 const MATT={};// key -> {state, list, err, box, id}
 function mattSrc(rec,d){const s=(rec&&rec.sourceEmail)||(d&&d.source);if(!s||s.vm||!s.subject)return null;return s}
