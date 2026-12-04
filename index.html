@@ -1430,7 +1430,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.30.1";
+const APP_VERSION="1.30.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3149,6 +3149,11 @@ const AUTO_SENDER=/(^|[._-])(no-?reply|do-?not-?reply|notifications?|notify|mail
 const INQ_WORDS=/\b(meters?|testing|test|calibrat\w*|repair\w*|quote|quotation|pricing|prices?|estimates?|purchase|order|PO|RFQ|bid|turbine|compound|propeller|magnetic|mag meter|ultrasonic|neptune|sensus|badger|master meter|elster|octave|mueller|kamstrup|flow|gpm|register|strainer|gasket)\b/i;
 const NOT_INQ=/\b(invoice|statement|remittance|payment (received|confirmation)|receipt|tracking|shipped|delivery notification|webinar|unsubscribe|password|verify your|security alert)\b/i;
 const INBOX={state:"idle",items:[],other:[],filtered:0,errors:[],at:0};
+/* a coworker forwarding a customer's email (Fw:/Fwd:) counts as that customer's email: read the original From: line */
+function inboxFwd(m,addr){if(!OUR_DOMAINS.includes(mailDomain(addr))||!/^\s*(fw|fwd)\s*:/i.test(m.subject||""))return null;
+  const t=String(m.bodyPreview||"");const x=t.match(/From:\s*("?)([^"<\r\n]*?)\1\s*<([^>\s]+@[^>\s]+)>/i)||t.match(/From:\s*()()([^\s<>]+@[^\s<>]+)/i);if(!x)return null;
+  const orig=x[3].toLowerCase();if(OUR_DOMAINS.includes(mailDomain(orig))||AUTO_SENDER.test(orig)||/^(notifications?|no-?reply|alerts?|bounces?|e?mail)\./i.test(mailDomain(orig)))return null;
+  return {addr:orig,name:x[2].trim(),by:((m.from||m.sender||{}).emailAddress||{}).name||addr}}
 const inboxBoxes=()=>(Array.isArray(S.settings.inboxBoxes)&&S.settings.inboxBoxes.length?S.settings.inboxBoxes:INBOX_DEFAULT);
 const inboxHandled=()=>((S.inboxCfg||{}).handled)||{};
 function inboxGuess(addr){const a=String(addr||"").toLowerCase();const d=mailDomain(a);
@@ -3171,11 +3176,12 @@ async function inboxCheck(btn,auto){
           const guess=vmGuess(vm.phone);byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],vm:true,phone:vm.phone,callerName:vm.name,subject:m.subject||"Voicemail",preview:"",fromName:vm.name,from:"",at:vm.at||Date.parse(m.receivedDateTime)||0,
             webLink:m.webLink||"",guess,likely:true});continue}
         const hdr=(m.internetMessageHeaders||[]).some(h=>/^list-unsubscribe$/i.test(h.name));
-        const auto=!addr||OUR_DOMAINS.includes(mailDomain(addr))||AUTO_SENDER.test(addr)||hdr||m.inferenceClassification==="other";
+        const fw=inboxFwd(m,addr);
+        const auto=!fw&&(!addr||OUR_DOMAINS.includes(mailDomain(addr))||AUTO_SENDER.test(addr)||hdr||m.inferenceClassification==="other");
         if(auto||handled[key]){if(auto)filtered++;byId.set(key,{skip:true,boxes:[b.label]});continue}
-        const text=(m.subject||"")+" "+(m.bodyPreview||"");const guess=inboxGuess(addr);
-        byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],subject:m.subject||"(no subject)",preview:String(m.bodyPreview||"").slice(0,220),fromName:from.name||"",from:addr,at:Date.parse(m.receivedDateTime)||0,
-          webLink:m.webLink||"",guess,likely:(INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text)})}}
+        const text=(m.subject||"")+" "+(m.bodyPreview||"");const who=fw?fw.addr:addr;const guess=inboxGuess(who);
+        byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],subject:m.subject||"(no subject)",preview:String(m.bodyPreview||"").slice(0,220),fromName:fw?fw.name:(from.name||""),from:who,fwdBy:fw?fw.by:"",at:Date.parse(m.receivedDateTime)||0,
+          webLink:m.webLink||"",guess,likely:!!fw||((INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text))})}}
     catch(e){if(e.code==="consent"){INBOX.needsConsent=true;INBOX.state="idle";INBOX.errors=[];render();return}
       INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
   const all=[...byId.values()].filter(x=>!x.skip).sort((a,b)=>b.at-a.at);
@@ -3193,7 +3199,7 @@ async function inboxMark(key,action,ref){const by=S.myTech||(account&&account.na
 function inboxRow(m){if(m.vm)return vmRow(m);return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
     <div><b>${esc(m.fromName||m.from)}</b> <span class="note">${esc(m.from)}</span>${m.guess?` · <a href="#cust-${encodeURIComponent(m.guess.name)}">${esc(m.guess.name)}</a> <span class="jstat approved">${m.guess.how==="email"?"Existing customer":"Same company domain"}</span>`:` <span class="jstat info">Not a known customer</span>`}</div>
     <div><b>${esc(m.subject)}</b></div><div class="note">${esc(m.preview)}</div>
-    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}</div></div></div>
+    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}${m.fwdBy?` · forwarded by ${esc(m.fwdBy)}`:""}</div></div></div>
     <div class="row" style="margin-top:6px"><button class="btn small primary" data-act="ib-start" data-k="${esc(m.key)}">Enter as new inquiry</button><button class="btn small" data-act="ib-skip" data-k="${esc(m.key)}">Not an inquiry</button>${m.webLink?`<a class="btn small" href="${esc(m.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div></div>`}
 function inboxPanel(){const I=INBOX;
   return `<div class="panel"><div class="hd"><h2>New inquiries ${I.items.length?`<span class="count">${I.items.length}</span>`:""}</h2><div class="row">${I.state==="ready"&&I.items.length+I.other.length>1?`<button class="btn small" data-act="ib-all" title="Clears the list: use after you've looked through it">Mark all as reviewed</button>`:""}<button class="btn small" data-act="ib-check" ${I.state==="loading"?"disabled":""}>${I.state==="loading"?"Checking…":"Check for new inquiries"}</button><button class="btn primary small" data-act="inq-start">Enter new inquiry</button></div></div><div class="bd stack" style="gap:8px">
