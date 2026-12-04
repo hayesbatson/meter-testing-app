@@ -134,7 +134,7 @@ textarea{resize:vertical;min-height:64px}
 .photos img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;border:1px solid var(--line);display:block}
 .photos button{position:absolute;top:4px;right:4px}
 .jstat{display:inline-block;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:700;white-space:nowrap;background:var(--surface-2);color:var(--muted)}
-.jstat.warn{background:var(--warn-bg);color:var(--warn)}.jstat.info{background:var(--info-bg);color:var(--info)}.jstat.ok{background:var(--accent-soft);color:var(--ink)}.jstat.done{background:var(--line);color:var(--ink)}
+.jstat.warn{background:var(--warn-bg);color:var(--warn)}.jstat.bad{background:#fde8e8;color:#a40000}.jstat.info{background:var(--info-bg);color:var(--info)}.jstat.ok{background:var(--accent-soft);color:var(--ink)}.jstat.done{background:var(--line);color:var(--ink)}
 .sortbtn{font:inherit;font-size:inherit;letter-spacing:inherit;text-transform:inherit;font-weight:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 .sortbtn.on{color:var(--ink)}
 .jstat.approved{background:var(--pass-bg);color:var(--pass);box-shadow:inset 0 0 0 1.5px var(--pass)}
@@ -1430,7 +1430,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.29.0";
+const APP_VERSION="1.30.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2385,7 +2385,7 @@ function viewReq(id){
       <div class="row"><button class="btn ${r.sentAt?"":"primary"}" data-act="req-mail-open">${r.sentAt?"Email the link again":"Email the link"}</button>${expired?`<button class="btn" data-act="req-extend">Extend ${REQ_DAYS} days</button>`:`<button class="btn small" data-act="req-extend">Extend ${REQ_DAYS} days</button>`}${r.status==="sent"&&r.sentAt?`<button class="btn ${reqNeedsRemind(r)?"primary":"small"}" data-act="req-remind-open">Send a reminder</button>`:""}<button class="btn small" data-act="req-cancel">Cancel</button></div>
       ${(r.reminders||[]).length?`<div class="note">Reminder${r.reminders.length>1?"s":""} sent: ${r.reminders.map(x=>`${fmtDay(x.at)}${x.by?" by "+esc(x.by):""}`).join("; ")}.</div>`:""}
       ${reqNeedsRemind(r)?`<div class="callout warn">No reply in ${reqQuietDays(r)} days. Send a reminder, or call ${esc(r.contact||"the customer")}${r.phone?" at "+esc(r.phone):""}.</div>`:""}
-      ${r.sentAt?`<div class="note">Emailed to ${esc(r.sentTo||r.email)} on ${fmtDay(r.sentAt)} ${fmtTime(r.sentAt)}${r.sentBy?" by "+esc(r.sentBy):""}.</div>`:`<div class="note">Email it from shop@ here, or copy the link into your own Outlook email.</div>`}
+      ${r.sentAt?`<div class="note">Emailed to ${esc(r.sentTo||r.email)} on ${fmtDay(r.sentAt)} ${fmtTime(r.sentAt)}${r.sentBy?" by "+esc(r.sentBy):""}.</div>`:`<div class="note">Email it from ${esc(salesFrom().split("@")[0])}@ here, or copy the link into your own Outlook email.</div>`}
       ${reqApi()?"":`<div class="callout warn">Customers can't open the link until the online form service is connected (Settings → Customer forms).</div>`}
       ${reqMail?reqMailBox(r):""}
     </div></div>`:""}
@@ -2517,7 +2517,7 @@ async function reqApprove(r,btn){const A=reqAppr;if(!A||A.id!==r.id)return;const
 function reqMailBox(r){const m=reqMail;
   return `<div class="panel" style="border-color:var(--accent)"><div class="bd stack"><div class="grid g2"><label class="f">To<input id="rqm-to" data-rqm="to" value="${esc(m.to)}"></label><label class="f">Subject<input id="rqm-subject" data-rqm="subject" value="${esc(m.subject)}"></label></div>
     <label class="f">Message<textarea id="rqm-body" data-rqm="body" rows="9">${esc(m.body)}</textarea></label>
-    <div class="row"><button class="btn primary" data-act="req-mail-send">Send from ${esc(emailCfg("shopEmail"))}</button><button class="btn" data-act="req-mail-cancel">Cancel</button></div></div></div>`}
+    <div class="row"><button class="btn primary" data-act="req-mail-send">Send from ${esc(salesFrom())}</button><button class="btn" data-act="req-mail-cancel">Cancel</button></div></div></div>`}
 function reqMailDraft(r){const first=String(r.contact||"").trim().split(/\s+/)[0];const me=S.myTech||(account&&account.name)||"Mid America Meter";
   if(reqKind(r)==="setup")return {id:r.id,to:r.email||"",subject:"Set up your Mid America Meter account",
     body:`Hi ${first||"there"},\n\nThanks for contacting Mid America Meter. To get started, please set up your account with us at this link. It takes a few minutes: your billing contact, tax-exempt certificate if you have one, and, if you'd like, an application for net 30 terms:\n\n${reqLink(r)}\n\nThe link works until ${fmtDay(r.expires)}.\n\nThanks,\n${me}\nMid America Meter LLC\n763-478-8041`};
@@ -2591,7 +2591,7 @@ async function reqAction(act,a){
   if(act==="req-mail-cancel"){reqMail=null;render();return true}
   if(act==="req-mail-send"){const m=reqMail;const to=String(m.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return true}
     a.disabled=true;a.textContent="Sending…";
-    try{await Store.sendMail({from:emailCfg("shopEmail"),to,cc:[],subject:m.subject,body:m.body,attachments:[]});if(m.kind==="reminder"){const now=Date.now();await saveReq(r,{remindedAt:now,reminders:[...(r.reminders||[]),{at:now,by,to:to.join(", ")}]});reqMail=null;toast("Reminder emailed to "+to.join(", "))}
+    try{await Store.sendMail({from:salesFrom(),to,cc:[],subject:m.subject,body:m.body,attachments:[]});if(m.kind==="reminder"){const now=Date.now();await saveReq(r,{remindedAt:now,reminders:[...(r.reminders||[]),{at:now,by,to:to.join(", ")}]});reqMail=null;toast("Reminder emailed to "+to.join(", "))}
     else{await saveReq(r,{sentAt:Date.now(),sentTo:to.join(", "),sentBy:by});reqMail=null;toast("Link emailed to "+to.join(", "))}}
     catch(err){toast("Couldn't send: "+err.message);a.disabled=false;a.textContent="Send"}render();return true}
   if(act==="req-extend"){try{await saveReq(r,{expires:Date.now()+REQ_DAYS*864e5});toast(`The link now works until ${fmtDay(Date.now()+REQ_DAYS*864e5)}`)}catch(err){toast("Couldn't save: "+err.message)}render();return true}
@@ -2623,7 +2623,8 @@ const FOLLOW_DAYS_DEFAULT=3;
 const FOLLOW_TYPES=[["service","Service authorization not filled in",3],["setup","Customer setup not finished",2],["job","Testing/repair estimate not approved",3],["sale","Product estimate not approved",5]];
 const daysFor=t=>{const d=FOLLOW_TYPES.find(x=>x[0]===t);const v=num(((S.settings.followDaysBy||{})[t]));return Math.max(1,Math.round(v||(d?d[2]:FOLLOW_DAYS_DEFAULT)))};
 const followDays=()=>FOLLOW_DAYS_DEFAULT;
-const salesFrom=()=>String(S.settings.salesEmail||"").trim()||emailCfg("shopEmail");
+const SALES_EMAIL="sales@midamericameter.com";
+const salesFrom=()=>String(S.settings.salesEmail||"").trim()||SALES_EMAIL;
 const reqKind=r=>r&&r.kind==="setup"?"setup":r&&r.kind==="sale"?"sale":"service";
 const KIND_LABEL={service:"Service authorization",setup:"Customer setup",sale:"Product estimate"};
 const endOfToday=()=>{const d=new Date();d.setHours(23,59,59,999);return d.getTime()};
@@ -3132,11 +3133,11 @@ function salesDeskPanel(){return `<div class="panel"><div class="hd"><h2>Sales d
   <div class="note"><b>Days with no reply before a follow-up is due.</b> After each email or call the next follow-up defaults to the same number of days, and you can change the date.</div>
   <div class="grid g2">${FOLLOW_TYPES.map(([t,l])=>`<label class="f">${esc(l)}<input id="sd-days-${t}" value="${esc(daysFor(t))}" inputmode="numeric" style="max-width:120px"></label>`).join("")}</div>
   <div class="grid g2">
-  <label class="f">Send follow-up emails from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(emailCfg("shopEmail"))}"></label>
+  <label class="f">Send estimates, customer forms and follow-ups from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(SALES_EMAIL)}"></label>
   <label class="f">Added to each shipment <span class="note">covers pickup fees and later carrier adjustments; goes on the shipping line with the carrier charge</span><input id="sd-handling" value="${esc(S.settings.shipHandling===undefined||S.settings.shipHandling===""?"5":S.settings.shipHandling)}" inputmode="decimal" style="max-width:120px"></label>
   <label class="f">QuickBooks item for shipping<input id="sd-shipitem" value="${esc(S.settings.shipItem||"")}" placeholder="Shipping" style="max-width:240px"></label></div>
   ${inboxSettingsHtml()}
-  <div class="note">Follow-ups go out from this mailbox (blank = ${esc(emailCfg("shopEmail"))}). To use sales@, each person who sends needs "Send As" permission on that mailbox in Microsoft 365.</div></div></div>`}
+  <div class="note">Estimates, customer form links and follow-ups go out from this mailbox (blank = ${esc(SALES_EMAIL)}). Meter test results still go from ${esc(emailCfg("shopEmail"))}. Everyone who sends needs "Send As" permission on the mailbox in Microsoft 365.</div></div></div>`}
 
 /* ---------- New inquiries: check the shared mailboxes (and the signed-in person's own) for customer emails ----------
    Reads Inbox only (Junk is skipped), the last 14 days. Leaves out our own domains, automated senders, bulk mail
@@ -3313,8 +3314,8 @@ const isAdmin=()=>custApprover();
 
 /* ================= Orders: accepted product estimates for the shop to fill =================
    r.order = {status, log:[{status,at,by,note}], note} on an inquiry of kind "sale". Testing jobs stay on Jobs. */
-const ORDER_STEPS=["Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
-const ORDER_CLS={"Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
+const ORDER_STEPS=["Waiting on parts","Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
+const ORDER_CLS={"Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
 const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order):[];
 const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
@@ -3337,6 +3338,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
       ${o.note?`<div class="note">Note: ${esc(o.note)}</div>`:""}
+      ${o.status==="Waiting on parts"||o.eta?`<div class="row" style="gap:6px;align-items:center"><span class="note">Parts ETA</span><input type="date" id="ordeta-${r.id}" value="${esc(o.eta||"")}" style="width:auto" aria-label="Parts ETA"><button class="btn small" data-act="ord-eta" data-id="${r.id}">Save ETA</button>${o.eta?`<span class="jstat ${o.eta<today()&&o.status==="Waiting on parts"?"bad":"info"}">${o.eta<today()&&o.status==="Waiting on parts"?"Late: ":""}ETA ${esc(fmtDay(o.eta+"T12:00"))}</span>`:""}</div>`:""}
       <div class="note">${esc(o.status)}${last?` since ${fmtDay(last.at)} ${fmtTime(last.at)}${last.by?" ("+esc(last.by)+")":""}`:""}</div></div>
     <span class="jstat ${ORDER_CLS[o.status]||"info"}">${esc(o.status)}</span></div>
     <div class="row" style="margin-top:6px">${next?`<button class="btn small primary" data-act="ord-set" data-id="${r.id}" data-st="${esc(next)}">Mark ${esc(next.toLowerCase())}</button>`:""}
@@ -3346,7 +3348,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   const all=ordersAll().sort((a,b)=>((a.order.log||[])[0]||{}).at-((b.order.log||[])[0]||{}).at);
-  const open=ORDER_STEPS.slice(0,4).map(st=>[st,all.filter(r=>r.order.status===st)]);
+  const open=ORDER_STEPS.slice(0,5).map(st=>[st,all.filter(r=>r.order.status===st).sort((a,b)=>st==="Waiting on parts"?String(a.order.eta||"9999").localeCompare(String(b.order.eta||"9999")):0)]);
   const done=all.filter(r=>r.order.status==="Complete").reverse();
   return `<div class="stack"><div class="row spread"><h1>Orders</h1><span class="note">Product orders the customer accepted. Testing jobs are on the Jobs tab.</span></div>
     ${pickupPanelHtml()}
@@ -3365,6 +3367,7 @@ async function ordAction(act,a){
     if(sh.charge&&!(num(sh.charge)>=0)){toast("Enter the carrier charge as a number.");return true}
     if(num(sh.charge)>0&&(sh.handling===undefined||sh.handling===null||sh.handling===""))sh.handling=shipHandling();
     try{await saveReq(r,r.est?{est:{...r.est,ship:sh}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(`Shipping saved${num(sh.charge)>0?`: ${money(estShipAmt(sh))} goes on the invoice`:""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="ord-eta"){const v=String(($("#ordeta-"+r.id)||{}).value||"");try{await saveReq(r,{order:{...r.order,eta:v}});toast(v?`ETA ${fmtDay(v+"T12:00")} saved`:"ETA cleared")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-note"){const v=String(($("#ordnote-"+r.id)||{}).value||"").trim();try{await ordSet(r,null,v);toast("Note saved")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 /* ================= Shipping with FedEx and UPS (v1.27) =================
@@ -3415,9 +3418,12 @@ function shipAllToday(){const d=today();const out=[];const add=h=>{for(const s o
 /* labels arrive as PNG (FedEx) or GIF (UPS, sideways): one 4x6 PDF, a page per box */
 async function shipImg(l){const im=new Image();im.src=`data:${l.format==="gif"?"image/gif":"image/png"};base64,${l.data}`;await im.decode();
   const rot=im.width>im.height;const c=document.createElement("canvas");c.width=rot?im.height:im.width;c.height=rot?im.width:im.height;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
-  if(rot){g.translate(c.width,0);g.rotate(Math.PI/2)}g.drawImage(im,0,0);return {data:c.toDataURL("image/png"),w:c.width,h:c.height}}
+  if(rot){g.translate(c.width,0);g.rotate(Math.PI/2)}g.drawImage(im,0,0);
+  /* UPS's GIF is taller than 4x6 (a blank strip below the label): keep the 4x6 part so it prints full size */
+  if(c.height>c.width*1.55){const k=document.createElement("canvas");k.width=c.width;k.height=Math.round(c.width*1.5);const kg=k.getContext("2d");kg.fillStyle="#fff";kg.fillRect(0,0,k.width,k.height);kg.drawImage(c,0,0);return {data:k.toDataURL("image/png"),w:k.width,h:k.height}}
+  return {data:c.toDataURL("image/png"),w:c.width,h:c.height}}
 async function shipLabelPdf(labels){if(!window.jspdf)throw new Error("PDF tool didn't load. Reload the page.");const doc=new window.jspdf.jsPDF({unit:"in",format:[4,6]});
-  for(let i=0;i<labels.length;i++){if(i)doc.addPage([4,6]);const im=await shipImg(labels[i]);const r=Math.min(4/im.w,6/im.h);doc.addImage(im.data,"PNG",(4-im.w*r)/2,0,im.w*r,im.h*r)}
+  for(let i=0;i<labels.length;i++){if(i)doc.addPage([4,6]);const im=await shipImg(labels[i]);const r=Math.min(4/im.w,6/im.h);doc.addImage(im.data,"PNG",(4-im.w*r)/2,0,im.w*r,im.h*r,undefined,"FAST")}
   return doc.output("blob")}
 function shipListHtml(t){const list=t.holder.shipments||[];if(!list.length)return "";
   return `<div class="stack" style="gap:4px">${list.map((s,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
@@ -3507,10 +3513,10 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
   if(act==="shp-buy"){const r=SHP.rates&&SHP.rates[SHP.pick];if(!r||SHP.busy||SHP.stale)return true;SHP.busy="buy";render();
     try{const res=await shipCall("/ship/label",{carrier:r.carrier,service:r.service,to:SHP.to,packages:SHP.pkgs,ref:t.ref,date:today()});
       let blob=null,path="";try{blob=await shipLabelPdf(res.labels||[])}catch(e){toast("The label was made but couldn't be shown: "+e.message)}
-      if(blob){path=`labels/${today().slice(0,7)}/${r.carrier} ${safeName(res.tracking)}.pdf`;try{await Store.putFile(path,blob)}catch(e){path=""}}
+      if(blob){openPdf(blob,`Label ${res.tracking}.pdf`);path=`labels/${today().slice(0,7)}/${r.carrier} ${safeName(res.tracking)}.pdf`;try{await Store.putFile(path,blob)}catch(e){path=""}}
       const s={carrier:r.carrier,service:r.service,name:r.name,tracking:res.tracking,trackings:res.trackings||[],charge:String(num(res.charge)>0?res.charge:r.amount),pkgs:SHP.pkgs.length,weight:SHP.pkgs.reduce((x,p)=>x+(num(p.weight)||0),0),date:today(),at:Date.now(),by,label:path,...(res.test?{test:true}:{})};
       const fresh=shipTarget(t.kind,t.id);const h={...fresh.holder};h.shipments=[...(h.shipments||[]),s];h.ship=shipSummary(h,h.shipments);await fresh.save(h);
-      if(blob)openPdf(blob,`Label ${res.tracking}.pdf`);SHP=null;
+      SHP=null;
       toast(res.test?`Test label made (${res.tracking}): not billed and can't be shipped.`:`${r.name} label made: ${res.tracking}. ${money(estShipAmt(h.ship))} goes on the invoice.`)}
     catch(e){toast("Couldn't make the label: "+e.message);if(SHP)SHP.busy=""}render();return true}
   const i=+a.dataset.i;const s=(t.holder.shipments||[])[i];if(!s)return true;
@@ -3595,13 +3601,16 @@ async function poAction(act,a){const by=userBy();
       const p={id:r.id,docNumber:r.docNumber,vendorId:d.vendorId,vendor,total:r.total,lines:lines.map(l=>({itemId:l.itemId,name:l.name,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),drop:!!d.drop,shipTo:d.drop?d.shipTo:"",at:Date.now(),by};
       let note="";if(d.send){try{await qbCall(`/po/${encodeURIComponent(r.id)}/send`,{method:"POST",json:{email:String(d.email).trim()}});p.sentTo=String(d.email).trim();p.sentAt=Date.now()}catch(e){note=` It wasn't emailed (${e.message}); use Email it to the vendor.`}}
       const fresh=poTarget(t.kind,t.id);await fresh.save({...fresh.est,pos:[...(fresh.est.pos||[]),p]});POD=null;
+      if(t.kind==="sale"&&!p.drop){const rr=REQ.list.find(x=>String(x.id)===String(t.id));if(rr&&rr.order&&rr.order.status==="Ready to fill")await ordSet(rr,"Waiting on parts")}
       toast(`PO ${r.docNumber} to ${vendor} created in QuickBooks${p.sentTo?` and emailed to ${p.sentTo}`:""}.${note}`)}
     catch(e){toast("Couldn't create the PO: "+e.message);if(POD)POD.busy=false;if(POD)POD.arm=false}render();return true}
   const i=+a.dataset.i;const p=(t.est.pos||[])[i];if(!p)return true;
   if(act==="po-pdf"){try{const j=await qbCall(`/po/${encodeURIComponent(p.id)}/pdf`);const bin=atob(j.pdf);const u=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);openPdf(new Blob([u],{type:"application/pdf"}),`PO ${p.docNumber}.pdf`)}catch(e){toast("Couldn't get the PDF: "+e.message)}return true}
   if(act==="po-send"){const v=VEND.list.find(x=>x.id===p.vendorId);const to=vendEmail(v);if(!to){toast("The vendor has no email in QuickBooks. Add it there, or email the PDF.");if(VEND.state==="idle")vendLoad();return true}
     try{await qbCall(`/po/${encodeURIComponent(p.id)}/send`,{method:"POST",json:{email:to}});const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,sentTo:to,sentAt:Date.now()}:x);await t.save({...t.est,pos});toast(`PO ${p.docNumber} emailed to ${to}`)}catch(e){toast("Couldn't email it: "+e.message)}render();return true}
-  if(act==="po-recv"){const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,received:true,receivedAt:Date.now(),receivedBy:by}:x);try{await t.save({...t.est,pos});toast(p.drop?`PO ${p.docNumber}: vendor shipped it`:`PO ${p.docNumber} received`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="po-recv"){const pos=(t.est.pos||[]).map((x,j)=>j===i?{...x,received:true,receivedAt:Date.now(),receivedBy:by}:x);try{await t.save({...t.est,pos});let more="";
+      if(t.kind==="sale"&&!pos.some(x=>!x.received&&!x.drop)){const rr=REQ.list.find(x=>String(x.id)===String(t.id));if(rr&&rr.order&&rr.order.status==="Waiting on parts"){await ordSet(rr,"Ready to fill");more=". All parts are in: the order is Ready to fill"}}
+      toast((p.drop?`PO ${p.docNumber}: vendor shipped it`:`PO ${p.docNumber} received`)+more)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 /* ================= Reading the customer's PO (v1.29) =================
    The PO's first 2 pages go as pictures to the online service (/ai/po, Cloudflare Workers AI, nothing stored), which returns

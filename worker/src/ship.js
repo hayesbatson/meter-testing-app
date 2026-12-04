@@ -74,10 +74,10 @@ function cleanPkgs(p) {
   return list;
 }
 const fxAddr = a => ({ streetLines: [a.street1, a.street2].filter(Boolean), city: a.city, stateOrProvinceCode: a.state, postalCode: a.zip, countryCode: "US", ...(a.residential ? { residential: true } : {}) });
-const fxParty = a => ({ contact: { personName: a.attn || a.company || "Receiving", companyName: a.company || undefined, phoneNumber: a.phone || FROM.phone }, address: fxAddr(a) });
+const fxParty = a => ({ contact: { ...(a.attn || !a.company ? { personName: a.attn || "Receiving" } : {}), ...(a.company ? { companyName: a.company } : {}), phoneNumber: a.phone || FROM.phone }, address: fxAddr(a) });
 const fxPkg = (p, ref) => ({ weight: { units: "LB", value: p.weight }, ...(p.length && p.width && p.height ? { dimensions: { length: p.length, width: p.width, height: p.height, units: "IN" } } : {}), ...(ref ? { customerReferences: [{ customerReferenceType: "CUSTOMER_REFERENCE", value: s(ref, 30) }] } : {}) });
 const upsAddr = a => ({ AddressLine: [a.street1, a.street2].filter(Boolean), City: a.city, StateProvinceCode: a.state, PostalCode: a.zip, CountryCode: "US", ...(a.residential ? { ResidentialAddressIndicator: "" } : {}) });
-const upsParty = (a, extra) => ({ Name: a.company || a.attn || "Receiving", AttentionName: a.attn || a.company || "Receiving", Phone: { Number: a.phone || FROM.phone }, Address: upsAddr(a), ...(extra || {}) });
+const upsParty = (a, extra) => ({ Name: a.company || a.attn || "Receiving", ...(a.attn && a.attn !== a.company ? { AttentionName: a.attn } : {}), ...(a.phone ? { Phone: { Number: a.phone } } : {}), Address: upsAddr(a), ...(extra || {}) });
 const upsPkg = (p, ref, forShip) => ({ [forShip ? "Packaging" : "PackagingType"]: { Code: "02" },
   ...(p.length && p.width && p.height ? { Dimensions: { UnitOfMeasurement: { Code: "IN" }, Length: String(p.length), Width: String(p.width), Height: String(p.height) } } : {}),
   PackageWeight: { UnitOfMeasurement: { Code: "LBS" }, Weight: String(p.weight) }, ...(ref && forShip ? { ReferenceNumber: [{ Value: s(ref, 35) }] } : {}) });
