@@ -6,6 +6,7 @@
 import { handleQbo, verifyUser } from "./qbo.js";
 import { transcribe } from "./voicemail.js";
 import { handleShip } from "./ship.js";
+import { readPo } from "./poread.js";
 
 const LIST_NAME = "MTA Requests";
 const MAX_BODY = 200_000;      // bytes
@@ -40,6 +41,10 @@ export default {
     if (url.pathname === "/ai/transcribe") {
       try { return await transcribe(req, env, json, verifyUser); }
       catch (e) { return json({ error: "Couldn't transcribe the voicemail. Try again in a minute." }, 502); }
+    }
+    if (url.pathname === "/ai/po") {
+      try { return await readPo(req, env, json, verifyUser); }
+      catch (e) { console.error(JSON.stringify({ ai: "po-read-failed", message: e.message })); return json({ error: "Couldn't read the PO. Try again in a minute." }, 502); }
     }
     if (url.pathname.startsWith("/ship/")) {
       try { return await handleShip(req, env, url, json, verifyUser); }
