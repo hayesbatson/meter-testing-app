@@ -1180,6 +1180,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("po-")&&await poAction(act,a))return;
     if(act&&act.startsWith("pord-")&&await pordAction(act,a))return;
     if(act&&act.startsWith("sch-")&&schedAction(act,a))return;
+    if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
@@ -1435,7 +1436,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.31.0";
+const APP_VERSION="1.32.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1620,6 +1621,7 @@ async function loadAll(){
     if(c.key==="qbo")S.qbCfg={map:{},items:[],itemsAt:0,connected:false,...c};
     if(c.key==="inbox")S.inboxCfg={handled:{},...c};
     if(c.key==="voicemail")S.vmCfg={t:{},...c};
+    if(c.key==="services")S.svcCfg={list:[],...c};
     if(c.key==="settings")S.settings={...S.settings,...c,techLinks:c.techLinks||{}}});
   S.loadedO=S.loadedM=true;
   const linked=(S.settings.techLinks||{})[userName().toLowerCase()];
@@ -2758,7 +2760,7 @@ function deskReady(){const out=[];
     S.orders.forEach(o=>{const e=o.est;if(e&&e.status==="Accepted"&&!e.inv&&["Ready to ship","Complete"].includes(jobStatus(o)))out.push({go:"job-"+o.id,customer:o.client,text:`Job is ${jobStatus(o).toLowerCase()}: create the invoice for estimate ${e.num}`,ref:jobName(o),at:e.statusAt||Date.now()})});
     if(REQ.state==="ready")REQ.list.forEach(r=>{const e=r.est;if(reqKind(r)==="sale"&&e&&e.status==="Accepted"&&!e.inv&&r.order&&["Picked up","Complete"].includes(r.order.status))out.push({go:"sale-"+r.id,customer:r.customer,text:`Order ${r.order.status.toLowerCase()}: create the invoice for estimate ${e.num}`,ref:reqRef(r),at:e.statusAt||Date.now()})})}
   return out.sort((a,b)=>(a.at||0)-(b.at||0))}
-const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due<=end).length+deskReady().length};
+const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due<=end).length+deskReady().length+svcDue().length};
 function viewDesk(){
   if(REQ.state==="missing")return viewRequests();
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
@@ -2776,6 +2778,7 @@ function viewDesk(){
     ${(inboxAutoCheck(),inboxPanel())}
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
+    ${(()=>{const sd=svcDue();return sd.length?`<div class="panel"><div class="hd"><h2>Call to schedule <span class="count">${sd.length}</span></h2><span class="note">Scheduled and repeat services coming due</span></div><div class="bd stack" style="gap:8px">${sd.map(svcCallRow).join("")}</div></div>`:""})()}
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
       ${due.map(fuRow).join("")||'<span class="muted">No follow-ups due today.</span>'}</div></div>
     <div class="panel"><div class="hd"><h2>Coming up ${later.length?`(${later.length})`:""}</h2><span class="note">Not due yet, soonest first</span></div><div class="bd stack" style="gap:8px">${later.map(fuRow).join("")||'<span class="muted">Nothing else waiting on customers.</span>'}</div></div>
@@ -3721,6 +3724,54 @@ async function pordAction(act,a){const kind=a.dataset.kind,id=a.dataset.id;
     if(kind==="sale"){if(saleDraft){const own=poIsOwn(p.shipTo,saleDraft.customer);saleDraft.shipTo=txt;if(own===false||p.dropShipWords)saleDraft.delivery="drop";saleDraft.dirty=true}toast("Ship-to filled in. Save the estimate to keep it.")}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,shipTo:txt});toast("The return shipment will go to the PO's ship-to.")}render();return true}
   return false}
+/* ================= Recurring and scheduled services (v1.32) =================
+   Config "services": {list:[{id, customer, what, next:"YYYY-MM-DD", every (months; 0 = one time), lead (days to call ahead), field (bool), notes, active, history:[{date, jobId, skipped, at, by}]}]}.
+   The Sales desk shows "Call to schedule" from next - lead. "Create the job" makes a job Scheduled for the agreed date and moves next on by `every` months. */
+const SVC_LEAD_DEFAULT=14;let SVCED=null;
+const svcList=()=>((S.svcCfg||{}).list)||[];
+async function svcPut(list){S.svcCfg={...(S.svcCfg||{}),list};await putConfig("services",{list})}
+const addMonths=(d,n)=>{const x=new Date(d+"T12:00");const day=x.getDate();x.setMonth(x.getMonth()+n);if(x.getDate()<day)x.setDate(0);return x.toISOString().slice(0,10)};
+const svcCallFrom=s=>addDays(s.next,-(num(s.lead)??SVC_LEAD_DEFAULT));
+const svcDue=()=>svcList().filter(s=>s.active!==false&&s.next&&svcCallFrom(s)<=today()).sort((a,b)=>a.next.localeCompare(b.next));
+const svcEvery=s=>!num(s.every)?"one time":num(s.every)===12?"every year":`every ${num(s.every)} months`;
+function svcPanel(name){const list=svcList().filter(s=>ckey(s.customer)===ckey(name));const ed=SVCED&&ckey(SVCED.customer)===ckey(name)?SVCED:null;
+  return `<div class="panel"><div class="hd"><h2>Scheduled services ${list.length?`<span class="count">${list.length}</span>`:""}</h2>${ed?"":`<button class="btn small" data-act="svc-new" data-c="${esc(name)}">Add a scheduled service</button>`}</div><div class="bd stack" style="gap:6px">
+    ${ed?svcForm(ed):""}
+    ${list.map(s=>`<div class="row spread" style="align-items:flex-start"><div><b>${esc(s.what)}</b> · next <b>${esc(fmtDay(s.next+"T12:00"))}</b> · ${esc(svcEvery(s))}${s.field?" · field job":""} · call ${esc(num(s.lead)??SVC_LEAD_DEFAULT)} days ahead${s.active===false?' <span class="jstat done">Ended</span>':""}
+        ${s.notes?`<div class="note">${esc(s.notes)}</div>`:""}${(s.history||[]).length?`<div class="note">Past: ${(s.history||[]).slice(-4).map(h=>h.jobId?`<a href="#job-${esc(h.jobId)}">${esc(fmtDay(h.date+"T12:00"))}</a>`:`${esc(fmtDay(h.date+"T12:00"))} skipped`).join(", ")}</div>`:""}</div>
+      <div class="row"><button class="btn small" data-act="svc-edit" data-id="${esc(s.id)}">Edit</button></div></div>`).join("")||(ed?"":'<span class="muted">None. Use this for field testing or other work that repeats (every 6 months, every year) or is booked ahead.</span>')}</div></div>`}
+function svcForm(d){return `<div class="stack" style="gap:6px;border:1px solid var(--line);border-radius:8px;padding:8px">
+    <div class="grid g3"><label class="f">What<input id="svc-what" data-svc="what" value="${esc(d.what||"")}" list="dl-svcwhat" placeholder="Field testing"><datalist id="dl-svcwhat"><option value="Field testing"><option value="Shop testing"><option value="Calibration"></datalist></label>
+      <label class="f">Next due<input type="date" id="svc-next" data-svc="next" value="${esc(d.next||"")}"></label>
+      <label class="f">Repeats<select id="svc-every" data-svc="every">${[[0,"One time"],[3,"Every 3 months"],[6,"Every 6 months"],[12,"Every year"],[24,"Every 2 years"]].map(([v,t])=>`<option value="${v}" ${num(d.every)===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Call to schedule (days ahead)<input id="svc-lead" data-svc="lead" value="${esc(d.lead??SVC_LEAD_DEFAULT)}" class="num" inputmode="numeric"></label>
+      <label class="toggle" style="align-self:end"><input type="checkbox" id="svc-field" data-svc="field" ${d.field?"checked":""}> Field job (on site)</label>
+      ${d.id?`<label class="toggle" style="align-self:end"><input type="checkbox" id="svc-active" data-svc="active" ${d.active!==false?"checked":""}> Active</label>`:""}</div>
+    <label class="f">Notes <span class="note">who to call, how many meters, the estimate it's based on</span><textarea id="svc-notes" data-svc="notes" rows="2">${esc(d.notes||"")}</textarea></label>
+    <div class="row"><button class="btn primary small" data-act="svc-save">Save</button><button class="btn small" data-act="svc-cancel">Cancel</button>${d.id?`<button class="btn small danger" data-act="svc-del">${d.arm?"Click again to delete":"Delete"}</button>`:""}</div></div>`}
+document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-svc]");if(!el||!SVCED)return;SVCED[el.dataset.svc]=el.type==="checkbox"?el.checked:el.value});
+function svcCallRow(s){const c=qboFor(s.customer)||{};const late=s.next<today();
+  return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(s.customer)}">${esc(s.customer)}</a></b> · ${esc(s.what)} due <b>${esc(fmtDay(s.next+"T12:00"))}</b>${late?' <span class="jstat bad">Past due</span>':""} · ${esc(svcEvery(s))}</div>
+      <div class="note">${[c.contact,c.phone&&formatPhone(c.phone),(c.emails||[])[0]].filter(Boolean).map(esc).join(" · ")}</div>${s.notes?`<div class="note">${esc(s.notes)}</div>`:""}</div></div>
+    <div class="row" style="margin-top:6px;align-items:center"><span class="note">Booked for</span><input type="date" id="svcd-${esc(s.id)}" value="${esc(s.next)}" style="width:auto" aria-label="Date booked with the customer">
+      <button class="btn small primary" data-act="svc-book" data-id="${esc(s.id)}">Create the ${s.field?"field ":""}job</button><button class="btn small" data-act="svc-skip" data-id="${esc(s.id)}">${SVCED&&SVCED.skip===s.id?"Click again to skip this one":"Skip this one"}</button></div></div>`}
+async function svcAction(act,a){const by=userBy();const list=svcList();
+  if(act==="svc-new"){SVCED={customer:a.dataset.c,what:"Field testing",next:"",every:6,lead:SVC_LEAD_DEFAULT,field:true,notes:""};render();return true}
+  if(act==="svc-edit"){const s=list.find(x=>x.id===a.dataset.id);if(s)SVCED=clone(s);render();return true}
+  if(act==="svc-cancel"){SVCED=null;render();return true}
+  if(act==="svc-del"){if(!SVCED.arm){SVCED.arm=true;render();return true}await svcPut(list.filter(x=>x.id!==SVCED.id));SVCED=null;toast("Scheduled service deleted");render();return true}
+  if(act==="svc-save"){const d=SVCED;if(!String(d.what||"").trim()||!d.next){toast("Enter what it is and when it's next due.");return true}
+    const s={id:d.id||uid("s"),customer:d.customer,what:String(d.what).trim(),next:d.next,every:num(d.every)||0,lead:num(d.lead)??SVC_LEAD_DEFAULT,field:!!d.field,notes:String(d.notes||"").trim(),active:d.active!==false,history:d.history||[],createdAt:d.createdAt||Date.now(),by:d.by||by};
+    try{await svcPut(d.id?list.map(x=>x.id===d.id?s:x):[...list,s]);SVCED=null;toast(`Saved. The Sales desk will remind you to call ${s.lead} days before ${fmtDay(s.next+"T12:00")}.`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  const s=list.find(x=>x.id===a.dataset.id);if(!s)return true;
+  const advance=h=>({...s,history:[...(s.history||[]),h],next:num(s.every)?addMonths(s.next,num(s.every)):s.next,active:num(s.every)?s.active!==false:false});
+  if(act==="svc-skip"){if(!SVCED||SVCED.skip!==s.id){SVCED={skip:s.id};render();setTimeout(()=>{if(SVCED&&SVCED.skip===s.id){SVCED=null;render()}},6000);return true}SVCED=null;
+    try{await svcPut(list.map(x=>x.id===s.id?advance({date:s.next,skipped:true,at:Date.now(),by}):x));toast(num(s.every)?`Skipped. Next due ${fmtDay(addMonths(s.next,num(s.every))+"T12:00")}.`:"Skipped.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="svc-book"){const date=String(($("#svcd-"+s.id)||{}).value||s.next);a.disabled=true;
+    try{const st=s.field?"Ready for service":"Not received";const o={client:s.customer,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],received:"",scheduled:date,svcId:s.id,disposition:"return",showPassFail:true,createdAt:Date.now(),...(s.field?{fieldJob:true}:{}),notes:s.notes?[{at:Date.now(),by,text:`${s.what}: ${s.notes}`}]:[]};
+      const id=await createRec("orders",o);await svcPut(svcList().map(x=>x.id===s.id?advance({date,jobId:id,at:Date.now(),by}):x));
+      toast(`Job created for ${fmtDay(date+"T12:00")}.${num(s.every)?` Next due ${fmtDay(addMonths(s.next,num(s.every))+"T12:00")}.`:""}`);go("job-"+id)}catch(e){toast("Couldn't create the job: "+e.message);a.disabled=false}return true}
+  return false}
 /* ================= Search everything (v1.31) ================= */
 document.addEventListener("keydown",e=>{if(e.target&&e.target.id==="gsearch"&&e.key==="Enter"){const q=e.target.value.trim();if(q)go("find-"+q)}});
 function viewFind(raw){const q=String(raw||"").trim().toLowerCase();if(!q)return `<div class="empty">Type in the search box and press Enter.</div>`;
@@ -3997,6 +4048,7 @@ function viewCustomer(name){
   return `<div class="stack"><div><div class="crumb"><a href="#customers">Customers</a></div>
     <div class="row spread"><h1>${esc(name)}</h1><button class="btn" data-act="ab-new" data-c="${esc(name)}">Add address</button></div></div>
     ${custHub(name)}
+    ${svcPanel(name)}
     <h2 style="margin:8px 0 0">Addresses</h2>
     ${editing_?addrForm(editing_):""}
     ${as.map(a=>`<div class="panel"><div class="bd row spread" style="align-items:flex-start">
