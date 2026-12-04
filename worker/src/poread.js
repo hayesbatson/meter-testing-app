@@ -15,7 +15,7 @@ const SCHEMA = { type: "object", properties: {
 const SYS = `You read purchase orders that customers send to Mid America Meter LLC (Maple Plain, MN), a water meter seller and testing shop.
 Extract the fields exactly as printed. The SHIP TO is where goods must be delivered; the BILL TO / invoice-to is who pays. Mid America Meter is the vendor/seller, never the ship-to or bill-to unless the PO really says so.
 Leave a field empty when it isn't on the PO. Don't guess. US state as 2 letters.
-Answer only with one JSON object with these keys: poNumber, poDate, buyer, buyerCompany, vendorName, shipTo {name, attn, street1, street2, city, state, zip}, billTo {same keys}, shipInstructions, dropShipWords (true/false: the PO says drop ship, ship direct, or deliver to a jobsite or end customer), items [{qty, partNumber, description, unitPrice}], total.`;
+Answer only with one JSON object with these keys: poNumber, poDate, buyer, buyerCompany, vendorName, shipTo {name, attn, street1, street2, city, state, zip}, billTo {same keys}, shipInstructions, dropShipWords (true/false: the PO says drop ship, ship direct, or deliver to a jobsite or end customer), items [{qty, partNumber, description, unitPrice}], total, releases [{date (YYYY-MM-DD), qty, partNumber, description}] (only when the PO lists separate delivery/ship/release dates for parts of the order; one entry per date and item; otherwise an empty list).`;
 
 export async function readPo(req, env, json, verifyUser) {
   if (req.method !== "POST") return json({ error: "Not allowed" }, 405);

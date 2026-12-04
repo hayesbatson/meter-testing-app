@@ -274,6 +274,7 @@ tr.dragging .draghandle{cursor:grabbing}
 <header class="top"><div class="wrap">
   <div class="brand">Mid America Meter <small>Meter Testing App</small></div>
   <nav class="tabs" id="nav"></nav>
+  <input id="gsearch" type="search" placeholder="Search everything" aria-label="Search everything: customers, orders, estimates, jobs, meters" style="width:200px" hidden>
   <div class="mode" id="mode">Connecting…</div>
 </div></header>
 <main class="wrap" id="app"><div class="empty">Loading jobs…</div></main>
@@ -424,7 +425,7 @@ const rangeTxt=lim=>lim?`${lim[0].toFixed(1)}–${lim[1].toFixed(1)}%`:"no limit
 /* ---------- routing ---------- */
 function route(){
   const h=decodeURIComponent(location.hash.slice(1));
-  for(const p of ["job","meter","report","hist","email","cust","req","sale"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
+  for(const p of ["job","meter","report","hist","email","cust","req","sale","find"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
   if(h.startsWith("order-"))return{v:"job",id:h.slice(6)};
   if(h==="qbo"||h.startsWith("qbo-"))return{v:"qbo",id:h.slice(4)};
   if(h.startsWith("fphoto-"))return{v:"fphoto",id:h.slice(7)};
@@ -449,7 +450,7 @@ function render(){
   $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Orders"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["setup","Settings"]]:[])]
     .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
-  $("#nav").hidden=mode!=="ready";
+  $("#nav").hidden=mode!=="ready";{const g=$("#gsearch");g.hidden=mode!=="ready";if(r.v==="find"&&document.activeElement!==g)g.value=r.id||"";}
   const app=$("#app");
   if(mode!=="ready"){app.innerHTML=viewGate();return}
   if(r.v!=="meter"&&editing){if(editing.isNew&&!editing.touched)S.newMeters.delete(editing.id);editing=null}
@@ -473,6 +474,7 @@ function render(){
   else if(r.v==="reqnew"){if(!inqDraft)inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"service",meters:[]};app.innerHTML=viewInq()}
   else if(r.v==="desk")app.innerHTML=viewDesk();
   else if(r.v==="orders")app.innerHTML=viewOrders();
+  else if(r.v==="find")app.innerHTML=viewFind(r.id||"");
   else if(r.v==="inq")app.innerHTML=viewInq();
   else if(r.v==="sale")app.innerHTML=viewSale(r.id);
   else if(r.v==="req")app.innerHTML=viewReq(r.id);
@@ -509,14 +511,14 @@ function viewJobs(){
       </tbody></table></div></div>`;
   }
   const jobs=sortJobs(allJobs.filter(o=>!q||[o.client,o.estimate,o.po,o.workOrder,o.contact].some(v=>String(v||"").toLowerCase().includes(q)))
-    .filter(o=>q||jobFilter==="all"||(jobFilter==="open"?jobStatus(o)!=="Complete":jobStatus(o)===jobFilter)));
+    .filter(o=>q||jobFilter==="all"||(jobFilter==="now"?jobStatus(o)!=="Complete"&&!(o.scheduled&&o.scheduled>ordWindowEnd()):jobFilter==="later"?jobStatus(o)!=="Complete"&&o.scheduled&&o.scheduled>ordWindowEnd():jobFilter==="open"?jobStatus(o)!=="Complete":jobStatus(o)===jobFilter)));
   const rows=jobs.map(o=>{
     const ms=metersOf(o.id);const res=ms.map(m=>meterResult(normalize(clone(m))));
     const p=res.filter(r=>r.overall==="pass").length,f=res.filter(r=>r.overall==="fail").length;
     const appr=ms.filter(m=>m.status==="approved").length;
     const wos=ms.map(m=>num(m.wo)).filter(n=>n!==null).sort((a,b)=>a-b);
     const nn=(o.notes||[]).length;const last=nn?[...o.notes].sort((a,b)=>b.at-a.at)[0]:null;
-    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b>${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
+    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b>${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`}).join("");
   return `<div class="stack">
@@ -525,7 +527,7 @@ function viewJobs(){
     ${meterHits}
     ${histHits(q)}
     <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${jobs.length})</span></h2>
-      <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,x])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
+      <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,x])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
     <div class="tablewrap"><table class="list"><thead><tr>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="11"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
   </div>`;
@@ -538,6 +540,7 @@ function jobFields(o,pre,data){
     <label class="f">Client PO #<input id="${pre}-po" ${data?'data-of="po"':""} value="${esc(o.po)}" placeholder="If the client sent one"></label>
     <label class="f">Approval<select id="${pre}-appr" ${data?'data-of="approval"':""}>${["",...Object.keys(APPROVAL)].map(k=>`<option value="${k}" ${a===k?"selected":""}>${k?APPROVAL[k]:"Choose…"}</option>`).join("")}</select></label>
     <label class="f">Received<input id="${pre}-rec" type="date" ${data?'data-of="received"':""} value="${esc(o.received)}"></label>
+    <label class="f">Scheduled for <span class="note">future or field work</span><input id="${pre}-sched" type="date" ${data?'data-of="scheduled"':""} value="${esc(o.scheduled||"")}"></label>
     <label class="f">After testing<select id="${pre}-disp" ${data?'data-of="disposition"':""}>${["return","scrap"].map(k=>`<option value="${k}" ${(o.disposition||"return")===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
     <label class="f">Pass/fail on client reports<select id="${pre}-pf" ${data?'data-of="showPassFail"':""}><option value="1" ${o.showPassFail!==false?"selected":""}>Show</option><option value="0" ${o.showPassFail===false?"selected":""}>Hide (client asked)</option></select></label>
     <label class="f">Test calculations on client reports<select id="${pre}-sm" ${data?'data-of="showMath"':""}><option value="0" ${!o.showMath?"selected":""}>Don't show</option><option value="1" ${o.showMath?"selected":""}>Show reads &amp; volumes (client asked)</option></select></label>`;
@@ -1176,6 +1179,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("shp-")&&await shipAction(act,a))return;
     if(act&&act.startsWith("po-")&&await poAction(act,a))return;
     if(act&&act.startsWith("pord-")&&await pordAction(act,a))return;
+    if(act&&act.startsWith("sch-")&&schedAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
@@ -1253,7 +1257,7 @@ document.addEventListener("click",async e=>{
         if(autoMatch(client,m)){client=m[0].name;toast("Using the QuickBooks name: "+client)}
         else if(m.length&&!a.dataset.anyway){$("#nj-hint").innerHTML=clientHint(client)+`<div class="row"><button class="btn small" data-act="create-job" ${a.dataset.meter?'data-meter="1"':""} data-anyway="1">Create with “${esc(client)}” anyway</button></div>`;toast("Check the client name first.");return}}
       const st=$("#nj-status").value;
-      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,showPassFail:$("#nj-pf").value==="1",showMath:$("#nj-sm").value==="1",createdAt:Date.now()};
+      const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,scheduled:($("#nj-sched")||{}).value||"",showPassFail:$("#nj-pf").value==="1",showMath:$("#nj-sm").value==="1",createdAt:Date.now()};
       if($("#nj-field")&&$("#nj-field").checked){if($("#nj-batch").checked){toast("Choose either Field job or Batch job, not both.");return}o.fieldJob=true}
       if($("#nj-batch")&&$("#nj-batch").checked){const bn=$("#nj-bname").value.trim();if(!bn){toast("Give the batch job a name, like Aqua Batch 4.");$("#nj-bname").focus();return}o.batch={name:bn,entered:0,pass:0,fail:0}}
       fillFromQbo(o,false);
@@ -1328,6 +1332,7 @@ document.addEventListener("input",e=>{
   if(e.target&&e.target.id==="fp-q"){fpState.q=e.target.value;render();return}
   const t=e.target;
   if(t.id==="jsearch"){jobSearch=t.value;render();return}
+  if(t.id==="osearch"){ordQ=t.value;render();return}
   if(t.id==="desk-search"){deskSearch=t.value;render();return}
   if(t.dataset&&t.dataset.ordst){const r=REQ.list.find(x=>String(x.id)===t.dataset.ordst);if(r&&r.order&&r.order.status!==t.value)ordSet(r,t.value).then(()=>{toast(`${r.customer}: ${t.value}`);render()}).catch(e=>toast("Couldn't save: "+e.message));return}
   if(t.dataset&&t.dataset.fu&&fuBox){fuBox[t.dataset.fu]=t.type==="checkbox"?t.checked:t.value;return}
@@ -1430,7 +1435,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.30.2";
+const APP_VERSION="1.31.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1807,7 +1812,7 @@ const JOB_STATUSES=["Not received","Needs evaluation","Products on order","Waiti
 const JS_TONE={"Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
 const jobStatus=o=>JOB_STATUSES.includes(o&&o.status)?o.status:"Not received";
 const jsChip=o=>{const s=jobStatus(o);return `<span class="jstat ${JS_TONE[s]}">${esc(s)}</span>`};
-let jobSort={key:"status",dir:1},jobFilter="open";
+let jobSort={key:"status",dir:1},jobFilter="now";
 function sortJobs(list){
   const k=jobSort.key,d=jobSort.dir;const minWo=o=>Math.min(...metersOf(o.id).map(m=>num(m.wo)??Infinity));
   const val=o=>k==="status"?JOB_STATUSES.indexOf(jobStatus(o)):k==="client"?String(o.client||"").toLowerCase():k==="received"?(o.received||""):k==="estimate"?String(o.estimate||""):k==="wo"?minWo(o):k==="meters"?metersOf(o.id).length:0;
@@ -2851,7 +2856,7 @@ async function inqAction(act,a){
 function viewSale(id){
   if(id!=="new"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("estimate"):viewDesk();
     if(!saleDraft||saleDraft.id!==r.id){const e=r.est;saleDraft={id:r.id,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,lines:clone((e&&e.lines)||r.lines||[]),memo:(e&&e.note)||r.memo||"",po:r.po||"",pending:[],
-      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship"};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
+      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
   const d=saleDraft;if(!d)return viewDesk();d.ship=d.ship||{};d.delivery=d.delivery||"ship";
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const e=rec&&rec.est;const q=rec&&rec.qbo;
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
@@ -2876,6 +2881,7 @@ function viewSale(id){
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
         <label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label></div>
       ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:estShipHtml(d,"sale",locked)}
+      ${rec&&rec.parentId?`<div class="callout info">Shipment ${esc(rec.release.n)} of ${esc(rec.release.of)} of <a href="#sale-${esc(rec.parentId)}">the scheduled order</a>, ships ${esc(fmtDay((rec.order&&rec.order.due||"")+"T12:00"))}.</div>`:schedHtml(d,locked||!!(rec&&rec.order))}
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
       <label class="f">Note printed on the estimate <span class="note">optional</span><textarea id="sale-memo" data-sale="memo" rows="2" ${dis}>${esc(d.memo)}</textarea></label>
       ${rec&&rec.order?`<div class="callout info">Order: <b>${esc(rec.order.status)}</b>. <a href="#orders">Open Orders</a></div>`:""}
@@ -2889,7 +2895,7 @@ async function saleAttachPending(rec){const d=saleDraft;const pend=(d&&d.pending
   d.pending=[];await saveReq(rec,{files});return bad}
 async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=userBy();
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));if(!rec)return false;
-  if(act==="sale-won"){a.disabled=true;try{const notes=await ordCreateFromSale(rec);toast(`Accepted and sent to Orders (Ready to fill); the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="sale-won"){a.disabled=true;if(saleDraft&&saleDraft.dirty){toast("Save the estimate first.");a.disabled=false;return true}try{const notes=await ordCreateFromSale(rec);const ns=((rec.est&&rec.est.schedule)||[]).length;toast(`Accepted and sent to Orders${ns>=2?` as ${ns} scheduled shipments`:" (Ready to fill)"}; the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="sale-lost"){let note="";if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Rejected"}});EST.map.set(String(e.id),e)}catch(e){note=" (couldn't mark it Declined in QuickBooks: "+e.message+")"}}
     const ch={status:"lost",closedAt:Date.now(),closedBy:by};if(rec.est)ch.est={...rec.est,status:"Declined",statusAt:Date.now(),statusBy:by};
     try{await saveReq(rec,ch);toast("Marked not going ahead"+note)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
@@ -2998,12 +3004,12 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
       const n={...S.orders.get(o.id),est};if(!String(n.estimate||"").trim())n.estimate=no;await put("orders",o.id,n);jobEst=null;toast(`Estimate ${no} ${prev?"saved":"created"}`)}
     else{const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const prev=rec&&rec.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
+      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
       else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
       const bad=await saleAttachPending(saved);
-      toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
+      d.dirty=false;toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
   }catch(e){toast("Couldn't save: "+e.message)}finally{a.disabled=false;a.textContent=label}render()}
 
 /* PDF: the estimate, or a packing slip (no prices) */
@@ -3320,8 +3326,8 @@ const isAdmin=()=>custApprover();
 
 /* ================= Orders: accepted product estimates for the shop to fill =================
    r.order = {status, log:[{status,at,by,note}], note} on an inquiry of kind "sale". Testing jobs stay on Jobs. */
-const ORDER_STEPS=["Waiting on parts","Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
-const ORDER_CLS={"Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
+const ORDER_STEPS=["Scheduled","Waiting on parts","Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
+const ORDER_CLS={"Scheduled":"info","Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
 const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order):[];
 const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
@@ -3339,11 +3345,12 @@ function ordShipBox(r){const e=r.est;const sh=(e?e.ship:r.ship)||{};const dv=(e&
     ${shipListHtml(t)}${open?shipPanelHtml(t):""}`}
 function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const next=ORDER_STEPS[i+1];const q=r.qbo||{};const last=(o.log||[])[o.log.length-1];const e=r.est;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
-      <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
+      <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${r.release?` · <span class="jstat info">Shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
       ${o.note?`<div class="note">Note: ${esc(o.note)}</div>`:""}
+      ${r.release||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date"><button class="btn small" data-act="ord-due" data-id="${r.id}">Change date</button>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
       ${o.status==="Waiting on parts"||o.eta?`<div class="row" style="gap:6px;align-items:center"><span class="note">Parts ETA</span><input type="date" id="ordeta-${r.id}" value="${esc(o.eta||"")}" style="width:auto" aria-label="Parts ETA"><button class="btn small" data-act="ord-eta" data-id="${r.id}">Save ETA</button>${o.eta?`<span class="jstat ${o.eta<today()&&o.status==="Waiting on parts"?"bad":"info"}">${o.eta<today()&&o.status==="Waiting on parts"?"Late: ":""}ETA ${esc(fmtDay(o.eta+"T12:00"))}</span>`:""}</div>`:""}
       <div class="note">${esc(o.status)}${last?` since ${fmtDay(last.at)} ${fmtTime(last.at)}${last.by?" ("+esc(last.by)+")":""}`:""}</div></div>
     <span class="jstat ${ORDER_CLS[o.status]||"info"}">${esc(o.status)}</span></div>
@@ -3351,21 +3358,53 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
       <select data-ordst="${r.id}" style="width:auto" aria-label="Order status">${ORDER_STEPS.map(s=>`<option ${s===o.status?"selected":""}>${esc(s)}</option>`).join("")}</select>
       <input id="ordnote-${r.id}" placeholder="Note or tracking #" value="${esc(o.note||"")}" style="width:220px"><button class="btn small" data-act="ord-note" data-id="${r.id}">Save note</button>
       ${q.id&&!e?`<a class="btn small" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>${e?poBlockHtml("sale",r.id):""}${ordShipBox(r)}</div>`}
+let ordTab="now",ordQ="";const ordOpen=new Set();
+function ordMatch(r,q){if(!q)return true;const e=r.est||{};const sh=e.ship||{};
+  return [r.customer,r.po,e.num,reqRef(r),sh.tracking,(r.order||{}).note,...(r.lines||[]).map(l=>l.name+" "+(l.desc||"")),...(e.shipments||[]).map(x=>x.tracking),...(e.pos||[]).map(p=>"PO "+p.docNumber+" "+p.vendor)].some(v=>String(v||"").toLowerCase().includes(q))}
+function ordParentRow(p){const ch=ordChildren(p);const open=ordOpen.has(String(p.id));const done=ch.filter(c=>["Picked up","Complete"].includes(c.order.status)).length;
+  const next=ch.find(c=>!["Picked up","Complete"].includes(c.order.status));const inv=ch.filter(c=>c.est&&c.est.inv).length;
+  return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px">
+      <div><b><a href="#cust-${encodeURIComponent(p.customer)}">${esc(p.customer)}</a></b> · <a href="#sale-${p.id}">${reqRef(p)}</a>${p.est?` · estimate ${esc(p.est.num)}`:""}${p.po?` · <b>PO ${esc(p.po)}</b>`:""} · ${ch.length} shipments</div>
+      <div class="note">${next?`Next: <b>${esc(fmtDay(next.order.due+"T12:00"))}</b>, ${esc((next.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}`:"All shipped"} · ${done} of ${ch.length} shipped · ${inv} invoiced</div></div>
+    <div class="row"><span class="jstat ${p.order.status==="Complete"?"done":"info"}">${p.order.status==="Complete"?"Complete":"Scheduled"}</span><button class="btn small" data-act="ord-exp" data-id="${p.id}">${open?"Hide shipments":"Show shipments"}</button></div></div>
+    ${open?`<div class="tablewrap" style="margin-top:6px"><table class="list"><thead><tr><th>#</th><th>Ship date</th><th>Items</th><th>Status</th><th>Shipping</th><th>Invoice</th></tr></thead><tbody>
+      ${ch.map(c=>{const ce=c.est||{};const ld=c.order.due||"";return `<tr><td><a href="#sale-${c.id}">${esc(c.release.n)}</a></td>
+        <td><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="orddue-${c.id}" value="${esc(ld)}" style="width:auto" aria-label="Ship date for shipment ${esc(c.release.n)}" ${["Picked up","Complete"].includes(c.order.status)?"disabled":""}>${["Picked up","Complete"].includes(c.order.status)?"":`<button class="btn small" data-act="ord-due" data-id="${c.id}">Save</button>`}</div></td>
+        <td>${esc((c.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}</td><td><span class="jstat ${ORDER_CLS[c.order.status]||"info"}">${esc(c.order.status)}</span></td>
+        <td>${ce.ship&&ce.ship.tracking?esc([ce.ship.carrier,ce.ship.tracking].filter(Boolean).join(" ")):'<span class="muted">—</span>'}</td><td>${ce.inv?`<a href="${qbInvUrl(ce.inv.id)}" target="_blank" rel="noopener">${esc(ce.inv.docNumber||"Invoiced")}</a>`:'<span class="muted">—</span>'}</td></tr>`}).join("")}</tbody></table></div>`:""}</div>`}
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
-  const all=ordersAll().sort((a,b)=>((a.order.log||[])[0]||{}).at-((b.order.log||[])[0]||{}).at);
-  const open=ORDER_STEPS.slice(0,5).map(st=>[st,all.filter(r=>r.order.status===st).sort((a,b)=>st==="Waiting on parts"?String(a.order.eta||"9999").localeCompare(String(b.order.eta||"9999")):0)]);
-  const done=all.filter(r=>r.order.status==="Complete").reverse();
-  return `<div class="stack"><div class="row spread"><h1>Orders</h1><span class="note">Product orders the customer accepted. Testing jobs are on the Jobs tab.</span></div>
-    ${pickupPanelHtml()}
-    ${shipJobsPanelHtml()}
-    ${open.map(([st,list])=>`<div class="panel"><div class="hd"><h2>${esc(st)} ${list.length?`<span class="count">${list.length}</span>`:""}</h2></div><div class="bd stack" style="gap:8px">${list.map(ordCard).join("")||'<span class="muted">None.</span>'}</div></div>`).join("")}
-    <div class="panel"><div class="hd"><h2>Complete (${done.length})</h2><button class="btn small" data-act="ord-done">${ordShowDone?"Hide":"Show"}</button></div>${ordShowDone?`<div class="bd stack" style="gap:8px">${done.map(ordCard).join("")||'<span class="muted">None.</span>'}</div>`:""}</div></div>`}
+  setTimeout(ordPromote,0);
+  const q=ordQ.trim().toLowerCase();const end=ordWindowEnd();
+  const all=ordersAll().sort((a,b)=>String((a.order.due||"")||"0").localeCompare(String(b.order.due||"0"))||((a.order.log||[])[0]||{}).at-((b.order.log||[])[0]||{}).at);
+  const parents=all.filter(r=>!r.parentId&&r.order.scheduled);const items=all.filter(r=>!(!r.parentId&&r.order.scheduled));
+  const isLater=r=>r.order.status==="Scheduled"||(r.order.due&&r.order.due>end&&!["Picked up","Complete"].includes(r.order.status));
+  const tab=q?"all":ordTab;
+  let list=items.filter(r=>ordMatch(r,q));
+  if(tab==="now")list=list.filter(r=>r.order.status!=="Complete"&&!isLater(r));
+  if(tab==="later")list=list.filter(r=>r.order.status!=="Complete"&&isLater(r));
+  if(tab==="done")list=list.filter(r=>r.order.status==="Complete").reverse();
+  const pl=parents.filter(p=>ordMatch(p,q)||ordChildren(p).some(c=>ordMatch(c,q))).filter(p=>tab==="done"?p.order.status==="Complete":tab==="all"?true:p.order.status!=="Complete");
+  const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)).length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)).length};
+  const tabs=[["now",`Now${cnt.now?` <span class="count">${cnt.now}</span>`:""}`],["later",`Later${cnt.later?` <span class="count">${cnt.later}</span>`:""}`],["all","All"],["done","Done"]];
+  let body="";
+  if(tab==="later"){const by=new Map();list.forEach(r=>{const m=(r.order.due||"").slice(0,7)||"No date";if(!by.has(m))by.set(m,[]);by.get(m).push(r)});
+    body=[...by.entries()].map(([m,l])=>`<div class="panel"><div class="hd"><h2>${m==="No date"?m:esc(new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}))} <span class="count">${l.length}</span></h2></div><div class="bd stack" style="gap:8px">${l.map(ordCard).join("")}</div></div>`).join("")||'<div class="empty">Nothing scheduled more than 2 weeks out.</div>'}
+  else if(tab==="done")body=`<div class="panel"><div class="hd"><h2>Complete <span class="count">${list.length}</span></h2></div><div class="bd stack" style="gap:8px">${list.slice(0,100).map(ordCard).join("")||'<span class="muted">None.</span>'}${list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""}</div></div>`;
+  else{const steps=tab==="all"?ORDER_STEPS:ORDER_STEPS.filter(s=>s!=="Scheduled"&&s!=="Complete");
+    body=steps.map(st=>[st,list.filter(r=>r.order.status===st)]).filter(([st,l])=>l.length||(tab==="now"&&["Waiting on parts","Ready to fill"].includes(st))).map(([st,l])=>`<div class="panel"><div class="hd"><h2>${esc(st)} ${l.length?`<span class="count">${l.length}</span>`:""}</h2></div><div class="bd stack" style="gap:8px">${(st==="Complete"?l.slice(-50).reverse():l).map(ordCard).join("")||'<span class="muted">None.</span>'}</div></div>`).join("")||(q?'<div class="empty">No orders match.</div>':"")}
+  return `<div class="stack"><div class="row spread"><h1>Orders</h1><div class="row"><input id="osearch" type="search" placeholder="Customer, PO, estimate, item or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
+    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching all orders":tab==="now"?"Overdue, due in the next 2 weeks, and in progress":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span></div>
+    ${tab==="now"&&!q?pickupPanelHtml():""}${tab==="now"&&!q?shipJobsPanelHtml():""}
+    ${pl.length?`<div class="panel"><div class="hd"><h2>Orders with scheduled shipments <span class="count">${pl.length}</span></h2></div><div class="bd stack" style="gap:8px">${pl.map(ordParentRow).join("")}</div></div>`:""}
+    ${body}</div>`}
 async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||userName();const o={...(r.order||{})};
   if(st)o.log=[...(o.log||[]),{status:st,at:Date.now(),by}];if(st)o.status=st;if(note!=null)o.note=note;
   await saveReq(r,{order:o});if(ordSeen)ordSeen.add(String(r.id))}
 async function ordAction(act,a){
   if(act==="ord-done"){ordShowDone=!ordShowDone;render();return true}
+  if(act==="ord-tab"){ordTab=a.dataset.tab;ordQ="";render();return true}
+  if(act==="ord-exp"){const k=String(a.dataset.id);ordOpen.has(k)?ordOpen.delete(k):ordOpen.add(k);render();return true}
   if(act==="ord-alert-close"){ordAlert=null;updateOrdAlert();if(a.tagName==="A")go("orders");return true}
   const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r)return true;
   if(act==="ord-set"){try{await ordSet(r,a.dataset.st);toast(`${r.customer}: ${a.dataset.st}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
@@ -3373,6 +3412,10 @@ async function ordAction(act,a){
     if(sh.charge&&!(num(sh.charge)>=0)){toast("Enter the carrier charge as a number.");return true}
     if(num(sh.charge)>0&&(sh.handling===undefined||sh.handling===null||sh.handling===""))sh.handling=shipHandling();
     try{await saveReq(r,r.est?{est:{...r.est,ship:sh}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(`Shipping saved${num(sh.charge)>0?`: ${money(estShipAmt(sh))} goes on the invoice`:""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="ord-due"){const v=String(($("#orddue-"+r.id)||{}).value||"");if(!v){toast("Pick the ship date.");return true}
+    try{const o={...r.order,due:v};if(o.status==="Scheduled"&&v<=ordWindowEnd()){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}
+      else if(o.status==="Ready to fill"&&r.parentId&&v>ordWindowEnd()){o.status="Scheduled";o.log=[...(o.log||[]),{status:"Scheduled",at:Date.now(),by:userBy()}]}
+      await saveReq(r,{order:o});toast(`Ship date changed to ${fmtDay(v+"T12:00")}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-eta"){const v=String(($("#ordeta-"+r.id)||{}).value||"");try{await saveReq(r,{order:{...r.order,eta:v}});toast(v?`ETA ${fmtDay(v+"T12:00")} saved`:"ETA cleared")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-note"){const v=String(($("#ordnote-"+r.id)||{}).value||"").trim();try{await ordSet(r,null,v);toast("Note saved")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
@@ -3650,6 +3693,7 @@ function poReadHtml(kind,id,r,canUse){if(!r||!r.po)return "";const p=r.po;const 
     ${lines.length?`<div>Ship to: ${esc(lines.join(", "))}</div>`:"<div>No ship-to address found.</div>"}
     <div>${drop?`<b>Looks like a drop ship</b>: ${own===false?"this isn't one of the customer's own addresses":"the PO says to ship direct"}.`:own===true?"Ships to the customer's own address.":"Couldn't compare the ship-to with the customer's addresses."}</div>
     ${p.shipInstructions?`<div>Instructions: ${esc(p.shipInstructions)}</div>`:""}
+    ${(p.releases||[]).length?`<div><b>Delivery schedule: ${p.releases.length} shipments</b>, ${esc(fmtDay(p.releases[0].date+"T12:00"))} to ${esc(fmtDay(p.releases[p.releases.length-1].date+"T12:00"))}${kind==="sale"?". Use <b>Fill from the PO</b> under Shipping schedule.":""}</div>`:""}
     ${items.length?`<div class="note">Items on the PO: ${items.map(i=>`${esc(i.qty==null?"":i.qty)} × ${esc([i.partNumber,i.description].filter(Boolean).join(" "))}${num(i.unitPrice)?` @ ${money(num(i.unitPrice))}`:""}`).join("; ")}</div>`:""}
     ${canUse?`<div class="row" style="margin-top:4px">${p.poNumber?`<button class="btn small" data-act="pord-usepo" data-kind="${kind}" data-id="${id}">Use PO # ${esc(p.poNumber)}</button>`:""}${lines.length?`<button class="btn small" data-act="pord-useship" data-kind="${kind}" data-id="${id}">${kind==="sale"?(drop?"Use this ship-to as a drop ship":"Use this ship-to"):"Ship the meters back here"}</button>`:""}</div>`:""}
     <div class="note">Read by AI: check it against the PO.</div></div>`}
@@ -3677,12 +3721,84 @@ async function pordAction(act,a){const kind=a.dataset.kind,id=a.dataset.id;
     if(kind==="sale"){if(saleDraft){const own=poIsOwn(p.shipTo,saleDraft.customer);saleDraft.shipTo=txt;if(own===false||p.dropShipWords)saleDraft.delivery="drop";saleDraft.dirty=true}toast("Ship-to filled in. Save the estimate to keep it.")}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,shipTo:txt});toast("The return shipment will go to the PO's ship-to.")}render();return true}
   return false}
+/* ================= Search everything (v1.31) ================= */
+document.addEventListener("keydown",e=>{if(e.target&&e.target.id==="gsearch"&&e.key==="Enter"){const q=e.target.value.trim();if(q)go("find-"+q)}});
+function viewFind(raw){const q=String(raw||"").trim().toLowerCase();if(!q)return `<div class="empty">Type in the search box and press Enter.</div>`;
+  const has=v=>String(v||"").toLowerCase().includes(q);const sec=(t,rows,head)=>rows.length?`<div class="panel"><div class="hd"><h2>${t} <span class="count">${rows.length}</span></h2></div><div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.slice(0,30).join("")}</tbody></table></div>${rows.length>30?`<div class="bd note">Showing 30 of ${rows.length}. Add more words to narrow it.</div>`:""}</div>`:"";
+  const names=new Set();if(QBO.state==="ready")QBO.list.forEach(c=>{if(has(c.name)||(c.emails||[]).some(has)||has(c.contact))names.add(c.name)});
+  if(ADDR.state==="ready")(ADDR.list||[]).forEach(a=>{if([a.customer,a.company,a.attn,a.street1,a.city].some(has))names.add(a.customer)});
+  const cust=[...names].filter(Boolean).sort().map(n=>`<tr class="click" data-go="cust-${esc(n)}"><td><b>${esc(n)}</b></td><td class="note">${esc(((qboFor(n)||{}).emails||[]).join(", "))}</td></tr>`);
+  const reqs=REQ.state==="ready"?REQ.list:[];
+  const sales=reqs.filter(r=>reqKind(r)==="sale"&&(ordMatch(r,q)||has(r.contact)||has(r.email))).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>{const e=r.est||{};const st=r.order?`Order: ${r.order.status}`:e.status?`Estimate: ${e.status}`:r.status||"";
+    return `<tr class="click" data-go="sale-${r.id}"><td><b>${esc(r.customer)}</b>${r.release?` <span class="note">shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}</td><td>${reqRef(r)}${e.num?` · est ${esc(e.num)}`:""}</td><td>${r.po?"PO "+esc(r.po):""}</td><td class="note">${esc((r.lines||[]).map(l=>l.name).join(", ").slice(0,80))}</td><td>${esc(st)}</td><td>${fmtDay(r.createdAt)}</td></tr>`});
+  const other=reqs.filter(r=>reqKind(r)!=="sale"&&[r.customer,r.contact,r.email,r.phone,r.po,reqRef(r)].some(has)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>`<tr class="click" data-go="req-${r.id}"><td><b>${esc(r.customer||r.contact||"")}</b></td><td>${reqRef(r)}</td><td>${esc(r.status||"")}</td><td>${fmtDay(r.createdAt)}</td></tr>`);
+  const jobs=[...S.orders.values()].filter(o=>[o.client,o.estimate,o.po,o.workOrder,o.contact,o.est&&o.est.num,o.batch&&o.batch.name].some(has)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b></td><td>${esc(jobName(o))}</td><td>${o.po?"PO "+esc(o.po):""}</td><td>${esc(jobStatus(o))}</td><td>${fmtDay(o.createdAt)}</td></tr>`);
+  const meters=[...S.meters.values()].filter(m=>has(m.serial)||has(m.wo)).slice(0,200).map(m=>{const o=S.orders.get(m.orderId);return `<tr class="click" data-go="meter-${m.id}"><td class="mono"><b>${esc(m.serial)}</b></td><td>WO ${esc(m.wo||"")}</td><td>${esc(o&&o.client)}</td><td>${fmtDate(m.testDate)}</td></tr>`});
+  const out=sec("Customers",cust,["Customer","Email"])+sec("Orders and estimates",sales,["Customer","Ref","PO","Items","Status","Created"])+sec("Testing jobs",jobs,["Client","Job","PO","Status","Created"])+sec("Meters",meters,["Serial","Work order","Client","Tested"])+sec("Service authorizations and setup links",other,["Customer","Ref","Status","Created"]);
+  return `<div class="stack"><h1>Search: “${esc(raw)}”</h1>${out||'<div class="empty">Nothing matches. Try part of a name, a PO, an estimate number or a serial number.</div>'}</div>`}
+/* ================= Scheduled shipments (v1.31) =================
+   A product estimate can carry a shipping schedule: est.schedule = [{date:"YYYY-MM-DD", qtys:[qty per estimate line]}].
+   On "Customer accepted", an estimate with 2+ scheduled shipments becomes a parent order (order.status "Scheduled") plus one child
+   record per shipment (kind sale, parentId, release {n, of}), each with its own estimate copy (num "1301-3", that shipment's
+   quantities), packing slip, label and invoice. A child's order.due is its ship date; it moves to Ready to fill 2 weeks ahead
+   (ORD_WINDOW_DAYS). The parent completes when every shipment is complete. */
+const ORD_WINDOW_DAYS=14;
+const addDays=(d,n)=>{const x=new Date((d||today())+"T12:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)};
+const ordWindowEnd=()=>addDays(today(),ORD_WINDOW_DAYS);
+const ordChildren=r=>REQ.list.filter(x=>x.parentId&&String(x.parentId)===String(r.id)).sort((a,b)=>((a.release||{}).n||0)-((b.release||{}).n||0));
+function schedHtml(d,locked){if(!d.schedule)d.schedule=[];const L=d.lines.filter(l=>l.name||l.itemId);const sc=d.schedule;
+  const tot=L.map((l,li)=>sc.reduce((a,r)=>a+(num((r.qtys||[])[li])||0),0));
+  const pr=d.poRead&&d.poRead.po&&(d.poRead.po.releases||[]).length;
+  return `<div class="panel" style="margin-top:6px"><div class="hd"><h2>Shipping schedule <span class="note" style="font-weight:400">optional</span></h2><div class="row">
+      ${!locked&&pr?`<button class="btn small" data-act="sch-from-po">Fill from the PO (${d.poRead.po.releases.length} shipments)</button>`:""}${!locked?`<button class="btn small" data-act="sch-add">Add a shipment</button>`:""}</div></div>
+    <div class="bd stack" style="gap:6px"><div class="note">For orders that ship in parts on set dates (like a year of releases on one PO). Each shipment gets its own packing slip, label and invoice, and shows on the Orders tab 2 weeks before its date.</div>
+    ${sc.length?`<div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Ship date</th>${L.map(l=>`<th class="num">${esc(String(l.name).slice(0,28))}</th>`).join("")}<th></th></tr></thead><tbody>
+      ${sc.map((r,i)=>`<tr><td>${i+1}</td><td><input type="date" id="sch-${i}-date" data-sch="${i}|date" value="${esc(r.date||"")}" style="width:auto" ${locked?"disabled":""}></td>
+        ${L.map((l,li)=>`<td class="num"><input id="sch-${i}-q-${li}" data-sch="${i}|q|${li}" value="${esc((r.qtys||[])[li]??"")}" class="num" inputmode="decimal" style="width:90px" ${locked?"disabled":""}></td>`).join("")}
+        <td>${locked?"":`<button class="btn small" data-act="sch-rm" data-i="${i}" aria-label="Remove shipment">✕</button>`}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="2" class="num"><b>Scheduled</b></td>${L.map((l,li)=>`<td class="num" id="sch-tot-${li}" style="${tot[li]!==num(l.qty)?"color:var(--fail);font-weight:700":""}">${tot[li].toLocaleString()} of ${num(l.qty)?.toLocaleString?.()??l.qty}</td>`).join("")}<td></td></tr></tfoot></table></div>`:""}
+    </div></div>`}
+function schedClean(d){const L=d.lines.filter(l=>l.name||l.itemId||String(l.price||"").trim());
+  return (d.schedule||[]).filter(r=>r.date&&(r.qtys||[]).some(q=>num(q)>0)).map(r=>({date:r.date,qtys:L.map((l,li)=>num((r.qtys||[])[li])||0)})).sort((a,b)=>a.date.localeCompare(b.date))}
+document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-sch]");if(!el||!saleDraft)return;const [i,f,li]=el.dataset.sch.split("|");const r=(saleDraft.schedule||[])[+i];if(!r)return;
+  if(f==="date")r.date=el.value;else{r.qtys=r.qtys||[];r.qtys[+li]=el.value;const L=saleDraft.lines.filter(l=>l.name||l.itemId);const t=saleDraft.schedule.reduce((a,x)=>a+(num((x.qtys||[])[+li])||0),0);const c=$("#sch-tot-"+li);if(c){c.textContent=`${t.toLocaleString()} of ${(num(L[+li]&&L[+li].qty)||0).toLocaleString()}`;c.style.color=t!==num(L[+li]&&L[+li].qty)?"var(--fail)":"";c.style.fontWeight=t!==num(L[+li]&&L[+li].qty)?"700":""}}
+  saleDraft.dirty=true});
+function schedAction(act,a){const d=saleDraft;if(!d)return false;d.schedule=d.schedule||[];const L=d.lines.filter(l=>l.name||l.itemId);
+  if(act==="sch-add"){const last=d.schedule[d.schedule.length-1];d.schedule.push({date:last&&last.date?addDays(last.date,30):"",qtys:last?[...(last.qtys||[])]:L.map(()=>"")});d.dirty=true;render();return true}
+  if(act==="sch-rm"){d.schedule.splice(+a.dataset.i,1);d.dirty=true;render();return true}
+  if(act==="sch-from-po"){const rel=(d.poRead&&d.poRead.po&&d.poRead.po.releases)||[];
+    d.schedule=rel.filter(r=>r.date).map(r=>{const q=L.map(()=>"");
+      /* match the release's item to an estimate line by part number or words; one line = all of it */
+      let li=L.length===1?0:L.findIndex(l=>{const t=(l.name+" "+(l.desc||"")).toLowerCase();return [r.partNumber,r.description].filter(Boolean).some(x=>String(x).toLowerCase().split(/\W+/).filter(w=>w.length>3).some(w=>t.includes(w)))});
+      if(li<0)li=0;q[li]=r.qty??"";return {date:r.date,qtys:q}});
+    d.dirty=true;toast(`${d.schedule.length} shipments filled in from the PO. Check them, then save the estimate.`);render();return true}
+  return false}
+/* accepting: split into one order per shipment */
+async function ordSplitSchedule(rec,by){const e=rec.est;const sc=(e&&e.schedule)||[];if(sc.length<2)return 0;const now=Date.now();
+  for(let i=0;i<sc.length;i++){const s=sc[i];const lines=e.lines.map((l,li)=>({...l,qty:s.qtys[li]||0})).filter(l=>num(l.qty)>0);
+    const due=s.date;const st=due<=ordWindowEnd()?"Ready to fill":"Scheduled";
+    const child={kind:"sale",status:"won",createdAt:now,createdByName:by,customer:rec.customer,contact:rec.contact,email:rec.email,phone:rec.phone,po:rec.po||"",files:rec.files||[],lines,memo:rec.memo||"",
+      parentId:String(rec.id),release:{n:i+1,of:sc.length},closedAt:now,closedBy:by,
+      est:{...e,num:`${e.num}-${i+1}`,lines,schedule:undefined,pos:[],ship:{},shipments:[],status:"Accepted",statusAt:now,statusBy:by,createdAt:now,by},
+      order:{status:st,due,log:[{status:st,at:now,by}],note:""}};
+    stamp(child);const id=await Store.create("requests",child);REQ.list.push({...child,id:String(id)})}
+  return sc.length}
+/* move scheduled shipments to Ready to fill when they're 2 weeks out; finish the parent when every shipment is done */
+let ordPromoting=false;
+async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromoting=true;let n=0;
+  try{const end=ordWindowEnd();
+    for(const r of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&x.parentId&&x.order.due&&x.order.due<=end)){try{await ordSet(r,"Ready to fill");n++}catch(e){}}
+    for(const p of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&!x.parentId)){const ch=ordChildren(p);if(ch.length&&ch.every(c=>c.order&&c.order.status==="Complete")){try{await ordSet(p,"Complete")}catch(e){}}}}
+  finally{ordPromoting=false}if(n)render()}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
 async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)||userName();const notes=[];
   if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Accepted"}});EST.map.set(String(e.id),e)}catch(e){notes.push("couldn't mark it Accepted in QuickBooks ("+e.message+")")}}
-  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:"Ready to fill",log:[{status:"Ready to fill",at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
+  const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const st0=nSched?"Scheduled":"Ready to fill";
+  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
+    if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,
+      body:`A new order ships in ${nSched} scheduled shipments. Each one shows on the Orders tab 2 weeks before its date.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}Estimate: ${fresh.est.num}\n\n${ch.map(c=>`  ${c.release.n}. ${fmtDay(c.order.due+"T12:00")}: ${(c.lines||[]).map(l=>`${l.qty} × ${l.name}`).join(", ")}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]});return notes}
     await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New order ready to fill: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""}`,
       body:`A new order is ready to fill.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}${(fresh.est&&fresh.est.num)||(fresh.qbo&&fresh.qbo.docNumber)?`Estimate: ${(fresh.est&&fresh.est.num)||fresh.qbo.docNumber}\n`:""}${fresh.est&&fresh.est.delivery&&fresh.est.delivery!=="ship"?`${DELIVERY[fresh.est.delivery]}\n`:""}${ordShipToFull(fresh)?`Ship to: ${ordShipToFull(fresh)}\n`:""}\nItems:\n${(fresh.lines||[]).map(l=>`  ${l.qty} × ${l.name}${l.desc&&l.desc!==l.name?` (${l.desc})`:""}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]})}
   catch(e){notes.push("the email to the shop didn't send ("+e.message+")")}
