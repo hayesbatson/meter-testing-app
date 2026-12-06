@@ -1443,7 +1443,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.33.3";
+const APP_VERSION="1.34.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3398,10 +3398,18 @@ function ordParentRow(p){const ch=ordChildren(p);const open=ordOpen.has(String(p
         <td>${esc((c.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}</td><td><span class="jstat ${ORDER_CLS[c.order.status]||"info"}">${esc(c.order.status)}</span></td>
         <td>${ce.ship&&ce.ship.tracking?esc([ce.ship.carrier,ce.ship.tracking].filter(Boolean).join(" ")):'<span class="muted">—</span>'}</td><td>${ce.inv?`<a href="${qbInvUrl(ce.inv.id)}" target="_blank" rel="noopener">${esc(ce.inv.docNumber||"Invoiced")}</a>`:isAdmin()&&["Picked up","Complete"].includes(c.order.status)?`<button class="btn small primary" data-act="est-invoice" data-pre="sale" data-id="${c.id}">Create the invoice</button>`:'<span class="muted">—</span>'}</td>
         <td><a class="btn small" href="#sale-${c.id}">Open</a></td></tr>`}).join("")}</tbody></table></div><div class="note" style="margin-top:4px">Each shipment comes onto the Orders tab as its own order 2 weeks before its date: enter the carrier, charge and tracking there, then create its invoice.</div>`:""}</div>`}
+/* Orders groups are collapsed by default (open ones are remembered on this computer); a search opens them all */
+const ordGrpOpen=new Set((()=>{try{return JSON.parse(localStorage.getItem("mam-ordgrp")||"[]")}catch(e){return []}})());
+let ordGrpForce=false;
+function ordGroup(key,title,n,body,note){const open=ordGrpForce||ordGrpOpen.has(key);
+  return `<div class="panel"><button type="button" class="hd" data-act="ord-grp" data-k="${esc(key)}" aria-expanded="${open}" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit;color:inherit">
+    <h2><span aria-hidden="true" style="display:inline-block;width:1em">${open?"▾":"▸"}</span>${esc(title)} (${n})</h2>${note?`<span class="note">${note}</span>`:""}</button>
+    ${open?`<div class="bd stack" style="gap:8px">${body}</div>`:""}</div>`}
+const ORD_NOTES={"Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"More than 2 weeks out","Complete":"Done and invoiced"};
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   setTimeout(ordPromote,0);
-  const q=ordQ.trim().toLowerCase();const end=ordWindowEnd();
+  const q=ordQ.trim().toLowerCase();const end=ordWindowEnd();ordGrpForce=!!q;
   const all=ordersAll().sort((a,b)=>String((a.order.due||"")||"0").localeCompare(String(b.order.due||"0"))||((a.order.log||[])[0]||{}).at-((b.order.log||[])[0]||{}).at);
   const parents=all.filter(r=>!r.parentId&&r.order.scheduled);const items=all.filter(r=>!(!r.parentId&&r.order.scheduled));
   const isLater=r=>r.order.status==="Scheduled"||(r.order.due&&r.order.due>end&&!["Picked up","Complete"].includes(r.order.status));
@@ -3412,17 +3420,23 @@ function viewOrders(){
   if(tab==="done")list=list.filter(r=>r.order.status==="Complete").reverse();
   const pl=parents.filter(p=>ordMatch(p,q)||ordChildren(p).some(c=>ordMatch(c,q))).filter(p=>tab==="done"?p.order.status==="Complete":tab==="all"?true:p.order.status!=="Complete");
   const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)).length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)).length};
-  const tabs=[["now",`Now${cnt.now?` <span class="count">${cnt.now}</span>`:""}`],["later",`Later${cnt.later?` <span class="count">${cnt.later}</span>`:""}`],["all","All"],["done","Done"]];
+  const tabs=[["now",`Now (${cnt.now})`],["later",`Later (${cnt.later})`],["all","All"],["done","Done"]];
+  const cards=l=>l.map(ordCard).join("")||'<span class="muted">None.</span>';
+  const future=pl.length?ordGroup("future","Future scheduled shipments",pl.length,pl.map(ordParentRow).join(""),"Orders that ship in parts on set dates"):"";
   let body="";
   if(tab==="later"){const by=new Map();list.forEach(r=>{const m=(r.order.due||"").slice(0,7)||"No date";if(!by.has(m))by.set(m,[]);by.get(m).push(r)});
-    body=[...by.entries()].map(([m,l])=>`<div class="panel"><div class="hd"><h2>${m==="No date"?m:esc(new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}))} <span class="count">${l.length}</span></h2></div><div class="bd stack" style="gap:8px">${l.map(ordCard).join("")}</div></div>`).join("")||'<div class="empty">Nothing scheduled more than 2 weeks out.</div>'}
-  else if(tab==="done")body=`<div class="panel"><div class="hd"><h2>Complete <span class="count">${list.length}</span></h2></div><div class="bd stack" style="gap:8px">${list.slice(0,100).map(ordCard).join("")||'<span class="muted">None.</span>'}${list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""}</div></div>`;
-  else{const steps=tab==="all"?ORDER_STEPS:ORDER_STEPS.filter(s=>s!=="Scheduled"&&s!=="Complete");
-    body=steps.map(st=>[st,list.filter(r=>r.order.status===st)]).filter(([st,l])=>l.length||(tab==="now"&&["Waiting on parts","Ready to fill"].includes(st))).map(([st,l])=>`<div class="panel"><div class="hd"><h2>${esc(st)} ${l.length?`<span class="count">${l.length}</span>`:""}</h2></div><div class="bd stack" style="gap:8px">${(st==="Complete"?l.slice(-50).reverse():l).map(ordCard).join("")||'<span class="muted">None.</span>'}</div></div>`).join("")||(q?'<div class="empty">No orders match.</div>':"")}
+    body=future+([...by.entries()].map(([m,l])=>ordGroup("m-"+m,m==="No date"?m:new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}),l.length,cards(l))).join("")||'<div class="empty">Nothing scheduled more than 2 weeks out.</div>')}
+  else if(tab==="done")body=ordGroup("done","Complete",list.length,cards(list.slice(0,100))+(list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""))+future;
+  else{/* closest to going out the door first */
+    const order=tab==="all"?["Awaiting pick up","Packed","Ready to fill","Waiting on parts","Picked up","Scheduled","Complete"]:["Awaiting pick up","Packed","Ready to fill","Waiting on parts"];
+    const grp=st=>{const l=list.filter(r=>r.order.status===st);return (l.length||tab==="now")?ordGroup("s-"+st,st,l.length,cards(st==="Complete"?l.slice(-50).reverse():l),ORD_NOTES[st]):""};
+    body=(tab==="now"&&!q?pickupPanelHtml():"")+order.map(grp).join("")+future
+      +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");return l.length?ordGroup("s-Picked up","Picked up",l.length,cards(l),ORD_NOTES["Picked up"]):""})():"")
+      +(tab==="now"&&!q?shipJobsPanelHtml():"");
+    if(q&&!list.length&&!pl.length)body='<div class="empty">No orders match.</div>'}
   return `<div class="stack"><div class="row spread"><h1>Orders</h1><div class="row"><input id="osearch" type="search" placeholder="Customer, PO, estimate, item or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
-    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching all orders":tab==="now"?"Overdue, due in the next 2 weeks, and in progress":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span></div>
-    ${tab==="now"&&!q?pickupPanelHtml():""}${tab==="now"&&!q?shipJobsPanelHtml():""}
-    ${pl.length?`<div class="panel"><div class="hd"><h2>Orders with scheduled shipments <span class="count">${pl.length}</span></h2></div><div class="bd stack" style="gap:8px">${pl.map(ordParentRow).join("")}</div></div>`:""}
+    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching all orders":tab==="now"?"Overdue, due in the next 2 weeks, and in progress":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
+      <button class="btn small" data-act="ord-grp-all" style="margin-left:auto">${ordGrpOpen.size?"Collapse all":"Expand all"}</button></div>
     ${body}</div>`}
 async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||userName();const o={...(r.order||{})};
   if(st)o.log=[...(o.log||[]),{status:st,at:Date.now(),by}];if(st)o.status=st;if(note!=null)o.note=note;
@@ -3430,6 +3444,8 @@ async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||use
 async function ordAction(act,a){
   if(act==="ord-done"){ordShowDone=!ordShowDone;render();return true}
   if(act==="ord-tab"){ordTab=a.dataset.tab;ordQ="";render();return true}
+  if(act==="ord-grp"){const k=a.dataset.k;ordGrpOpen.has(k)?ordGrpOpen.delete(k):ordGrpOpen.add(k);try{localStorage.setItem("mam-ordgrp",JSON.stringify([...ordGrpOpen]))}catch(e){}render();return true}
+  if(act==="ord-grp-all"){if(ordGrpOpen.size)ordGrpOpen.clear();else document.querySelectorAll('[data-act="ord-grp"]').forEach(b=>ordGrpOpen.add(b.dataset.k));try{localStorage.setItem("mam-ordgrp",JSON.stringify([...ordGrpOpen]))}catch(e){}render();return true}
   if(act==="ord-exp"){const k=String(a.dataset.id);ordOpen.has(k)?ordOpen.delete(k):ordOpen.add(k);render();return true}
   if(act==="ord-alert-close"){ordAlert=null;updateOrdAlert();if(a.tagName==="A")go("orders");return true}
   const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r)return true;
@@ -3541,11 +3557,11 @@ function shipJobPanel(o){if(!reqApi())return "";const t=shipTarget("job",o.id);c
 function shipJobsPanelHtml(){const d=today();
   const list=[...S.orders.values()].filter(o=>!o.batch&&(jobStatus(o)==="Ready to ship"||((o.est||o).shipments||[]).some(x=>x.date===d&&!x.voided)));
   if(!list.length)return "";
-  return `<div class="panel"><div class="hd"><h2>Jobs to ship back <span class="count">${list.length}</span></h2><span class="note">Testing jobs marked Ready to ship</span></div><div class="bd stack" style="gap:8px">${list.map(o=>{const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};
+  return ordGroup("jobsback","Jobs to ship back",list.length,`${list.map(o=>{const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};
     return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
       <div class="note">${metersOf(o.id).length} meter${metersOf(o.id).length===1?"":"s"}${ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div>${jsChip(o)}</div>
-      <div class="row" style="margin-top:6px">${open?"":shipOpenBtn("job",o.id)}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}</div>`}).join("")}</div></div>`}
+      <div class="row" style="margin-top:6px">${open?"":shipOpenBtn("job",o.id)}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}</div>`}).join("")}`,"Testing jobs marked Ready to ship")}
 /* today's pickups (Orders tab): book a driver once a day per carrier */
 async function pickLoad(){if(PICK.state!=="idle")return;PICK.state="loading";
   try{const {data}=await Store.getJson("ship/pickups.json");PICK.data=data||{};PICK.state="ready"}catch(e){if(e.status===404){PICK.data={};PICK.state="ready"}else{PICK.state="error";PICK.err=e.message}}render()}
@@ -3554,8 +3570,9 @@ function pickupPanelHtml(){if(!reqApi())return "";if(PICK.state==="idle"){setTim
   const row=c=>{const list=all.filter(s=>s.carrier===c);const b=day[c];const n=list.reduce((a,s)=>a+(s.pkgs||1),0);
     return `<div class="row" style="gap:8px"><b style="width:52px">${c}</b>${b?`<span class="jstat approved">Pickup booked</span> <span class="note">confirmation ${esc(b.confirmation||"")} · ${fmtTime(b.at)}${b.by?" by "+esc(b.by):""}${b.test?" · test system":""}</span>`
       :`<span class="note">${n?`${n} box${n>1?"es":""} labeled today`:"Nothing labeled today"}</span>${n?`<button class="btn small" data-act="shp-pickup" data-car="${c}" ${PICK.busy?"disabled":""}>${PICK.busy===c?"Booking…":`Book a ${c} pickup for today`}</button>`:""}`}</div>`};
-  return `<div class="panel"><div class="hd"><h2>Today's pickups</h2><span class="note">Packages ready <input id="pu-ready" data-shp="pu.ready" type="time" value="${esc(PICK.ready)}" style="width:auto"> · we close <input id="pu-close" data-shp="pu.close" type="time" value="${esc(PICK.close)}" style="width:auto"></span></div>
-    <div class="bd stack" style="gap:6px">${row("FedEx")}${row("UPS")}<span class="note">Book once a day, after the last label. The carrier bills any pickup fee; the ${money(shipHandling())} added to each Shipping line covers it.</span></div></div>`}
+  const nBox=all.filter(s=>s.carrier==="FedEx"||s.carrier==="UPS").reduce((a,s)=>a+(s.pkgs||1),0);
+  return ordGroup("pickups","Today's pickups",nBox,`<div class="row note">Packages ready <input id="pu-ready" data-shp="pu.ready" type="time" value="${esc(PICK.ready)}" style="width:auto"> · we close <input id="pu-close" data-shp="pu.close" type="time" value="${esc(PICK.close)}" style="width:auto"></div>
+    ${row("FedEx")}${row("UPS")}<span class="note">Book once a day, after the last label. The carrier bills any pickup fee; the ${money(shipHandling())} added to each Shipping line covers it.</span>`,`Book the FedEx or UPS driver for boxes labeled today${["FedEx","UPS"].some(c=>day[c])?` · ${["FedEx","UPS"].filter(c=>day[c]).join(" and ")} booked`:""}`)}
 document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-shp]");if(!el)return;const k=el.dataset.shp;const v=el.type==="checkbox"?el.checked:el.value;
   if(k.startsWith("pu.")){PICK[k.slice(3)]=v;return}if(!SHP)return;
   if(k.startsWith("to.")){SHP.to[k.slice(3)]=v;if(SHP.rates)SHP.stale=true}
