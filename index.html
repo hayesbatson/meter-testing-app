@@ -1452,7 +1452,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.40";
+const APP_VERSION="1.41";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3476,7 +3476,7 @@ const isAdmin=()=>custApprover();
    r.order = {status, log:[{status,at,by,note}], note} on an inquiry of kind "sale". Testing jobs stay on Jobs. */
 const ORDER_STEPS=["Scheduled","Waiting on parts","Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
 const ORDER_CLS={"Scheduled":"info","Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
-const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order):[];
+const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order&&!r.order.cancelled):[];
 const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
 function ordShipTo(r){const a=ADDR.state==="ready"?defaultAddr(r.customer):null;if(a)return addrLine(a);const c=qboFor(r.customer);return c&&c.ship?String(c.ship).replace(/\n/g,", "):""}
@@ -4157,6 +4157,34 @@ const sopsMapProg=v=>{v=String(v||"").toLowerCase();if(!v)return "";return JOB_S
 const sopsItem=k=>SOPS.data.items[k]||{notes:[]};
 async function sopsSave(k,fn){SOPS.data=await updateJson("salesops.json",j=>{j.items=j.items||{};const it={notes:[],...(j.items[k]||{})};fn(it);it.updatedAt=Date.now();j.items[k]=it;return j},{items:{},meetings:[]})}
 const daysSince=d=>d?Math.floor((Date.now()-(typeof d==="number"?d:Date.parse(String(d).length===10?d+"T12:00":d)))/864e5):null;
+/* v1.41: link the queues to Orders and jobs.
+   QuickBooks-only product estimates (no Service items) use the Orders steps as Progress; picking one, or marking the estimate Accepted, brings the
+   estimate into the app (sopsQeToSale) and creates the order. Testing estimates link to their job by QuickBooks id or by the estimate number typed on the job. */
+const SOPS_AFTER_OK=["Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Complete"];
+function sopsJobFor(e){const all=[...S.orders.values()].filter(o=>!o.batch);const byId=all.find(o=>o.qbo&&String(o.qbo.id)===String(e.id));if(byId)return byId;
+  const n=String(e.docNumber||"");if(!n)return null;const m=all.filter(o=>!o.est&&(String(o.estimate||"").match(/\d+/g)||[]).includes(n));
+  return m.find(o=>ckey(o.client)===ckey(e.customer))||(m.length===1?m[0]:null)}
+function sopsQeProduct(e){const ship=shipItemName().toLowerCase();const ls=(e.lines||[]).filter(l=>l.itemId&&String(l.item||"").toLowerCase()!==ship);
+  return !ls.some(l=>{const it=itemById(l.itemId);return it&&it.type==="Service"})}
+async function sopsQeToSale(e){const id=String(e.id);const ship=shipItemName().toLowerCase();
+  let rec=REQ.list.find(r=>r.kind==="sale"&&((r.est&&String(r.est.qboId)===id)||(r.qbo&&String(r.qbo.id)===id)));if(rec&&rec.est)return rec;
+  const all=(e.lines||[]).filter(l=>l.itemId);const sl=all.filter(l=>String(l.item||"").toLowerCase()===ship);
+  const lines=all.filter(l=>!sl.includes(l)).map(l=>({itemId:String(l.itemId),name:l.item||qbItemName(l.itemId),desc:l.desc||"",qty:num(l.qty)||1,price:String(l.price!=null?l.price:(num(l.qty)?num(l.amount)/num(l.qty):num(l.amount)))}));
+  const shipAmt=sl.reduce((a,l)=>a+num(l.amount),0);
+  const st={Pending:"Pending",Accepted:"Accepted",Closed:"Closed",Rejected:"Declined"}[e.status]||"Pending";const at=Date.parse(e.created)||Date.now();
+  const est={num:e.docNumber||"",status:st,lines,ship:shipAmt>0?{charge:shipAmt,handling:0}:{},tax:false,note:"",delivery:"ship",createdAt:at,by:"QuickBooks",updatedAt:Date.now(),updatedBy:userBy(),qboId:id,sentAt:at,...(st==="Accepted"?{statusAt:Date.now(),statusBy:userBy()}:{})};
+  const po=String((e.custom||{})["PO Number"]||"").trim();
+  if(rec)rec=await saveReq(rec,{est,lines,...(po&&!rec.po?{po}:{})});
+  else{const c=qboFor(e.customer)||{};const nr={kind:"sale",status:"estimate",createdAt:Date.now(),createdByName:userBy(),customer:e.customer||"",contact:c.contact||"",email:e.email||(c.emails||[])[0]||"",phone:formatPhone(phoneMain(c.phone)||""),po,files:[],qbo:{id,docNumber:e.docNumber||""},lines,est};
+    stamp(nr);const nid=await Store.create("requests",nr);rec={...nr,id:String(nid)};REQ.list.push(rec)}
+  const old=sopsItem("qe:"+id);if((old.notes||[]).length||old.fu||old.progress)try{await sopsSave("sale:"+rec.id,it=>{it.notes=[...(old.notes||[]),...(it.notes||[])];if(old.fu&&!it.fu)it.fu=old.fu})}catch(x){}
+  return rec}
+/* accept a product estimate (if needed) and put its order at the given Orders step */
+async function sopsOrderTo(rec,v){const notes=[];const id=rec.id;const fr=()=>REQ.list.find(x=>String(x.id)===String(id))||rec;
+  if(!rec.order||rec.order.cancelled){if(rec.est.qboId){try{await qbCall(`/estimate/${encodeURIComponent(rec.est.qboId)}/status`,{method:"POST",json:{status:"Accepted"}})}catch(x){notes.push("QuickBooks didn't update: "+x.message)}}
+    if(rec.order&&rec.order.cancelled)await saveReq(rec,{order:{...rec.order,cancelled:null},status:"won",est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:userBy()}});
+    else{notes.push(...(await ordCreateFromSale(rec,{status:v&&v!=="Scheduled"?v:undefined})).map(String));const bn=await buyPlanAll(fr());if(bn)notes.push(bn.trim())}}
+  const r=fr();if(v&&r.order&&r.order.status!==v&&!(r.order.scheduled&&!r.parentId))await ordSet(r,v);return notes}
 function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
   const total=e=>estItemsTotal(e.lines||[])+estShipAmt(e.ship);
   if(REQ.state==="ready")REQ.list.filter(r=>r.kind==="sale"&&r.est&&!r.parentId).forEach(r=>{const e=r.est;if(e.qboId)linked.add(String(e.qboId));if(e.inv||e.status==="Declined"||e.status==="Closed")return;
@@ -4167,12 +4195,14 @@ function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
   S.orders.forEach(o=>{if(o.qbo&&o.qbo.id)linked.add(String(o.qbo.id));const e=o.est;if(!e||o.batch)return;if(e.qboId)linked.add(String(e.qboId));if(e.inv||e.status==="Declined"||e.status==="Closed")return;
     const row={k:"job:"+o.id,go:"job-"+o.id,cust:o.client,ref:`Est ${e.num}`,po:o.po,amt:total(e),date:e.status==="Accepted"?e.statusAt:(e.sentAt||e.createdAt),job:o,kind:o.fieldJob?"Field job":"Testing job"};
     (e.status==="Accepted"?out.acc:e.status==="Pending"?out.pen:[]).push(row)});
-  SOPS.qe.filter(e=>!linked.has(String(e.id))||[...S.orders.values()].some(o=>o.qbo&&String(o.qbo.id)===String(e.id)&&!o.est)).forEach(e=>{const job=[...S.orders.values()].find(o=>o.qbo&&String(o.qbo.id)===String(e.id)&&!o.est);
-    const row={k:"qe:"+e.id,go:job?"job-"+job.id:"",href:job?"":qbEstUrl(e.id),cust:e.customer,ref:`Est ${e.docNumber} (QuickBooks)`,amt:num(e.total)||0,date:e.txnDate,job,qb:e,kind:job?"Testing job":"QuickBooks"};
+  SOPS.qe.filter(e=>!linked.has(String(e.id))||[...S.orders.values()].some(o=>o.qbo&&String(o.qbo.id)===String(e.id)&&!o.est)).forEach(e=>{const job=sopsJobFor(e);const prod=!job&&sopsQeProduct(e);
+    const row={k:"qe:"+e.id,go:job?"job-"+job.id:"",href:job?"":qbEstUrl(e.id),cust:e.customer,ref:`Est ${e.docNumber} (QuickBooks)`,amt:num(e.total)||0,date:e.txnDate,job,qb:e,kind:job?(job.fieldJob?"Field job":"Testing job"):prod?"Product (QuickBooks)":"Testing (no job in the app)",prod};
     (/accepted/i.test(e.status)?out.acc:out.pen).push(row)});
   const by=(a,b)=>String(a.cust).localeCompare(String(b.cust));out.acc.sort(by);out.pen.sort((a,b)=>(daysSince(b.date)||0)-(daysSince(a.date)||0));return out}
 function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job):it.progress||"";
-  if(r.kind==="Product")return `<span class="note">${esc(r.status||"")}</span>`;
+  if(r.kind==="Product"||r.prod){const rec=r.k.startsWith("sale:")?REQ.list.find(x=>"sale:"+x.id===r.k):null;const ch=rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
+    if(ch)return `<span class="note">${esc(r.status||"")}</span>`;const oc=rec&&rec.order&&!rec.order.cancelled?rec.order.status:"";
+    return `<select id="spo-${esc(r.k)}" data-sop="oprog" data-k="${esc(r.k)}" aria-label="Order status" style="width:auto;max-width:190px"><option value="">${oc?"—":"Not on Orders yet"}</option>${ORDER_STEPS.map(s=>`<option ${s===oc?"selected":""}>${esc(s)}</option>`).join("")}</select>${oc&&rec.order.due?`<div class="note">ships ${fmtDay(rec.order.due+"T12:00")}</div>`:""}${!oc&&it.progress?`<div class="note">Earlier note: ${esc(it.progress)}</div>`:""}`}
   return `<select id="sp-${esc(r.k)}" data-sop="prog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">—</option>${JOB_STATUSES.map(s=>`<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("")}</select>${it.qbProgress&&!r.job&&it.qbProgress!==cur?`<div class="note">QuickBooks: ${esc(it.qbProgress)}</div>`:""}`}
 function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
@@ -4200,12 +4230,18 @@ function sopsStatusSel(r){const cur=sopsCurSt(r);return `<select data-sop="st" d
 async function sopsSetStatus(k,st){const by=userBy();const now=Date.now();const appSt=st==="Rejected"?"Declined":st;const notes=[];
   const qbSet=async id=>{try{await qbCall(`/estimate/${encodeURIComponent(id)}/status`,{method:"POST",json:{status:st}})}catch(e){notes.push("QuickBooks didn't update: "+e.message)}};
   if(k.startsWith("qe:")){const id=k.slice(3);await qbSet(id);SOPS.qe=SOPS.qe.map(e=>String(e.id)===id?{...e,status:st}:e).filter(e=>/^(pending|accepted)$/i.test(e.status));
-    const job=[...S.orders.values()].find(o=>o.qbo&&String(o.qbo.id)===id);if(job&&st==="Accepted"&&jobStatus(job)==="Waiting for approval")await put("orders",job.id,{...job,status:"Ready for service",statusLog:[...(job.statusLog||[]),{status:"Ready for service",at:now,by:userName()}]})}
+    const qe=SOPS.qe.find(e=>String(e.id)===id)||{id};const job=sopsJobFor(qe);const js=job&&jobStatus(job);
+    const to=job&&st==="Accepted"&&js==="Waiting for approval"?"Ready for service":job&&st==="Rejected"&&js==="Waiting for approval"?"Ready to ship":null;
+    if(to)await put("orders",job.id,{...job,status:to,statusLog:[...(job.statusLog||[]),{status:to,at:now,by:userName()}]});
+    if(!job&&st==="Accepted"&&qe.lines&&sopsQeProduct(qe)){const rec=await sopsQeToSale({...qe,status:"Accepted"});notes.push(...await sopsOrderTo(rec,""))}}
   else if(k.startsWith("sale:")){const rec=REQ.list.find(x=>"sale:"+x.id===k);const e=rec.est;if(e.qboId)await qbSet(e.qboId);
-    if(st==="Accepted"&&!rec.order)notes.push(...(await ordCreateFromSale(rec)).map(String));
-    else await saveReq(rec,{est:{...e,status:appSt,statusAt:now,statusBy:by},...(st==="Rejected"?{status:"lost"}:st==="Pending"?{status:"estimate"}:{})})}
+    if(st==="Accepted"&&(!rec.order||rec.order.cancelled))notes.push(...await sopsOrderTo(rec,""));
+    else{const o=rec.order;const cancel=st==="Rejected"&&o&&!["Picked up","Complete"].includes(o.status);
+      await saveReq(rec,{est:{...e,status:appSt,statusAt:now,statusBy:by},...(st==="Rejected"?{status:"lost"}:st==="Pending"?{status:"estimate"}:{}),
+        ...(cancel?{order:{...o,cancelled:{at:now,by},log:[...(o.log||[]),{status:"Cancelled (estimate declined)",at:now,by}]}}:st==="Pending"&&o&&o.cancelled?{order:{...o,cancelled:null}}:{})});
+      if(cancel)notes.push("taken off the Orders tab")}}
   else{const o=S.orders.get(k.slice(4));const e=o.est;if(e.qboId)await qbSet(e.qboId);
-    await estSetJobStatus(o,{...e,status:appSt,statusAt:now,statusBy:by},st==="Accepted"&&jobStatus(o)==="Waiting for approval"?"Ready for service":null)}
+    await estSetJobStatus(o,{...e,status:appSt,statusAt:now,statusBy:by},st==="Accepted"&&jobStatus(o)==="Waiting for approval"?"Ready for service":st==="Rejected"&&jobStatus(o)==="Waiting for approval"?"Ready to ship":null)}
   await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:now,by,text:`Status: ${appSt}`}]});return notes}
 function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
 function deskTabs(){if(!isAdmin())return "";if(qbOn()&&(SOPS.state==="idle"||(SOPS.state==="ready"&&Date.now()-SOPS.at>10*60e3)))setTimeout(()=>sopsLoad(),1500);const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
@@ -4222,8 +4258,14 @@ function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd n
     <div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div></div>`}
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="st")return;el.disabled=true;
   try{const n=await sopsSetStatus(el.dataset.k,el.value);toast(`Status: ${el.value==="Rejected"?"Declined":el.value}${el.value==="Accepted"&&el.dataset.k.startsWith("sale:")?" (sent to Orders)":""}${n.length?". "+n.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
+document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="oprog")return;const k=el.dataset.k;const v=el.value;if(!v)return;el.disabled=true;
+  try{let rec;if(k.startsWith("sale:"))rec=REQ.list.find(x=>"sale:"+x.id===k);else{const q=SOPS.qe.find(x=>"qe:"+x.id===k);if(!q)throw new Error("estimate not found");rec=await sopsQeToSale(q)}
+    const was=!!(rec.order&&!rec.order.cancelled);const notes=await sopsOrderTo(rec,v);
+    if(k.startsWith("qe:")){const id=k.slice(3);SOPS.qe=SOPS.qe.map(x=>String(x.id)===id?{...x,status:"Accepted"}:x)}
+    toast(`${was?"Order":"Accepted and on the Orders tab"}: ${v}${notes.length?". "+notes.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="prog")return;const k=el.dataset.k;const v=el.value;
-  try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
+  try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){if(SOPS_AFTER_OK.includes(v)&&((k.startsWith("job:")&&r.job.est&&r.job.est.status==="Pending")||(k.startsWith("qe:")&&/pending/i.test((r.qb||{}).status||""))))await sopsSetStatus(k,"Accepted");
+      const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
     await sopsSave(k,it=>{it.progress=v});toast("Progress saved")}catch(x){toast("Couldn't save: "+x.message)}render()});
 /* Sales desk: meeting follow-ups that are due */
 function sopsDue(){if(isAdmin()&&SOPS.notes==="idle")setTimeout(sopsLoadNotes,0);const t=today();
@@ -4387,14 +4429,14 @@ async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromo
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
 async function ordCreateFromSale(rec,opt={}){const by=S.myTech||(account&&account.name)||userName();const notes=[];
   if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Accepted"}});EST.map.set(String(e.id),e)}catch(e){notes.push("couldn't mark it Accepted in QuickBooks ("+e.message+")")}}
-  const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":"Ready to fill";
+  const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":(opt.status||"Ready to fill");
   await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:rec.est.online?rec.est.statusAt||Date.now():Date.now(),statusBy:rec.est.online?rec.est.statusBy||by:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
     if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,
       body:`A new order ships in ${nSched} scheduled shipments. Each one moves to Ready to fill 1 week before its date.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}Estimate: ${fresh.est.num}\n\n${ch.map(c=>`  ${c.release.n}. ${fmtDay(c.order.due+"T12:00")}: ${(c.lines||[]).map(l=>`${l.qty} × ${l.name}`).join(", ")}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]});return notes}
-    await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New order ready to fill: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""}`,
-      body:`A new order is ready to fill.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}${(fresh.est&&fresh.est.num)||(fresh.qbo&&fresh.qbo.docNumber)?`Estimate: ${(fresh.est&&fresh.est.num)||fresh.qbo.docNumber}\n`:""}${fresh.est&&fresh.est.delivery&&fresh.est.delivery!=="ship"?`${DELIVERY[fresh.est.delivery]}\n`:""}${ordShipToFull(fresh)?`Ship to: ${ordShipToFull(fresh)}\n`:""}\nItems:\n${(fresh.lines||[]).map(l=>`  ${l.qty} × ${l.name}${l.desc&&l.desc!==l.name?` (${l.desc})`:""}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]})}
+    await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New order ${st0==="Ready to fill"?"ready to fill":`(${st0.toLowerCase()})`}: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""}`,
+      body:`${st0==="Ready to fill"?"A new order is ready to fill.":`A new order is on the Orders tab: ${st0}.`}\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}${(fresh.est&&fresh.est.num)||(fresh.qbo&&fresh.qbo.docNumber)?`Estimate: ${(fresh.est&&fresh.est.num)||fresh.qbo.docNumber}\n`:""}${fresh.est&&fresh.est.delivery&&fresh.est.delivery!=="ship"?`${DELIVERY[fresh.est.delivery]}\n`:""}${ordShipToFull(fresh)?`Ship to: ${ordShipToFull(fresh)}\n`:""}\nItems:\n${(fresh.lines||[]).map(l=>`  ${l.qty} × ${l.name}${l.desc&&l.desc!==l.name?` (${l.desc})`:""}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]})}
   catch(e){notes.push("the email to the shop didn't send ("+e.message+")")}
   return notes}
 /* shop computer: a banner when a new order shows up (checked with the app's 1-minute refresh) */
