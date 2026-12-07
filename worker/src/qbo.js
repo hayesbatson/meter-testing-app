@@ -384,7 +384,12 @@ async function createInvoice(env, g, user, b) {
   if (b.shipping && Number(b.shipping.amount) > 0) {
     const name = cut(b.shipping.itemName || "Shipping", 100);
     const r = await qb(env, g, "/query?query=" + encodeURIComponent(`select Id, Name from Item where Name = '${qstr(name)}'`));
-    const it = ((r.QueryResponse || {}).Item || [])[0];
+    let it = ((r.QueryResponse || {}).Item || [])[0];
+    if (!it) { // fall back to the item whose name starts with "Shipping" (MAM's is "Shipping and Handling")
+      const r2 = await qb(env, g, "/query?query=" + encodeURIComponent(`select Id, Name from Item where Name LIKE 'Shipping%' and Active = true`));
+      const l = (r2.QueryResponse || {}).Item || [];
+      it = l.find(x => /^shipping and handling$/i.test(x.Name)) || l.find(x => /^shipping$/i.test(x.Name)) || l[0];
+    }
     if (!it) return [{ error: `QuickBooks has no item named “${name}” for the shipping line. Check the name in Settings → Sales desk.` }, 400];
     const amt = Math.round(money(b.shipping.amount) * 100) / 100;
     Line.push({ DetailType: "SalesItemLineDetail", Amount: amt, Description: cut(b.shipping.desc || "Shipping", 4000), SalesItemLineDetail: { ItemRef: { value: it.Id }, Qty: 1, UnitPrice: amt, TaxCodeRef: { value: "NON" } } });

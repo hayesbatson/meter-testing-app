@@ -1452,7 +1452,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.39";
+const APP_VERSION="1.40";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3009,7 +3009,7 @@ async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=u
 const EST_CLS={Pending:"warn",Accepted:"approved",Closed:"done",Declined:"done"};
 const EST_LABEL={Pending:"Pending",Accepted:"Accepted",Closed:"Closed (invoiced)",Declined:"Declined"};
 const shipHandling=()=>{const v=S.settings.shipHandling;return v===undefined||v===null||v===""?5:Math.max(0,num(v)||0)};
-const shipItemName=()=>String(S.settings.shipItem||"").trim()||"Shipping";
+const shipItemName=()=>{const set=String(S.settings.shipItem||"").trim();if(set)return set;const it=qbCfg().items||[];const f=it.find(i=>/^shipping and handling$/i.test(i.name))||it.find(i=>/^shipping$/i.test(i.name))||it.find(i=>/^shipping\b/i.test(i.name));return f?f.name:"Shipping and Handling"};
 const SHIP_CARRIERS=["FedEx","UPS","Spee-Dee","Echo (LTL)","Other"];
 /* LTL freight through Echo: the charge is Echo's actual bill, with no handling added */
 const shipNoHandling=sh=>/^Echo\b/i.test(String((sh&&sh.carrier)||""));
@@ -3288,7 +3288,7 @@ function salesDeskPanel(){return `<div class="panel"><div class="hd"><h2>Sales d
   <div class="grid g2">
   <label class="f">Send estimates, customer forms and follow-ups from<input id="sd-from" value="${esc(S.settings.salesEmail||"")}" placeholder="${esc(SALES_EMAIL)}"></label>
   <label class="f">Added to each shipment <span class="note">covers pickup fees and later carrier adjustments; goes on the shipping line with the carrier charge</span><input id="sd-handling" value="${esc(S.settings.shipHandling===undefined||S.settings.shipHandling===""?"5":S.settings.shipHandling)}" inputmode="decimal" style="max-width:120px"></label>
-  <label class="f">QuickBooks item for shipping<input id="sd-shipitem" value="${esc(S.settings.shipItem||"")}" placeholder="Shipping" style="max-width:240px"></label></div>
+  <label class="f">QuickBooks item for shipping<input id="sd-shipitem" value="${esc(S.settings.shipItem||"")}" placeholder="${esc(shipItemName())}" style="max-width:240px"></label></div>
   ${inboxSettingsHtml()}
   ${vleadPanelHtml()}
   <div class="note">Estimates, customer form links and follow-ups go out from this mailbox (blank = ${esc(SALES_EMAIL)}). Meter test results still go from ${esc(emailCfg("shopEmail"))}. Everyone who sends needs "Send As" permission on the mailbox in Microsoft 365.</div></div></div>`}
@@ -3849,7 +3849,7 @@ const buyLive=r=>r.kind==="sale"&&r.est&&r.est.status!=="Declined"&&r.order&&!(r
 /* every open line to order: [{r, l, i, date}] */
 function buyAll(){if(REQ.state!=="ready")return [];const out=[];REQ.list.forEach(r=>{if(!buyLive(r))return;(r.est.buy&&r.est.buy.lines||[]).forEach((l,i)=>{if(!l.placed&&!l.skip)out.push({r,l,i,date:buyDate(r,l)})})});return out.sort((a,b)=>a.date.localeCompare(b.date)||String(a.r.customer).localeCompare(b.r.customer))}
 const buyNow=()=>buyAll().filter(x=>x.date<=today());
-async function buyPlan(rec,used){used=used||{};const e=rec.est;if(!e)return null;const by=userBy();const skipName=String(S.settings.shipItem||"Shipping").toLowerCase();
+async function buyPlan(rec,used){used=used||{};const e=rec.est;if(!e)return null;const by=userBy();const skipName=shipItemName().toLowerCase();
   const need=new Map();(e.lines||[]).forEach(l=>{if(!l.itemId||!(num(l.qty)>0))return;const it=itemById(l.itemId)||{};if(it.type==="Service"||String(it.name||l.name||"").toLowerCase()===skipName)return;
     const k=String(l.itemId);const x=need.get(k)||{itemId:k,name:it.name||l.name,need:0,type:it.type||"",vendorId:it.vendorId||""};x.need+=num(l.qty);need.set(k,x)});
   if(!need.size){const buy={at:Date.now(),by,lines:[]};await saveReq(rec,{est:{...e,buy}});return buy}
@@ -3949,11 +3949,17 @@ function poIsOwn(st,customer){st=st||{};const z=poZip(st.zip);if(!z)return null;
   const own=[...(ADDR.state==="ready"?addrsFor(customer):[]).map(a=>({zip:a.zip,street:a.street1}))];const c=qboFor(customer);
   [c&&c.ship,c&&c.bill].forEach(t=>{if(!t)return;const p=shipParse(t,customer);own.push({zip:p.zip,street:p.street1})});
   if(!own.length)return null;return own.some(a=>poZip(a.zip)===z&&(!k||!poStreetKey(a.street)||poStreetKey(a.street).slice(0,8)===k))}
+/* company names compared without punctuation and Inc/LLC/Co/Corp/The (v1.40) */
+const coKey=n=>String(n||"").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9 ]+/g," ").replace(/\b(the|inc|incorporated|llc|l l c|co|company|corp|corporation|ltd)\b/g," ").replace(/\s+/g," ").trim();
+/* is the PO's ship-to the customer itself? same company name as the PO's bill-to or the customer → not a drop ship, whatever the address */
+function poSameCo(p,customer){const s=coKey(p&&p.shipTo&&p.shipTo.name);if(!s)return false;const b=coKey(p.billTo&&p.billTo.name),c=coKey(customer);
+  return (b&&b===s)||(c&&(c===s||(c.length>=6&&s.startsWith(c))||(s.length>=6&&c.startsWith(s))))}
+function poDrop(p,customer){if(poSameCo(p,customer))return {drop:false,same:true,own:poIsOwn(p.shipTo,customer)};const own=poIsOwn(p.shipTo,customer);return {drop:own===false||!!p.dropShipWords,own}}
 function poReadHtml(kind,id,r,canUse){if(!r||!r.po)return "";const p=r.po;const own=poIsOwn(p.shipTo,kind==="sale"?((saleDraft&&String(saleDraft.id||"")===String(id||"")&&saleDraft.customer)||(REQ.list.find(x=>String(x.id)===String(id))||{}).customer):(S.orders.get(String(id))||{}).client);
-  const drop=own===false||p.dropShipWords;const lines=poShipLines(p.shipTo);const items=(p.items||[]).slice(0,12);
+  const pd=poDrop(p,kind==="sale"?((saleDraft&&String(saleDraft.id||"")===String(id||"")&&saleDraft.customer)||(REQ.list.find(x=>String(x.id)===String(id))||{}).customer):(S.orders.get(String(id))||{}).client);const drop=pd.drop;const lines=poShipLines(p.shipTo);const items=(p.items||[]).slice(0,12);
   return `<div class="callout ${drop?"warn":""}" style="margin-top:6px"><div><b>From the PO${r.file?` (${esc(r.file)})`:""}:</b> ${p.poNumber?`PO # <b>${esc(p.poNumber)}</b>`:"no PO number found"}</div>
     ${lines.length?`<div>Ship to: ${esc(lines.join(", "))}</div>`:"<div>No ship-to address found.</div>"}
-    <div>${drop?`<b>Looks like a drop ship</b>: ${own===false?"this isn't one of the customer's own addresses":"the PO says to ship direct"}.`:own===true?"Ships to the customer's own address.":"Couldn't compare the ship-to with the customer's addresses."}</div>
+    <div>${pd.same&&own!==true?`Ships to the customer's own company (${esc(p.shipTo.name)}), so not a drop ship${own===false?": probably another of their locations":""}.`:drop?`<b>Looks like a drop ship</b>: ${own===false?"this isn't one of the customer's own addresses":"the PO says to ship direct"}.`:own===true?"Ships to the customer's own address.":"Couldn't compare the ship-to with the customer's addresses."}</div>
     ${p.shipInstructions?`<div>Instructions: ${esc(p.shipInstructions)}</div>`:""}
     ${(p.releases||[]).length?`<div><b>Delivery schedule: ${p.releases.length} shipments</b>, ${esc(fmtDay(p.releases[0].date+"T12:00"))} to ${esc(fmtDay(p.releases[p.releases.length-1].date+"T12:00"))}${kind==="sale"?". Use <b>Fill from the PO</b> under Shipping schedule.":""}</div>`:""}
     ${items.length?`<div class="note">Items on the PO: ${items.map(i=>`${esc(i.qty==null?"":i.qty)} × ${esc([i.partNumber,i.description].filter(Boolean).join(" "))}${num(i.unitPrice)?` @ ${money(num(i.unitPrice))}`:""}`).join("; ")}</div>`:""}
@@ -3984,7 +3990,7 @@ async function pordAction(act,a){const kind=a.dataset.kind,id=a.dataset.id;
   if(act==="pord-usepo"){if(kind==="sale"){if(saleDraft){saleDraft.po=p.poNumber;saleDraft.dirty=true}toast(`PO # ${p.poNumber} filled in. Save the estimate to keep it.`)}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,po:p.poNumber});toast(`PO # ${p.poNumber} saved on the job`)}render();return true}
   if(act==="pord-useship"){const txt=poShipLines(p.shipTo).join("\n");
-    if(kind==="sale"){if(saleDraft){const own=poIsOwn(p.shipTo,saleDraft.customer);saleDraft.shipTo=txt;if(own===false||p.dropShipWords)saleDraft.delivery="drop";saleDraft.dirty=true}toast("Ship-to filled in. Save the estimate to keep it.")}
+    if(kind==="sale"){if(saleDraft){saleDraft.shipTo=txt;if(poDrop(p,saleDraft.customer).drop)saleDraft.delivery="drop";saleDraft.dirty=true}toast("Ship-to filled in. Save the estimate to keep it.")}
     else{const o=S.orders.get(String(id));await put("orders",o.id,{...o,shipTo:txt});toast("The return shipment will go to the PO's ship-to.")}render();return true}
   return false}
 /* ================= Recurring and scheduled services (v1.32) =================
