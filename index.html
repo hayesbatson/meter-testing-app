@@ -1445,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.36.3";
+const APP_VERSION="1.36.4";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2882,7 +2882,7 @@ async function inqAction(act,a){
 function viewSale(id){
   if(id!=="new"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("estimate"):viewDesk();
     if(!saleDraft||saleDraft.id!==r.id){const e=r.est;saleDraft={id:r.id,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,lines:clone((e&&e.lines)||r.lines||[]),memo:(e&&e.note)||r.memo||"",po:r.po||"",pending:[],
-      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
+      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),shipOn:(e&&e.shipOn)||"",poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
   const d=saleDraft;if(!d)return viewDesk();d.ship=d.ship||{};d.delivery=d.delivery||"ship";
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const e=rec&&rec.est;const q=rec&&rec.qbo;
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
@@ -2906,7 +2906,8 @@ function viewSale(id){
       ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map(f=>esc(f.name)).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
       ${(()=>{const has=[...(rec&&rec.files||[]),...(d.pending||[])].length;const pr=d.poRead||(rec&&rec.poRead);return has?`<div class="row" style="margin-top:4px">${poReadBtn("sale",d.id||"",has)}</div>${poReadHtml("sale",d.id||"",pr,!locked)}`:""})()}
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
-        <label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label></div>
+        <label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label>
+        ${(d.schedule||[]).length>=2?"":`<label class="f">Ship on <span class="note">leave blank to ship as soon as it's ready; set a date if the customer wants it later</span><input type="date" id="sale-shipon" data-ef="sale|shipOn" value="${esc(d.shipOn||"")}" style="width:auto" ${dis}></label>`}</div>
       ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:estShipHtml(d,"sale",locked)}
       ${rec&&rec.parentId?`<div class="callout info">Shipment ${esc(rec.release.n)} of ${esc(rec.release.of)} of <a href="#sale-${esc(rec.parentId)}">the scheduled order</a>, ships ${esc(fmtDay((rec.order&&rec.order.due||"")+"T12:00"))}.</div>`:schedHtml(d,locked||!!(rec&&rec.order))}
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
@@ -3033,7 +3034,7 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
       const n={...S.orders.get(o.id),est};if(!String(n.estimate||"").trim())n.estimate=no;await put("orders",o.id,n);jobEst=null;toast(`Estimate ${no} ${prev?"saved":"created"}`)}
     else{const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const prev=rec&&rec.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
+      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
       else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
@@ -3379,7 +3380,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
       ${o.note?`<div class="note">Note: ${esc(o.note)}</div>`:""}
-      ${r.release||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date"><button class="btn small" data-act="ord-due" data-id="${r.id}">Change date</button>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
+      ${!["Picked up","Complete"].includes(o.status)||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date" ${["Picked up","Complete"].includes(o.status)?"disabled":""}>${["Picked up","Complete"].includes(o.status)?"":`<button class="btn small" data-act="ord-due" data-id="${r.id}">${o.due?"Change date":"Set a ship date"}</button>${o.due&&!r.release?`<button class="btn small" data-act="ord-due-clear" data-id="${r.id}">Ship when ready</button>`:""}`}<span class="note">${o.due?(o.due>ordReadyEnd()&&o.status==="Scheduled"?`Held until then; moves to Ready to fill ${esc(fmtDay(addDays(o.due,-ORD_READY_DAYS)+"T12:00"))}`:""):"Blank = ship as soon as it's ready"}</span>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
       ${o.status==="Waiting on parts"||o.eta?`<div class="row" style="gap:6px;align-items:center"><span class="note">Parts ETA</span><input type="date" id="ordeta-${r.id}" value="${esc(o.eta||"")}" style="width:auto" aria-label="Parts ETA"><button class="btn small" data-act="ord-eta" data-id="${r.id}">Save ETA</button>${o.eta?`<span class="jstat ${o.eta<today()&&o.status==="Waiting on parts"?"bad":"info"}">${o.eta<today()&&o.status==="Waiting on parts"?"Late: ":""}ETA ${esc(fmtDay(o.eta+"T12:00"))}</span>`:""}</div>`:""}
       <div class="note">${esc(o.status)}${last?` since ${fmtDay(last.at)} ${fmtTime(last.at)}${last.by?" ("+esc(last.by)+")":""}`:""}</div></div>
     <span class="jstat ${ORDER_CLS[o.status]||"info"}">${esc(o.status)}</span></div>
@@ -3463,6 +3464,7 @@ async function ordAction(act,a){
     try{const o={...r.order,due:v};if(o.status==="Scheduled"&&v<=ordReadyEnd()){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}
       else if(o.status==="Ready to fill"&&v>ordReadyEnd()){o.status="Scheduled";o.log=[...(o.log||[]),{status:"Scheduled",at:Date.now(),by:userBy()}]}
       await saveReq(r,{order:o});toast(`Ship date changed to ${fmtDay(v+"T12:00")}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="ord-due-clear"){try{const o={...r.order,due:""};if(o.status==="Scheduled"){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}await saveReq(r,{order:o});toast("It ships as soon as it's ready")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-eta"){const v=String(($("#ordeta-"+r.id)||{}).value||"");try{await saveReq(r,{order:{...r.order,eta:v}});toast(v?`ETA ${fmtDay(v+"T12:00")} saved`:"ETA cleared")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-note"){const v=String(($("#ordnote-"+r.id)||{}).value||"").trim();try{await ordSet(r,null,v);toast("Note saved")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
@@ -4167,8 +4169,8 @@ async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromo
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
 async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)||userName();const notes=[];
   if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Accepted"}});EST.map.set(String(e.id),e)}catch(e){notes.push("couldn't mark it Accepted in QuickBooks ("+e.message+")")}}
-  const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const st0=nSched?"Scheduled":"Ready to fill";
-  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
+  const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":"Ready to fill";
+  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
     if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,
