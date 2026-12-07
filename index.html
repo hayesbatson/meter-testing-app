@@ -1445,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.36.2";
+const APP_VERSION="1.36.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3963,7 +3963,7 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
     <td>${ar?`<span class="note">${r.emailStatus==="EmailSent"?"QuickBooks emailed it":"Not emailed from QuickBooks"}</span>`:sopsProgHtml(r)}</td>
     <td style="max-width:320px">${last?`<span>${esc(last.text)}</span><div class="note">${esc(last.by)} · ${fmtDay(last.at)}${(it.notes||[]).length>1?` · ${it.notes.length} notes`:""}</div>`:'<span class="muted">—</span>'}</td>
     <td>${fu?`<span class="jstat ${fu.date<=today()?"warn":"info"}">${esc(fmtDay(fu.date+"T12:00"))}</span><div class="note">${esc(fu.what)}${fu.who?" · "+esc(fu.who):""}</div>`:""}</td>
-    <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button>${r.qb&&!r.job&&/pending/i.test(r.qb.status)?`<button class="btn small" data-act="sop-qbst" data-k="${esc(r.k)}" data-st="Accepted" title="Marks it Accepted in QuickBooks">Accepted</button><button class="btn small" data-act="sop-qbst" data-k="${esc(r.k)}" data-st="Rejected" title="Marks it Declined in QuickBooks">Declined</button>`:""}</div></td></tr>
+    <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button>${ar?"":sopsStatusSel(r)}</div></td></tr>
     ${open?`<tr><td colspan="7"><div class="stack" style="gap:6px;background:var(--bg,#f6f7f9);padding:8px;border-radius:8px">
       ${(it.notes||[]).length?`<div class="stack" style="gap:2px">${it.notes.slice(-6).map(n=>`<div class="note"><b>${fmtDay(n.at)} ${esc(n.by)}:</b> ${esc(n.text)}</div>`).join("")}</div>`:""}
       <label class="f">New note<input id="sop-note" placeholder="${ar?"e.g. Called AP, check cut 12/20":"e.g. Waiting on their budget approval"}"></label>
@@ -3972,6 +3972,21 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
         <label class="f">Who<select id="sop-fuwho" style="width:auto">${["Connor","Hayes"].map(n=>`<option ${((fu&&fu.who)||(ar?"Connor":"Connor"))===n?"selected":""}>${n}</option>`).join("")}</select></label>
         <button class="btn primary small" data-act="sop-save" data-k="${esc(r.k)}" ${SOPS.busy?"disabled":""}>Save</button>${fu?`<button class="btn small" data-act="sop-fudone" data-k="${esc(r.k)}">Follow-up done</button>`:""}</div></div></td></tr>`:""}`}
 let deskTab="todo";
+/* the estimate's status, with QuickBooks' four choices; changing it updates QuickBooks (and the app's estimate and order/job) */
+const SOPS_ST=[["Pending","Pending"],["Accepted","Accepted"],["Closed","Closed"],["Rejected","Declined"]];
+function sopsCurSt(r){if(r.qb&&!(r.k.startsWith("sale:")||r.k.startsWith("job:")))return /accepted/i.test(r.qb.status)?"Accepted":/closed/i.test(r.qb.status)?"Closed":/rejected/i.test(r.qb.status)?"Rejected":"Pending";
+  const e=r.k.startsWith("sale:")?(REQ.list.find(x=>"sale:"+x.id===r.k)||{}).est:(S.orders.get(r.k.slice(4))||{}).est;const st=e&&e.status||"Pending";return st==="Declined"?"Rejected":st}
+function sopsStatusSel(r){const cur=sopsCurSt(r);return `<select data-sop="st" data-k="${esc(r.k)}" aria-label="Estimate status" style="width:auto">${SOPS_ST.map(([v,t])=>`<option value="${v}" ${v===cur?"selected":""}>${t}</option>`).join("")}</select>`}
+async function sopsSetStatus(k,st){const by=userBy();const now=Date.now();const appSt=st==="Rejected"?"Declined":st;const notes=[];
+  const qbSet=async id=>{try{await qbCall(`/estimate/${encodeURIComponent(id)}/status`,{method:"POST",json:{status:st}})}catch(e){notes.push("QuickBooks didn't update: "+e.message)}};
+  if(k.startsWith("qe:")){const id=k.slice(3);await qbSet(id);SOPS.qe=SOPS.qe.map(e=>String(e.id)===id?{...e,status:st}:e).filter(e=>/^(pending|accepted)$/i.test(e.status));
+    const job=[...S.orders.values()].find(o=>o.qbo&&String(o.qbo.id)===id);if(job&&st==="Accepted"&&jobStatus(job)==="Waiting for approval")await put("orders",job.id,{...job,status:"Ready for service",statusLog:[...(job.statusLog||[]),{status:"Ready for service",at:now,by:userName()}]})}
+  else if(k.startsWith("sale:")){const rec=REQ.list.find(x=>"sale:"+x.id===k);const e=rec.est;if(e.qboId)await qbSet(e.qboId);
+    if(st==="Accepted"&&!rec.order)notes.push(...(await ordCreateFromSale(rec)).map(String));
+    else await saveReq(rec,{est:{...e,status:appSt,statusAt:now,statusBy:by},...(st==="Rejected"?{status:"lost"}:st==="Pending"?{status:"estimate"}:{})})}
+  else{const o=S.orders.get(k.slice(4));const e=o.est;if(e.qboId)await qbSet(e.qboId);
+    await estSetJobStatus(o,{...e,status:appSt,statusAt:now,statusBy:by},st==="Accepted"&&jobStatus(o)==="Waiting for approval"?"Ready for service":null)}
+  await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:now,by,text:`Status: ${appSt}`}]});return notes}
 function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
 function deskTabs(){if(!isAdmin())return "";if(qbOn()&&(SOPS.state==="idle"||(SOPS.state==="ready"&&Date.now()-SOPS.at>10*60e3)))setTimeout(()=>sopsLoad(),1500);const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
   return `<div class="row" role="tablist">${[["todo","To do"],["acc","Accepted estimates"+n("acc")],["pen","Pending estimates"+n("pen")],["ar","Accounts receivable"+n("ar")]].map(([k,t])=>`<button class="btn small ${deskTab===k?"primary":""}" data-act="desk-tab" data-tab="${k}" role="tab" aria-selected="${deskTab===k}">${t}</button>`).join("")}</div>`}
@@ -3985,6 +4000,8 @@ function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd n
   const head=ar?["Customer","Balance","Due","QuickBooks","Latest note","Follow up",""]:["Customer","Amount","Age","Progress","Latest note","Follow up",""];
   return `<div class="panel"><div class="hd"><div>${line}</div><div class="row"><span class="note">From QuickBooks at ${fmtTime(SOPS.at)} · rows changed in the last 7 days are highlighted</span><button class="btn small" data-act="sop-reload">Refresh</button><button class="btn small" data-act="sop-summary">${SOPS.busy==="summary"?"Sending…":"Email a summary"}</button></div></div>
     <div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div></div>`}
+document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="st")return;el.disabled=true;
+  try{const n=await sopsSetStatus(el.dataset.k,el.value);toast(`Status: ${el.value==="Rejected"?"Declined":el.value}${el.value==="Accepted"&&el.dataset.k.startsWith("sale:")?" (sent to Orders)":""}${n.length?". "+n.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="prog")return;const k=el.dataset.k;const v=el.value;
   try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
     await sopsSave(k,it=>{it.progress=v});toast("Progress saved")}catch(x){toast("Couldn't save: "+x.message)}render()});
