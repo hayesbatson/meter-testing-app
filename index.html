@@ -1445,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.36.1";
+const APP_VERSION="1.36.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3402,7 +3402,7 @@ function ordParentRow(p){const ch=ordChildren(p);const open=ordOpen.has(String(p
         <td><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="orddue-${c.id}" value="${esc(ld)}" style="width:auto" aria-label="Ship date for shipment ${esc(c.release.n)}" ${["Picked up","Complete"].includes(c.order.status)?"disabled":""}>${["Picked up","Complete"].includes(c.order.status)?"":`<button class="btn small" data-act="ord-due" data-id="${c.id}">Save</button>`}</div></td>
         <td>${esc((c.lines||[]).map(l=>`${Number(l.qty).toLocaleString()} × ${l.name}`).join(", "))}</td><td><span class="jstat ${ORDER_CLS[c.order.status]||"info"}">${esc(c.order.status)}</span></td>
         <td>${ce.ship&&ce.ship.tracking?esc([ce.ship.carrier,ce.ship.tracking].filter(Boolean).join(" ")):'<span class="muted">—</span>'}</td><td>${ce.inv?`<a href="${qbInvUrl(ce.inv.id)}" target="_blank" rel="noopener">${esc(ce.inv.docNumber||"Invoiced")}</a>`:isAdmin()&&["Picked up","Complete"].includes(c.order.status)?`<button class="btn small primary" data-act="est-invoice" data-pre="sale" data-id="${c.id}">Create the invoice</button>`:'<span class="muted">—</span>'}</td>
-        <td><a class="btn small" href="#sale-${c.id}">Open</a></td></tr>`}).join("")}</tbody></table></div><div class="note" style="margin-top:4px">Each shipment comes onto the Orders tab as its own order 2 weeks before its date: enter the carrier, charge and tracking there, then create its invoice.</div>`:""}</div>`}
+        <td><a class="btn small" href="#sale-${c.id}">Open</a></td></tr>`}).join("")}</tbody></table></div><div class="note" style="margin-top:4px">Each shipment becomes Ready to fill 1 week before its date: enter the carrier, charge and tracking there, then create its invoice.</div>`:""}</div>`}
 /* Orders groups are collapsed by default (open ones are remembered on this computer); a search opens them all */
 const ordGrpOpen=new Set((()=>{try{return JSON.parse(localStorage.getItem("mam-ordgrp")||"[]")}catch(e){return []}})());
 let ordGrpForce=false;
@@ -3410,7 +3410,7 @@ function ordGroup(key,title,n,body,note){const open=ordGrpForce||ordGrpOpen.has(
   return `<div class="panel"><button type="button" class="hd" data-act="ord-grp" data-k="${esc(key)}" aria-expanded="${open}" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit;color:inherit">
     <h2><span aria-hidden="true" style="display:inline-block;width:1em">${open?"▾":"▸"}</span>${esc(title)} (${n})</h2>${note?`<span class="note">${note}</span>`:""}</button>
     ${open?`<div class="bd stack" style="gap:8px">${body}</div>`:""}</div>`}
-const ORD_NOTES={"Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"More than 2 weeks out","Complete":"Done and invoiced"};
+const ORD_NOTES={"Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"Moves to Ready to fill 1 week before its ship date","Complete":"Done and invoiced"};
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   setTimeout(ordPromote,0);
@@ -3460,8 +3460,8 @@ async function ordAction(act,a){
     if(num(sh.charge)>0&&(sh.handling===undefined||sh.handling===null||sh.handling===""))sh.handling=shipHandling();
     try{await saveReq(r,r.est?{est:{...r.est,ship:sh}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(`Shipping saved${num(sh.charge)>0?`: ${money(estShipAmt(sh))} goes on the invoice`:""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-due"){const v=String(($("#orddue-"+r.id)||{}).value||"");if(!v){toast("Pick the ship date.");return true}
-    try{const o={...r.order,due:v};if(o.status==="Scheduled"&&v<=ordWindowEnd()){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}
-      else if(o.status==="Ready to fill"&&r.parentId&&v>ordWindowEnd()){o.status="Scheduled";o.log=[...(o.log||[]),{status:"Scheduled",at:Date.now(),by:userBy()}]}
+    try{const o={...r.order,due:v};if(o.status==="Scheduled"&&v<=ordReadyEnd()){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}
+      else if(o.status==="Ready to fill"&&v>ordReadyEnd()){o.status="Scheduled";o.log=[...(o.log||[]),{status:"Scheduled",at:Date.now(),by:userBy()}]}
       await saveReq(r,{order:o});toast(`Ship date changed to ${fmtDay(v+"T12:00")}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-eta"){const v=String(($("#ordeta-"+r.id)||{}).value||"");try{await saveReq(r,{order:{...r.order,eta:v}});toast(v?`ETA ${fmtDay(v+"T12:00")} saved`:"ETA cleared")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-note"){const v=String(($("#ordnote-"+r.id)||{}).value||"").trim();try{await ordSet(r,null,v);toast("Note saved")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
@@ -4100,13 +4100,15 @@ function viewFind(raw){const q=String(raw||"").trim().toLowerCase();if(!q)return
 const ORD_WINDOW_DAYS=14;
 const addDays=(d,n)=>{const x=new Date((d||today())+"T12:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)};
 const ordWindowEnd=()=>addDays(today(),ORD_WINDOW_DAYS);
+/* a scheduled shipment moves to Ready to fill 1 week before its ship date (Hayes, Dec 7) */
+const ORD_READY_DAYS=7;const ordReadyEnd=()=>addDays(today(),ORD_READY_DAYS);
 const ordChildren=r=>REQ.list.filter(x=>x.parentId&&String(x.parentId)===String(r.id)).sort((a,b)=>((a.release||{}).n||0)-((b.release||{}).n||0));
 function schedHtml(d,locked){if(!d.schedule)d.schedule=[];const L=d.lines.filter(l=>l.name||l.itemId);const sc=d.schedule;
   const tot=L.map((l,li)=>sc.reduce((a,r)=>a+(num((r.qtys||[])[li])||0),0));
   const pr=d.poRead&&d.poRead.po&&(d.poRead.po.releases||[]).length;
   return `<div class="panel" style="margin-top:6px"><div class="hd"><h2>Shipping schedule <span class="note" style="font-weight:400">optional</span></h2><div class="row">
       ${!locked&&pr?`<button class="btn small" data-act="sch-from-po">Fill from the PO (${d.poRead.po.releases.length} shipments)</button>`:""}${!locked?`<button class="btn small" data-act="sch-add">Add a shipment</button>`:""}</div></div>
-    <div class="bd stack" style="gap:6px"><div class="note">For orders that ship in parts on set dates (like a year of releases on one PO). Each shipment gets its own packing slip, label and invoice, and shows on the Orders tab 2 weeks before its date.</div>
+    <div class="bd stack" style="gap:6px"><div class="note">For orders that ship in parts on set dates (like a year of releases on one PO). Each shipment gets its own packing slip, label and invoice, and moves to Ready to fill 1 week before its date.</div>
     ${sc.length?`<div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Ship date</th>${L.map(l=>`<th class="num">${esc(String(l.name).slice(0,28))}</th>`).join("")}<th></th></tr></thead><tbody>
       ${sc.map((r,i)=>`<tr><td>${i+1}</td><td><input type="date" id="sch-${i}-date" data-sch="${i}|date" value="${esc(r.date||"")}" style="width:auto" ${locked?"disabled":""}></td>
         ${L.map((l,li)=>`<td class="num"><input id="sch-${i}-q-${li}" data-sch="${i}|q|${li}" value="${esc((r.qtys||[])[li]??"")}" class="num" inputmode="decimal" style="width:90px" ${locked?"disabled":""}></td>`).join("")}
@@ -4131,7 +4133,7 @@ function schedAction(act,a){const d=saleDraft;if(!d)return false;d.schedule=d.sc
 /* accepting: split into one order per shipment */
 async function ordSplitSchedule(rec,by){const e=rec.est;const sc=(e&&e.schedule)||[];if(sc.length<2)return 0;const now=Date.now();
   for(let i=0;i<sc.length;i++){const s=sc[i];const lines=e.lines.map((l,li)=>({...l,qty:s.qtys[li]||0})).filter(l=>num(l.qty)>0);
-    const due=s.date;const st=due<=ordWindowEnd()?"Ready to fill":"Scheduled";
+    const due=s.date;const st=due<=ordReadyEnd()?"Ready to fill":"Scheduled";
     const child={kind:"sale",status:"won",createdAt:now,createdByName:by,customer:rec.customer,contact:rec.contact,email:rec.email,phone:rec.phone,po:rec.po||"",files:rec.files||[],lines,memo:rec.memo||"",
       parentId:String(rec.id),release:{n:i+1,of:sc.length},closedAt:now,closedBy:by,
       est:{...e,num:`${e.num}-${i+1}`,lines,schedule:undefined,pos:[],ship:{},shipments:[],status:"Accepted",statusAt:now,statusBy:by,createdAt:now,by},
@@ -4141,8 +4143,8 @@ async function ordSplitSchedule(rec,by){const e=rec.est;const sc=(e&&e.schedule)
 /* move scheduled shipments to Ready to fill when they're 2 weeks out; finish the parent when every shipment is done */
 let ordPromoting=false;
 async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromoting=true;let n=0;
-  try{const end=ordWindowEnd();
-    for(const r of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&x.parentId&&x.order.due&&x.order.due<=end)){try{await ordSet(r,"Ready to fill");n++}catch(e){}}
+  try{const end=ordReadyEnd();
+    for(const r of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&!(x.order.scheduled&&!x.parentId)&&x.order.due&&x.order.due<=end)){try{await ordSet(r,"Ready to fill");n++}catch(e){}}
     for(const p of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&!x.parentId)){const ch=ordChildren(p);if(ch.length&&ch.every(c=>c.order&&c.order.status==="Complete")){try{await ordSet(p,"Complete")}catch(e){}}}}
   finally{ordPromoting=false}if(n)render()}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
@@ -4153,7 +4155,7 @@ async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
     if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,
-      body:`A new order ships in ${nSched} scheduled shipments. Each one shows on the Orders tab 2 weeks before its date.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}Estimate: ${fresh.est.num}\n\n${ch.map(c=>`  ${c.release.n}. ${fmtDay(c.order.due+"T12:00")}: ${(c.lines||[]).map(l=>`${l.qty} × ${l.name}`).join(", ")}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]});return notes}
+      body:`A new order ships in ${nSched} scheduled shipments. Each one moves to Ready to fill 1 week before its date.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}Estimate: ${fresh.est.num}\n\n${ch.map(c=>`  ${c.release.n}. ${fmtDay(c.order.due+"T12:00")}: ${(c.lines||[]).map(l=>`${l.qty} × ${l.name}`).join(", ")}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]});return notes}
     await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New order ready to fill: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""}`,
       body:`A new order is ready to fill.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}${(fresh.est&&fresh.est.num)||(fresh.qbo&&fresh.qbo.docNumber)?`Estimate: ${(fresh.est&&fresh.est.num)||fresh.qbo.docNumber}\n`:""}${fresh.est&&fresh.est.delivery&&fresh.est.delivery!=="ship"?`${DELIVERY[fresh.est.delivery]}\n`:""}${ordShipToFull(fresh)?`Ship to: ${ordShipToFull(fresh)}\n`:""}\nItems:\n${(fresh.lines||[]).map(l=>`  ${l.qty} × ${l.name}${l.desc&&l.desc!==l.name?` (${l.desc})`:""}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]})}
   catch(e){notes.push("the email to the shop didn't send ("+e.message+")")}
