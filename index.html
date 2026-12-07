@@ -529,6 +529,8 @@ function viewJobs(){
     ${meterHits}
     ${histHits(q)}
     <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${jobs.length})</span></h2>
+      <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values()].filter(o=>!o.batch&&jobStatus(o)!=="Complete");const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
+        return [["now",`Now (${open.length-lat})`],["later",`Later (${lat})`],["open","All open"],["all","All"]].map(([v,t])=>`<button class="btn small ${jobFilter===v?"primary":""}" data-act="jf" data-v="${v}">${t}</button>`).join("")})()}</div>
       <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,x])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
     <div class="tablewrap"><table class="list"><thead><tr>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="11"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
@@ -1208,6 +1210,7 @@ document.addEventListener("click",async e=>{
     if(act==="addr-setup"){a.disabled=true;a.textContent="Setting up…";
       try{const n=await setupAddresses();toast(`Address book ready: ${ADDR.list.length.toLocaleString()} addresses`)}catch(err){toast("Couldn't set up the address book: "+err.message);ADDR.state=Store.hasList("addresses")?"ready":"missing"}render();return}
     if(act==="exp-ups"||act==="exp-fedex"){exportCarrier(act==="exp-ups"?"UPS":"FedEx");return}
+    if(act==="jf"){jobFilter=a.dataset.v;render();return}
     if(act==="cust-tab"){e.preventDefault();custTab=a.dataset.t;render();return}
     if(act==="cust-new"){addrEdit={id:"new",customer:"",isNewCust:true,data:{country:"US",isDefault:true}};go("cust-"+encodeURIComponent("+new"));return}
     if(act==="ab-new"){const c=a.dataset.c;addrEdit={id:"new",customer:c,data:{country:"US",company:c,isDefault:!addrsFor(c).length}};render();const f=$("#ab-label");if(f)f.focus();return}
@@ -1390,7 +1393,8 @@ document.addEventListener("change",async e=>{
   if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
-      if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n)}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
+      if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n);
+      if(t.dataset.of==="status"){const msg=await jobEstSync(n,jobStatus(o));if(msg)toast("Job status saved."+msg)}}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
   if(t.dataset.sel){t.checked?S.sel.add(t.dataset.sel):S.sel.delete(t.dataset.sel);render();return}
   if(t.dataset.selall){const ms=metersOf(t.dataset.selall);ms.forEach(m=>t.checked?S.sel.add(m.id):S.sel.delete(m.id));render();return}
   if(t.id==="rtech"){reviewTech=t.value;render();return}
@@ -1452,7 +1456,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.41";
+const APP_VERSION="1.42";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3272,6 +3276,7 @@ function custHub(name){const c=qboFor(name);const reqs=REQ.state==="ready"?REQ.l
       <div class="row spread"><div>${status}</div><div class="row"><button class="btn primary small" data-act="cust-inq" data-c="${esc(name)}" data-choice="service">New service authorization</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="field">New field job</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="" title="Notes and a follow-up date, nothing sent to the customer">Notes and follow-up</button>
         ${c?`<button class="btn small" data-act="cust-sale" data-c="${esc(name)}">New product estimate</button>`:`<button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="sale">Send customer setup</button>`}</div></div>
       <div class="grid g3"><div><div class="note">Contact (QuickBooks)</div>${esc(c&&c.contact)||'<span class="muted">—</span>'}</div><div><div class="note">Email(s)</div>${esc(c&&c.emails.join(", "))||'<span class="muted">—</span>'}</div><div><div class="note">Phone</div>${esc(c&&formatPhone(phoneMain(c.phone)))||'<span class="muted">—</span>'}</div></div></div></div>
+    ${svcPanel(name)}
     ${fus.length?`<div class="panel"><div class="hd"><h2>Follow-ups</h2></div><div class="bd stack" style="gap:8px">${fus.map(fuRow).join("")}</div></div>`:""}
     <div class="panel"><div class="hd"><h2>Service authorizations, setup and product estimates</h2></div><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>What</th><th>Status</th><th>Contact</th><th>Created</th></tr></thead><tbody>
       ${reqs.map(r=>`<tr class="click" data-go="${reqKind(r)==="sale"?"sale-":"req-"}${r.id}"><td class="mono">${reqRef(r)}</td><td>${esc(KIND_LABEL[reqKind(r)])}${r.qbo&&r.qbo.docNumber?" "+esc(r.qbo.docNumber):""}</td><td>${reqChip(r)}${r.order?` <span class="jstat ${ORDER_CLS[r.order.status]||"info"}">${esc(r.order.status)}</span>`:""}</td><td>${esc(r.contact)}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">None yet.</div></td></tr>'}</tbody></table></div></div>
@@ -4185,6 +4190,18 @@ async function sopsOrderTo(rec,v){const notes=[];const id=rec.id;const fr=()=>RE
     if(rec.order&&rec.order.cancelled)await saveReq(rec,{order:{...rec.order,cancelled:null},status:"won",est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:userBy()}});
     else{notes.push(...(await ordCreateFromSale(rec,{status:v&&v!=="Scheduled"?v:undefined})).map(String));const bn=await buyPlanAll(fr());if(bn)notes.push(bn.trim())}}
   const r=fr();if(v&&r.order&&r.order.status!==v&&!(r.order.scheduled&&!r.parentId))await ordSet(r,v);return notes}
+/* job status → estimate (v1.42): moving a job to Ready for service or later accepts its Pending estimate, in the app and in QuickBooks */
+async function jobEstSync(n,prev){if(!SOPS_AFTER_OK.includes(n.status)||SOPS_AFTER_OK.includes(prev))return "";const by=userBy();
+  if(n.est){if(n.est.status!=="Pending")return "";const est={...n.est,status:"Accepted",statusAt:Date.now(),statusBy:by};await put("orders",n.id,{...S.orders.get(n.id),est});let note="";
+    if(est.qboId&&qbOn()){try{await qbCall(`/estimate/${encodeURIComponent(est.qboId)}/status`,{method:"POST",json:{status:"Accepted"}})}catch(x){note=" (QuickBooks didn't update: "+x.message+")"}}
+    return ` Estimate ${est.num} marked Accepted${note}.`}
+  if(!qbOn())return "";let id=n.qbo&&n.qbo.id;
+  if(!id&&n.estimate){if(SOPS.state!=="ready"&&isAdmin()){try{await sopsLoad()}catch(x){}}const q=(SOPS.qe||[]).find(e=>{const j=sopsJobFor(e);return j&&j.id===n.id});if(q)id=q.id}
+  if(!id)return "";const q=(SOPS.qe||[]).find(e=>String(e.id)===String(id));const em=EST.map.get(String(id));const st=(q&&q.status)||(em&&em.status)||"";
+  if(!/pending/i.test(st))return "";
+  try{await qbCall(`/estimate/${encodeURIComponent(id)}/status`,{method:"POST",json:{status:"Accepted"}});SOPS.qe=(SOPS.qe||[]).map(e=>String(e.id)===String(id)?{...e,status:"Accepted"}:e);if(em)EST.map.set(String(id),{...em,status:"Accepted"})}
+  catch(x){return " QuickBooks didn't update the estimate: "+x.message}
+  return ` Estimate ${(q&&q.docNumber)||(em&&em.docNumber)||n.estimate||""} marked Accepted in QuickBooks.`}
 function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
   const total=e=>estItemsTotal(e.lines||[])+estShipAmt(e.ship);
   if(REQ.state==="ready")REQ.list.filter(r=>r.kind==="sale"&&r.est&&!r.parentId).forEach(r=>{const e=r.est;if(e.qboId)linked.add(String(e.qboId));if(e.inv||e.status==="Declined"||e.status==="Closed")return;
@@ -4650,7 +4667,6 @@ function viewCustomer(name){
   return `<div class="stack"><div><div class="crumb"><a href="#customers">Customers</a></div>
     <div class="row spread"><h1>${esc(name)}</h1><button class="btn" data-act="ab-new" data-c="${esc(name)}">Add address</button></div></div>
     ${custHub(name)}
-    ${svcPanel(name)}
     <h2 style="margin:8px 0 0">Addresses</h2>
     ${editing_?addrForm(editing_):""}
     ${as.map(a=>`<div class="panel"><div class="bd row spread" style="align-items:flex-start">
