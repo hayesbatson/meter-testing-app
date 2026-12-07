@@ -1445,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.36.0";
+const APP_VERSION="1.36.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3973,7 +3973,7 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
         <button class="btn primary small" data-act="sop-save" data-k="${esc(r.k)}" ${SOPS.busy?"disabled":""}>Save</button>${fu?`<button class="btn small" data-act="sop-fudone" data-k="${esc(r.k)}">Follow-up done</button>`:""}</div></div></td></tr>`:""}`}
 let deskTab="todo";
 function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
-function deskTabs(){if(!isAdmin())return "";const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
+function deskTabs(){if(!isAdmin())return "";if(qbOn()&&(SOPS.state==="idle"||(SOPS.state==="ready"&&Date.now()-SOPS.at>10*60e3)))setTimeout(()=>sopsLoad(),1500);const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
   return `<div class="row" role="tablist">${[["todo","To do"],["acc","Accepted estimates"+n("acc")],["pen","Pending estimates"+n("pen")],["ar","Accounts receivable"+n("ar")]].map(([k,t])=>`<button class="btn small ${deskTab===k?"primary":""}" data-act="desk-tab" data-tab="${k}" role="tab" aria-selected="${deskTab===k}">${t}</button>`).join("")}</div>`}
 function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd note">Connect QuickBooks to see estimates and accounts receivable.</div></div>`;
   if(SOPS.state!=="ready"||Date.now()-SOPS.at>10*60e3)setTimeout(()=>sopsLoad(),0);
