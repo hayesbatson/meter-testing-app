@@ -270,7 +270,7 @@ export async function handleQbo(req, env, g, url, json) {
       let rows = [];
       if (ids.length) rows = await queryAll(env, g, `select * from Estimate where Id in (${ids.map(i => `'${i}'`).join(",")})`);
       else if (name) { const c = await findCustomer(env, g, name); if (c) rows = await queryAll(env, g, `select * from Estimate where CustomerRef = '${qstr(c.Id)}'`); }
-      else if (url.searchParams.get("open")) { const since = new Date(Date.now() - 730 * 864e5).toISOString().slice(0, 10);
+      else if (url.searchParams.get("open")) { const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
         rows = (await queryAll(env, g, `select * from Estimate where TxnDate >= '${since}'`)).filter(e => /^(Pending|Accepted)$/i.test(e.TxnStatus || "")); }
       return json({ estimates: rows.map(summarizeEstimate) });
     }

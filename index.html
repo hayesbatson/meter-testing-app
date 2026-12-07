@@ -1187,6 +1187,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
     if(act&&act.startsWith("st-")&&await shopAction(act,a))return;
     if(act&&act.startsWith("rp-")&&repAction(act,a))return;
+    if(act==="desk-tab"){deskTab=a.dataset.tab;if(deskTab!=="todo")sopsLoad();render();return}
     if(act&&act.startsWith("sop-")&&await sopsAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
@@ -1444,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.35.0";
+const APP_VERSION="1.36.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2783,6 +2784,7 @@ const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due
 function viewDesk(){
   if(REQ.state==="missing")return viewRequests();
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
+  if(isAdmin()&&deskTab!=="todo")return `<div class="stack"><div class="row spread"><h1>Sales desk</h1></div>${deskTabs()}${sopsTabHtml(deskTab)}</div>`;
   loadEstStatuses();
   const items=followItems(),end=endOfToday();const due=items.filter(i=>i.due<=end),later=items.filter(i=>i.due>end);const ready=deskReady();
   const q=deskSearch.trim().toLowerCase();
@@ -2792,6 +2794,7 @@ function viewDesk(){
   const counts=["Needs evaluation","Waiting for approval","Ready to ship"].map(st=>[st,[...S.orders.values()].filter(o=>jobStatus(o)===st).length]);
   return `<div class="stack">
     <div class="row spread"><h1>Sales desk</h1><div class="row"><input id="desk-search" type="search" placeholder="Find a customer, contact or SA number" value="${esc(deskSearch)}" style="width:300px"></div></div>
+    ${deskTabs()}
     ${found}
     <div class="note">Every customer call or email starts here: <b>Check for new inquiries</b> picks up customer emails; <b>Enter new inquiry</b> is for phone calls and anything else.</div>
     ${(inboxAutoCheck(),inboxPanel())}
@@ -3887,7 +3890,7 @@ function viewReports(){if(!isAdmin())return `<div class="empty">Reports are for 
   REP.util=techRows;REP.jobs=jobs;REP.sales=[...sales.entries()].sort((a,b)=>b[1]-a[1]);REP.back=[...back.entries()].sort();
   const pct=v=>v==null||!isFinite(v)?"—":Math.round(v*100)+"%";const usd=v=>v==null||!isFinite(v)?"—":money(v);const rateCell=(r,t)=>r==null?'<span class="muted">no time</span>':`<b style="color:${r>=t?"var(--pass,#1a7f37)":"var(--fail)"}">${money(r)}</b>`;
   const shopWait=!shopReady(from,to);const yrs=[...new Set([new Date().getFullYear(),new Date().getFullYear()+1,...Object.keys(S.settings.rateTargets||{}).map(Number)])].sort();
-  return `<div class="stack"><h1>Reports</h1>${sopsHtml()}<div class="row spread"><h2 style="margin:8px 0 0">Time, rates and sales</h2><div class="row"><label class="f">From<input type="date" id="rp-from" value="${repFrom}"></label><label class="f">To<input type="date" id="rp-to" value="${repTo}"></label></div></div>
+  return `<div class="stack"><div class="row spread"><h1>Reports</h1><div class="row"><label class="f">From<input type="date" id="rp-from" value="${repFrom}"></label><label class="f">To<input type="date" id="rp-to" value="${repTo}"></label></div></div>
     <p class="muted" style="margin:0;max-width:80ch">For Connor and Hayes. ${weeks} week${weeks>1?"s":""} at ${weekHours()} h a week = ${weekHours()*weeks} scheduled hours per tech. Job revenue counts the Service items on the job's estimate (not shipping or parts) in the period the job was invoiced, against all the time logged on that job.</p>
     <div class="panel"><div class="hd"><h2>Targets</h2>${repEdit?"":`<button class="btn small" data-act="rp-edit">Change</button>`}</div><div class="bd">${repEdit?`<div class="row" style="align-items:flex-end">${yrs.map(y=>`<label class="f">${y} target $/hour<input id="rp-tgt-${y}" value="${esc(rateTarget(y))}" class="num" style="width:90px"></label>`).join("")}<label class="f">Hours per week<input id="rp-wh" value="${esc(weekHours())}" class="num" style="width:70px"></label><button class="btn primary small" data-act="rp-save">Save</button><button class="btn small" data-act="rp-cancel">Cancel</button></div>`
       :`<span class="note">${yrs.map(y=>`${y}: <b>${money(rateTarget(y))}/hour</b>`).join(" · ")} · ${weekHours()} hours a week</span>`}</div></div>
@@ -3920,13 +3923,15 @@ function repAction(act,a){
    QuickBooks memo and job progress are copied in once, the first time an estimate shows up.
    Follow-ups show on the Sales desk on their date; AR reminders are emailed from office@ with the invoice PDF. */
 const SOPS={state:"idle",data:{items:{},meetings:[]},qe:[],ar:[],err:"",open:"",busy:""};const SOPS_FROM="office@midamericameter.com";
-async function sopsLoad(force){if(SOPS.state==="loading"||(SOPS.state==="ready"&&!force))return;SOPS.state="loading";render();
+SOPS.notes="idle";SOPS.at=0;
+async function sopsLoadNotes(){if(SOPS.notes==="loading"||SOPS.notes==="ready")return;SOPS.notes="loading";
+  try{const f=await Store.getJson("salesops.json").catch(e=>{if(e.status===404)return {data:null};throw e});SOPS.data={items:{},meetings:[],...((f&&f.data)||{})};SOPS.notes="ready"}catch(e){SOPS.notes="error";SOPS.err=e.message}render()}
+async function sopsLoad(force){if(SOPS.state==="loading")return;if(SOPS.state==="ready"&&!force&&Date.now()-SOPS.at<10*60e3)return;SOPS.state="loading";render();
   try{const [f,qe,ar]=await Promise.all([Store.getJson("salesops.json").catch(e=>{if(e.status===404)return {data:null};throw e}),qbCall("/estimates?open=1"),qbCall("/ar")]);
-    SOPS.data={items:{},meetings:[],...((f&&f.data)||{})};SOPS.qe=qe.estimates||[];SOPS.ar=(ar.invoices||[]).sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));
-    /* copy QuickBooks memo and job progress in once */
+    SOPS.data={items:{},meetings:[],...((f&&f.data)||{})};SOPS.notes="ready";SOPS.qe=qe.estimates||[];SOPS.ar=(ar.invoices||[]).sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));
     const seed=SOPS.qe.filter(e=>!SOPS.data.items["qe:"+e.id]&&(e.memo||sopsQbProg(e)));
     if(seed.length)SOPS.data=await updateJson("salesops.json",j=>{j.items=j.items||{};seed.forEach(e=>{const k="qe:"+e.id;if(j.items[k])return;j.items[k]={notes:e.memo?[{at:Date.parse(e.updated||e.created)||Date.now(),by:"QuickBooks memo",text:e.memo}]:[],qbProgress:sopsQbProg(e),progress:sopsMapProg(sopsQbProg(e)),updatedAt:0}});return j},{items:{},meetings:[]});
-    SOPS.state="ready"}catch(e){SOPS.state="error";SOPS.err=e.message}render()}
+    SOPS.state="ready";SOPS.at=Date.now();SOPS.err=""}catch(e){SOPS.state="error";SOPS.err=e.message}render()}
 const sopsQbProg=e=>{const c=e.custom||{};const k=Object.keys(c).find(n=>/progress|status/i.test(n));return k?c[k]:""};
 const sopsMapProg=v=>{v=String(v||"").toLowerCase();if(!v)return "";return JOB_STATUSES.find(s=>s.toLowerCase()===v)||JOB_STATUSES.find(s=>v.includes(s.toLowerCase())||s.toLowerCase().includes(v))||""};
 const sopsItem=k=>SOPS.data.items[k]||{notes:[]};
@@ -3949,7 +3954,7 @@ function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
 function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job):it.progress||"";
   if(r.kind==="Product")return `<span class="note">${esc(r.status||"")}</span>`;
   return `<select id="sp-${esc(r.k)}" data-sop="prog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">—</option>${JOB_STATUSES.map(s=>`<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("")}</select>${it.qbProgress&&!r.job&&it.qbProgress!==cur?`<div class="note">QuickBooks: ${esc(it.qbProgress)}</div>`:""}`}
-function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const lastMeet=(SOPS.data.meetings||[]).slice(-1)[0];const changed=lastMeet&&it.updatedAt>lastMeet.at;
+function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
   const link=r.go?`<a href="#${esc(r.go)}">${esc(r.ref)}</a>`:r.href?`<a href="${esc(r.href)}" target="_blank" rel="noopener">${esc(r.ref)}</a>`:esc(r.ref);
   return `<tr${changed?' style="background:#fff8e6"':""}><td><b>${esc(r.cust||"")}</b><div class="note">${link}${r.po?" · PO "+esc(r.po):""}${r.kind&&!ar?" · "+esc(r.kind):""}</div></td>
@@ -3958,7 +3963,7 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
     <td>${ar?`<span class="note">${r.emailStatus==="EmailSent"?"QuickBooks emailed it":"Not emailed from QuickBooks"}</span>`:sopsProgHtml(r)}</td>
     <td style="max-width:320px">${last?`<span>${esc(last.text)}</span><div class="note">${esc(last.by)} · ${fmtDay(last.at)}${(it.notes||[]).length>1?` · ${it.notes.length} notes`:""}</div>`:'<span class="muted">—</span>'}</td>
     <td>${fu?`<span class="jstat ${fu.date<=today()?"warn":"info"}">${esc(fmtDay(fu.date+"T12:00"))}</span><div class="note">${esc(fu.what)}${fu.who?" · "+esc(fu.who):""}</div>`:""}</td>
-    <td><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button></td></tr>
+    <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button>${r.qb&&!r.job&&/pending/i.test(r.qb.status)?`<button class="btn small" data-act="sop-qbst" data-k="${esc(r.k)}" data-st="Accepted" title="Marks it Accepted in QuickBooks">Accepted</button><button class="btn small" data-act="sop-qbst" data-k="${esc(r.k)}" data-st="Rejected" title="Marks it Declined in QuickBooks">Declined</button>`:""}</div></td></tr>
     ${open?`<tr><td colspan="7"><div class="stack" style="gap:6px;background:var(--bg,#f6f7f9);padding:8px;border-radius:8px">
       ${(it.notes||[]).length?`<div class="stack" style="gap:2px">${it.notes.slice(-6).map(n=>`<div class="note"><b>${fmtDay(n.at)} ${esc(n.by)}:</b> ${esc(n.text)}</div>`).join("")}</div>`:""}
       <label class="f">New note<input id="sop-note" placeholder="${ar?"e.g. Called AP, check cut 12/20":"e.g. Waiting on their budget approval"}"></label>
@@ -3966,26 +3971,25 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
         <label class="f" style="flex:1">What to do<input id="sop-fuwhat" value="${esc((fu&&fu.what)||(ar?"Follow up on the past-due invoice":"Follow up on the estimate"))}"></label>
         <label class="f">Who<select id="sop-fuwho" style="width:auto">${["Connor","Hayes"].map(n=>`<option ${((fu&&fu.who)||(ar?"Connor":"Connor"))===n?"selected":""}>${n}</option>`).join("")}</select></label>
         <button class="btn primary small" data-act="sop-save" data-k="${esc(r.k)}" ${SOPS.busy?"disabled":""}>Save</button>${fu?`<button class="btn small" data-act="sop-fudone" data-k="${esc(r.k)}">Follow-up done</button>`:""}</div></div></td></tr>`:""}`}
-function sopsSection(key,title,rows,ar){const head=ar?["Customer","Balance","Due","QuickBooks","Latest note","Follow up",""]:["Customer","Amount","Age","Progress","Latest note","Follow up",""];
-  return ordGroup("sop-"+key,title,rows.length,`<div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div>`)}
-function sopsHtml(){if(!isAdmin())return "";if(!qbOn())return `<div class="panel"><div class="bd note">Connect QuickBooks to use the weekly meeting.</div></div>`;
-  if(SOPS.state==="idle"){setTimeout(()=>sopsLoad(),0)}
-  if(SOPS.state!=="ready")return `<div class="panel"><div class="hd"><h2>Weekly sales &amp; operations</h2></div><div class="bd note">${SOPS.state==="error"?"Couldn't load: "+esc(SOPS.err)+' <button class="btn small" data-act="sop-reload">Try again</button>':"Loading estimates and accounts receivable from QuickBooks…"}</div></div>`;
-  const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));
-  const sum=l=>l.reduce((a,r)=>a+(num(r.amt)||0),0);const arT=ar.reduce((a,r)=>a+num(r.balance),0);
-  const bucket=(lo,hi)=>ar.filter(r=>r.overdue>=lo&&r.overdue<=hi).reduce((a,r)=>a+num(r.balance),0);
-  const lastMeet=(SOPS.data.meetings||[]).slice(-1)[0];
-  return `<div class="panel"><div class="hd"><h2>Weekly sales &amp; operations</h2><div class="row"><span class="note">${lastMeet?`Last meeting ${fmtDay(lastMeet.at)}; rows changed since are highlighted`:"First meeting"}</span><button class="btn small" data-act="sop-reload">Refresh from QuickBooks</button><button class="btn small primary" data-act="sop-finish">${SOPS.busy==="finish"?"Sending…":"Finish the meeting"}</button></div></div>
-    <div class="bd"><div class="row" style="gap:18px;flex-wrap:wrap">
-      <div><div class="note">Accepted, not invoiced</div><b style="font-size:1.2em">${money(sum(R.acc))}</b> <span class="note">(${R.acc.length})</span></div>
-      <div><div class="note">Pending estimates</div><b style="font-size:1.2em">${money(sum(R.pen))}</b> <span class="note">(${R.pen.length}; ${R.pen.filter(r=>(daysSince(r.date)||0)>30).length} over 30 days)</span></div>
-      <div><div class="note">Accounts receivable</div><b style="font-size:1.2em">${money(arT)}</b> <span class="note">current ${money(bucket(0,0))} · 1–30 ${money(bucket(1,30))} · 31–60 ${money(bucket(31,60))} · 61–90 ${money(bucket(61,90))} · 90+ ${money(bucket(91,1e6))}</span></div></div></div></div>
-    ${sopsSection("acc","1. Accepted, not yet invoiced",R.acc)}${sopsSection("pen","2. Pending estimates",R.pen)}${sopsSection("ar","3. Accounts receivable",ar,true)}`}
+let deskTab="todo";
+function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
+function deskTabs(){if(!isAdmin())return "";const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
+  return `<div class="row" role="tablist">${[["todo","To do"],["acc","Accepted estimates"+n("acc")],["pen","Pending estimates"+n("pen")],["ar","Accounts receivable"+n("ar")]].map(([k,t])=>`<button class="btn small ${deskTab===k?"primary":""}" data-act="desk-tab" data-tab="${k}" role="tab" aria-selected="${deskTab===k}">${t}</button>`).join("")}</div>`}
+function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd note">Connect QuickBooks to see estimates and accounts receivable.</div></div>`;
+  if(SOPS.state!=="ready"||Date.now()-SOPS.at>10*60e3)setTimeout(()=>sopsLoad(),0);
+  if(SOPS.state!=="ready")return `<div class="panel"><div class="bd note">${SOPS.state==="error"?"Couldn't load: "+esc(SOPS.err)+' <button class="btn small" data-act="sop-reload">Try again</button>':"Loading estimates and accounts receivable from QuickBooks…"}</div></div>`;
+  const D=sopsData();const rows=D[tab];const ar=tab==="ar";const sum=rows.reduce((a,r)=>a+(ar?num(r.balance):num(r.amt)||0),0);
+  const bucket=(lo,hi)=>D.ar.filter(r=>r.overdue>=lo&&r.overdue<=hi).reduce((a,r)=>a+num(r.balance),0);
+  const line=ar?`<b>${money(sum)}</b> owed on ${rows.length} invoices <span class="note">· current ${money(bucket(0,0))} · 1–30 ${money(bucket(1,30))} · 31–60 ${money(bucket(31,60))} · 61–90 ${money(bucket(61,90))} · 90+ ${money(bucket(91,1e6))}</span>`
+    :`<b>${money(sum)}</b> in ${rows.length} ${tab==="acc"?"accepted estimates not yet invoiced":"pending estimates"}${tab==="pen"?` <span class="note">· ${rows.filter(r=>(daysSince(r.date)||0)>30).length} waiting over 30 days</span>`:""}`;
+  const head=ar?["Customer","Balance","Due","QuickBooks","Latest note","Follow up",""]:["Customer","Amount","Age","Progress","Latest note","Follow up",""];
+  return `<div class="panel"><div class="hd"><div>${line}</div><div class="row"><span class="note">From QuickBooks at ${fmtTime(SOPS.at)} · rows changed in the last 7 days are highlighted</span><button class="btn small" data-act="sop-reload">Refresh</button><button class="btn small" data-act="sop-summary">${SOPS.busy==="summary"?"Sending…":"Email a summary"}</button></div></div>
+    <div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div></div>`}
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="prog")return;const k=el.dataset.k;const v=el.value;
   try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
     await sopsSave(k,it=>{it.progress=v});toast("Progress saved")}catch(x){toast("Couldn't save: "+x.message)}render()});
 /* Sales desk: meeting follow-ups that are due */
-function sopsDue(){if(SOPS.state!=="ready"&&isAdmin()&&qbOn()&&SOPS.state==="idle")setTimeout(()=>sopsLoad(),0);const t=today();
+function sopsDue(){if(isAdmin()&&SOPS.notes==="idle")setTimeout(sopsLoadNotes,0);const t=today();
   return Object.entries(SOPS.data.items||{}).filter(([k,it])=>it.fu&&!it.fu.done&&it.fu.date<=t).map(([k,it])=>({k,it}))}
 let SOPMAIL=null;
 function sopsDeskHtml(){const due=sopsDue();if(!due.length)return "";const R=SOPS.state==="ready"?sopsRows():{acc:[],pen:[]};
@@ -4004,7 +4008,7 @@ async function sopsAction(act,a){const k=a.dataset.k;
   if(act==="sop-fudone"){try{await sopsSave(k,it=>{if(it.fu)it.fu={...it.fu,done:true,doneAt:Date.now(),doneBy:userBy()}});toast("Follow-up done")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="sop-snooze"){try{await sopsSave(k,it=>{if(it.fu)it.fu={...it.fu,date:addDays(today(),7)}});toast("Moved to next week")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="sop-mailx"){SOPMAIL=null;render();return true}
-  if(act==="sop-mail"){const i=SOPS.ar.find(x=>"inv:"+x.id===k);if(!i)return true;const late=i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0;
+  if(act==="sop-mail"){if(SOPS.state!=="ready"){toast("Loading the invoice from QuickBooks…");await sopsLoad(true)}const i=SOPS.ar.find(x=>"inv:"+x.id===k);if(!i){toast("That invoice isn't open in QuickBooks any more (paid?).");return true}const late=i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0;
     SOPMAIL={k,to:i.email||((qboFor(i.customer)||{}).emails||[]).join(", "),subject:`Invoice ${i.docNumber} from Mid America Meter LLC${late?" is past due":""}`,
       body:`Hello,\n\nThis is a friendly reminder that invoice ${i.docNumber}${i.po?` (your PO ${i.po})`:""} for ${money(num(i.balance))} ${late?`was due ${fmtDay(i.dueDate+"T12:00")} and is now ${late} days past due`:`is due ${fmtDay(i.dueDate+"T12:00")}`}. A copy is attached.\n\nIf it has already been paid, thank you, and please disregard this note. If anything is holding it up, just reply and let us know.\n\nThank you,\n\nMid America Meter LLC\n${SOPS_FROM}\n763-478-8041`};render();return true}
   if(act==="sop-send"){const i=SOPS.ar.find(x=>"inv:"+x.id===k);if(!i||!SOPMAIL)return true;const to=String(($("#sm-to")||{}).value||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter who to send it to.");return true}
@@ -4012,16 +4016,20 @@ async function sopsAction(act,a){const k=a.dataset.k;
     try{const j=await qbCall(`/invoice/${encodeURIComponent(i.id)}/pdf`);await Store.sendMail({from:SOPS_FROM,to,cc:[],subject:SOPMAIL.subject,body:SOPMAIL.body,attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:`Invoice ${i.docNumber}.pdf`,contentType:"application/pdf",contentBytes:j.pdf}]});
       await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:Date.now(),by:userBy(),text:`Reminder emailed to ${to.join(", ")} from office@`}];if(it.fu)it.fu={...it.fu,done:true,doneAt:Date.now(),doneBy:userBy()}});
       SOPMAIL=null;toast("Reminder sent from office@ with the invoice PDF")}catch(e){if(SOPMAIL)SOPMAIL.busy=false;toast("Couldn't send: "+e.message+(/403|denied|SendAs/i.test(e.message)?" (you need Send As on office@)":""))}render();return true}
-  if(act==="sop-finish"){SOPS.busy="finish";render();
-    try{const R=sopsRows();const t=Date.now();const lastMeet=(SOPS.data.meetings||[]).slice(-1)[0];const since=lastMeet?lastMeet.at:0;
+  if(act==="sop-qbst"){const id=k.slice(3);const st=a.dataset.st;a.disabled=true;
+    try{await qbCall(`/estimate/${encodeURIComponent(id)}/status`,{method:"POST",json:{status:st}});SOPS.qe=SOPS.qe.map(e=>String(e.id)===id?{...e,status:st}:e).filter(e=>/^(pending|accepted)$/i.test(e.status));
+      await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:Date.now(),by:userBy(),text:st==="Accepted"?"Marked Accepted":"Marked Declined"}]});toast(st==="Accepted"?"Marked Accepted in QuickBooks: it's now under Accepted estimates":"Marked Declined in QuickBooks")}
+    catch(e){toast("Couldn't update QuickBooks: "+e.message)}render();return true}
+  if(act==="sop-summary"||act==="sop-finish"){SOPS.busy="summary";render();
+    try{const R=sopsRows();const t=Date.now();const lastMeet=(SOPS.data.meetings||[]).slice(-1)[0];const since=Math.max(lastMeet?lastMeet.at:0,t-7*864e5);
       const fus=Object.entries(SOPS.data.items||{}).filter(([k,it])=>it.fu&&!it.fu.done).sort((a,b)=>a[1].fu.date.localeCompare(b[1].fu.date));
       const name=k=>{const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r)return `${r.cust} ${r.ref}`;const i=SOPS.ar.find(x=>"inv:"+x.id===k);return i?`${i.customer} invoice ${i.docNumber}`:k};
       const notes=Object.entries(SOPS.data.items||{}).flatMap(([k,it])=>(it.notes||[]).filter(n=>n.at>since&&n.by!=="QuickBooks memo").map(n=>`  ${name(k)}: ${n.text} (${n.by})`));
       const arT=SOPS.ar.reduce((a,r)=>a+num(r.balance),0);const sum=l=>l.reduce((a,r)=>a+(num(r.amt)||0),0);
-      const body=`Weekly sales and operations, ${fmtDay(t)}\n\nAccepted, not invoiced: ${money(sum(R.acc))} (${R.acc.length})\nPending estimates: ${money(sum(R.pen))} (${R.pen.length})\nAccounts receivable: ${money(arT)} (${SOPS.ar.length} invoices)\n\nNotes from this meeting:\n${notes.join("\n")||"  (none)"}\n\nOpen follow-ups:\n${fus.map(([k,it])=>`  ${fmtDay(it.fu.date+"T12:00")} ${it.fu.who||""}: ${name(k)}, ${it.fu.what}`).join("\n")||"  (none)"}\n\nThe follow-ups show on the Sales desk on their dates.`;
-      await Store.sendMail({from:salesFrom(),to:["connor@midamericameter.com","hayes@midamericameter.com"],cc:[],subject:`Weekly sales and operations, ${fmtDay(t)}`,body,attachments:[]});
-      SOPS.data=await updateJson("salesops.json",j=>({...j,meetings:[...(j.meetings||[]),{at:t,by:userBy()}]}),{items:{},meetings:[]});toast("Meeting saved and the summary emailed to you both")}
-    catch(e){toast("Couldn't finish: "+e.message)}SOPS.busy="";render();return true}
+      const body=`Sales and AR summary, ${fmtDay(t)}\n\nAccepted, not invoiced: ${money(sum(R.acc))} (${R.acc.length})\nPending estimates: ${money(sum(R.pen))} (${R.pen.length})\nAccounts receivable: ${money(arT)} (${SOPS.ar.length} invoices)\n\nNotes since ${fmtDay(since)}:\n${notes.join("\n")||"  (none)"}\n\nOpen follow-ups:\n${fus.map(([k,it])=>`  ${fmtDay(it.fu.date+"T12:00")} ${it.fu.who||""}: ${name(k)}, ${it.fu.what}`).join("\n")||"  (none)"}\n\nThe follow-ups show on the Sales desk on their dates.`;
+      await Store.sendMail({from:salesFrom(),to:["connor@midamericameter.com","hayes@midamericameter.com"],cc:[],subject:`Sales and AR summary, ${fmtDay(t)}`,body,attachments:[]});
+      SOPS.data=await updateJson("salesops.json",j=>({...j,meetings:[...(j.meetings||[]),{at:t,by:userBy()}]}),{items:{},meetings:[]});toast("Summary emailed to you both")}
+    catch(e){toast("Couldn't send: "+e.message)}SOPS.busy="";render();return true}
   return false}
 /* ================= Fill estimate lines from the PO (v1.33.2) =================
    Each PO item is matched to a QuickBooks item: a remembered match for this customer first (config "poitems": {customer: {po text: itemId}},
