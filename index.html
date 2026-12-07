@@ -447,7 +447,7 @@ function render(){
   const reviewN=[...S.meters.values()].filter(m=>m.status==="ready"||m.status==="question").length;
   const deskN=REQ.state==="ready"?deskCount():0;
   const ordN=REQ.state==="ready"?ordersReadyN():0;
-  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Orders"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["reports","Reports"],["setup","Settings"]]:[])]
+  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Shipping"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["reports","Reports"],["setup","Settings"]]:[])]
     .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto","shoptime"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
   $("#nav").hidden=mode!=="ready";{const g=$("#gsearch");g.hidden=mode!=="ready";if(r.v==="find"&&document.activeElement!==g)g.value=r.id||"";}
@@ -1360,6 +1360,7 @@ document.addEventListener("input",e=>{
   if(t.id==="desk-search"){deskSearch=t.value;render();return}
   if(t.id==="vl-add"&&t.value){const keep={};document.querySelectorAll("[data-vlead]").forEach(el=>keep[el.dataset.vlead]=el.value);const d=($("#vl-def")||{}).value;vleadAdd.push(t.value);render();
     document.querySelectorAll("[data-vlead]").forEach(el=>{if(keep[el.dataset.vlead]!=null)el.value=keep[el.dataset.vlead]});if(d!=null&&$("#vl-def"))$("#vl-def").value=d;const ne=document.querySelector(`[data-vlead="${t.value}"]`);if(ne)ne.focus();return}
+  if(t.dataset&&t.dataset.outjob){const o=S.orders.get(t.dataset.outjob);if(o)jobOutSet(o,t.value).then(()=>{toast(`${o.client}: ${t.value}${t.value==="Picked up"?" (job marked Shipped)":""}`);render()}).catch(e=>toast("Couldn't save: "+e.message));return}
   if(t.dataset&&t.dataset.ordst){const r=REQ.list.find(x=>String(x.id)===t.dataset.ordst);if(r&&r.order&&r.order.status!==t.value)ordSet(r,t.value).then(()=>{toast(`${r.customer}: ${t.value}`);render()}).catch(e=>toast("Couldn't save: "+e.message));return}
   if(t.dataset&&t.dataset.fu&&fuBox){fuBox[t.dataset.fu]=t.type==="checkbox"?t.checked:t.value;return}
   if(t.dataset&&t.dataset.inq&&inqDraft){if(t.type==="radio"){inqDraft.choice=t.value;render();return}inqDraft[t.dataset.inq]=t.value;
@@ -1463,7 +1464,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.43";
+const APP_VERSION="1.44";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3501,7 +3502,7 @@ const isAdmin=()=>custApprover();
 const ORDER_STEPS=["Scheduled","Waiting on parts","Ready to fill","Filling","Packed","Awaiting pick up","Picked up","Complete"];
 const ORDER_CLS={"Filling":"info","Scheduled":"info","Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
 const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order&&!r.order.cancelled):[];
-const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length;
+const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length+shipJobsList().filter(o=>jobOutStep(o)==="Ready to pack").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
 function ordShipTo(r){const a=ADDR.state==="ready"?defaultAddr(r.customer):null;if(a)return addrLine(a);const c=qboFor(r.customer);return c&&c.ship?String(c.ship).replace(/\n/g,", "):""}
 const ordShipToFull=r=>(r.est&&r.est.shipTo?String(r.est.shipTo).replace(/\n/g,", "):"")||ordShipTo(r);
@@ -3567,7 +3568,8 @@ function viewOrders(){
   if(tab==="later")list=list.filter(r=>r.order.status!=="Complete"&&isLater(r));
   if(tab==="done")list=list.filter(r=>r.order.status==="Complete").reverse();
   const pl=parents.filter(p=>ordMatch(p,q)||ordChildren(p).some(c=>ordMatch(c,q))).filter(p=>tab==="done"?p.order.status==="Complete":tab==="all"?true:p.order.status!=="Complete");
-  const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)).length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)).length};
+  const jobsOut=shipJobsList().filter(o=>jobOutMatch(o,q));const jobsPicked=shipJobsPicked().filter(o=>jobOutMatch(o,q));
+  const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)).length+shipJobsList().length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)).length};
   const tabs=[["now",`Now (${cnt.now})`],["later",`Later (${cnt.later})`],["all","All"],["done","Done"]];
   const cards=l=>l.map(ordCard).join("")||'<span class="muted">None.</span>';
   const future=pl.length?ordGroup("future","Future scheduled shipments",pl.length,pl.map(ordParentRow).join(""),"Orders that ship in parts on set dates"):"";
@@ -3576,20 +3578,23 @@ function viewOrders(){
     body=future+([...by.entries()].map(([m,l])=>ordGroup("m-"+m,m==="No date"?m:new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}),l.length,cards(l))).join("")||'<div class="empty">Nothing scheduled more than 2 weeks out.</div>')}
   else if(tab==="done")body=ordGroup("done","Complete",list.length,cards(list.slice(0,100))+(list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""))+future;
   else{/* closest to going out the door first */
-    const order=tab==="all"?["Awaiting pick up","Packed","Filling","Ready to fill","Waiting on parts","Picked up","Scheduled","Complete"]:["Awaiting pick up","Packed","Filling","Ready to fill","Waiting on parts"];
-    const grp=st=>{const l=list.filter(r=>r.order.status===st);return (l.length||tab==="now")?ordGroup("s-"+st,st,l.length,cards(st==="Complete"?l.slice(-50).reverse():l),ORD_NOTES[st]):""};
-    body=(tab==="now"&&!q?pickupPanelHtml():"")+order.map(grp).join("")+future
-      +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");return l.length?ordGroup("s-Picked up","Picked up",l.length,cards(l),ORD_NOTES["Picked up"]):""})():"")
-      +(tab==="now"&&!q?shipJobsPanelHtml():"");
-    if(q&&!list.length&&!pl.length)body='<div class="empty">No orders match.</div>'}
-  return `<div class="stack"><div class="row spread"><h1>Orders</h1><div class="row"><input id="osearch" type="search" placeholder="Customer, PO, estimate, item or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
-    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching all orders":tab==="now"?"Overdue, due in the next 2 weeks, and in progress":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
+    const G=[["Awaiting pick up",["Awaiting pick up"],"Awaiting pick up"],["Packed",["Packed"],"Packed"],["Ready to pack",["Filling","Ready to fill"],"Ready to pack"],["Waiting on parts",["Waiting on parts"],null],
+      ...(tab==="all"?[["Picked up",["Picked up"],null],["Scheduled",["Scheduled"],null],["Complete",["Complete"],null]]:[])];
+    const note={"Ready to pack":"Product orders to pick and pack (Filling = being packed now), and testing jobs whose meters are ready to go back","Waiting on parts":ORD_NOTES["Waiting on parts"]};
+    const grp=([title,sts,jstep])=>{const l=list.filter(r=>sts.includes(r.order.status));const js=jstep?jobsOut.filter(o=>jobOutStep(o)===jstep):[];const n=l.length+js.length;
+      return (n||tab==="now")?ordGroup("s-"+title,title,n,(cards(title==="Complete"?l.slice(-50).reverse():l).replace('<span class="muted">None.</span>',js.length?"":'<span class="muted">None.</span>'))+js.map(jobOutCard).join(""),note[title]||ORD_NOTES[title]):""};
+    body=(tab==="now"&&!q?pickupPanelHtml():"")+G.map(grp).join("")+future
+      +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");const n=l.length+jobsPicked.length;return n?ordGroup("s-Picked up","Picked up",n,(l.length?cards(l):"")+jobsPicked.map(jobOutCard).join(""),"Gone out the door; product orders still need their invoice"):""})():"");
+    if(q&&!list.length&&!pl.length&&!jobsOut.length&&!jobsPicked.length)body='<div class="empty">Nothing matches.</div>'}
+  return `<div class="stack"><div class="row spread"><h1>Shipping</h1><div class="row"><input id="osearch" type="search" placeholder="Customer, PO, estimate, item, job or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
+    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching everything going out":tab==="now"?"Everything going out: product orders due in the next 2 weeks and meters going back":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
       <button class="btn small" data-act="ord-grp-all" style="margin-left:auto">${ordGrpOpen.size?"Collapse all":"Expand all"}</button></div>
     ${body}</div>`}
 async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||userName();const o={...(r.order||{})};
   if(st)o.log=[...(o.log||[]),{status:st,at:Date.now(),by}];if(st)o.status=st;if(note!=null)o.note=note;
   await saveReq(r,{order:o});if(ordSeen)ordSeen.add(String(r.id))}
 async function ordAction(act,a){
+  if(act==="ord-out"){const o=S.orders.get(a.dataset.id);if(!o)return true;a.disabled=true;try{await jobOutSet(o,a.dataset.st);toast(`${o.client}: ${a.dataset.st}${a.dataset.st==="Picked up"?" (job marked Shipped)":""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-done"){ordShowDone=!ordShowDone;render();return true}
   if(act==="ord-tab"){ordTab=a.dataset.tab;ordQ="";render();return true}
   if(act==="ord-grp"){const k=a.dataset.k;ordGrpOpen.has(k)?ordGrpOpen.delete(k):ordGrpOpen.add(k);try{localStorage.setItem("mam-ordgrp",JSON.stringify([...ordGrpOpen]))}catch(e){}render();return true}
@@ -3703,6 +3708,26 @@ function shipJobPanel(o){if(!reqApi())return "";const t=shipTarget("job",o.id);c
     ${(o.poFiles||[]).length?poReadHtml("job",o.id,o.poRead,true):""}${o.shipTo?`<div class="note">Ships back to (from the PO): ${esc(String(o.shipTo).replace(/\n/g,", "))}</div>`:""}
     ${shipListHtml(t)||(open?"":`<span class="note">Ship the meters back with a FedEx or UPS label; the charge fills the estimate's ${esc(shipItemName())} line. Spee-Dee: type it on the estimate.</span>`)}${open?shipPanelHtml(t):""}</div></div>`}
 /* Orders tab: testing jobs ready to go back to the customer (and any job labeled today) */
+/* ---------- Shipping queue (v1.44): everything going out the door ----------
+   Product orders by order.status (Ready to fill / Filling → Ready to pack, then Packed, Awaiting pick up, Picked up).
+   Service jobs at job status Ready to ship join the queue; their shipping step is o.out = {step, at, log} (o.ship is the shipping charge).
+   Picked up sets the job to Shipped. A FedEx/UPS label moves an order or job to Awaiting pick up. */
+const OUT_STEPS=["Ready to pack","Packed","Awaiting pick up","Picked up"];
+const jobOutStep=o=>(o.out&&o.out.step&&o.out.step!=="Picked up")?o.out.step:"Ready to pack";
+const shipJobsList=()=>[...S.orders.values()].filter(o=>!o.batch&&jobStatus(o)==="Ready to ship");
+const shipJobsPicked=()=>[...S.orders.values()].filter(o=>!o.batch&&jobStatus(o)==="Shipped"&&o.out&&o.out.step==="Picked up"&&(o.out.at||0)>Date.now()-3*864e5);
+async function jobOutSet(o,step){const by=userBy();const n={...S.orders.get(String(o.id))};const now=Date.now();
+  n.out={...(n.out||{}),step,at:now,log:[...((n.out||{}).log||[]),{step,at:now,by}]};
+  if(step==="Picked up"&&jobStatus(n)!=="Shipped"){n.status="Shipped";n.statusLog=[...(n.statusLog||[]),{status:"Shipped",at:now,by:userName(),auto:true}]}
+  if(step!=="Picked up"&&jobStatus(n)==="Shipped"){n.status="Ready to ship";n.statusLog=[...(n.statusLog||[]),{status:"Ready to ship",at:now,by:userName(),auto:true}]}
+  await put("orders",n.id,n)}
+const jobOutMatch=(o,q)=>!q||[o.client,jobName(o),o.po,o.est&&o.est.num,o.estimate,...(((o.est||o).shipments)||[]).map(x=>x.tracking)].some(v=>String(v||"").toLowerCase().includes(q));
+function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
+  return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><span class="jstat warn">Meters going back</span> <b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est&&!String(jobName(o)).includes(o.est.num)?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
+      <div class="note">${n} meter${n===1?"":"s"}${o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
+      ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div><span class="jstat ${ORDER_CLS[st]||"info"}">${esc(st)}</span></div>
+    <div class="row" style="margin-top:6px">${nx?`<button class="btn small primary" data-act="ord-out" data-id="${o.id}" data-st="${esc(nx)}">Mark ${esc(nx.toLowerCase())}</button>`:""}
+      <select data-outjob="${o.id}" style="width:auto" aria-label="Shipping step">${OUT_STEPS.map(x=>`<option ${x===st?"selected":""}>${esc(x)}</option>`).join("")}</select>${open||picked?"":shipOpenBtn("job",o.id)}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}</div>`}
 function shipJobsPanelHtml(){const d=today();
   const list=[...S.orders.values()].filter(o=>!o.batch&&(jobStatus(o)==="Ready to ship"||((o.est||o).shipments||[]).some(x=>x.date===d&&!x.voided)));
   if(!list.length)return "";
@@ -3758,6 +3783,8 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
       if(blob){openPdf(blob,`Label ${res.tracking}.pdf`);path=`labels/${today().slice(0,7)}/${r.carrier} ${safeName(res.tracking)}.pdf`;try{await Store.putFile(path,blob)}catch(e){path=""}}
       const s={carrier:r.carrier,service:r.service,name:r.name,tracking:res.tracking,trackings:res.trackings||[],charge:String(num(res.charge)>0?res.charge:r.amount),pkgs:SHP.pkgs.length,weight:SHP.pkgs.reduce((x,p)=>x+(num(p.weight)||0),0),date:today(),at:Date.now(),by,label:path,...(res.test?{test:true}:{})};
       const fresh=shipTarget(t.kind,t.id);const h={...fresh.holder};h.shipments=[...(h.shipments||[]),s];h.ship=shipSummary(h,h.shipments);await fresh.save(h);
+      if(!res.test){try{if(t.kind==="sale"){const rr=REQ.list.find(x=>String(x.id)===String(t.id));if(rr&&rr.order&&["Ready to fill","Filling","Packed"].includes(rr.order.status))await ordSet(rr,"Awaiting pick up")}
+        else{const o=S.orders.get(String(t.id));if(o&&jobStatus(o)==="Ready to ship"&&jobOutStep(o)!=="Awaiting pick up")await jobOutSet(o,"Awaiting pick up")}}catch(e){}}
       SHP=null;
       toast(res.test?`Test label made (${res.tracking}): not billed and can't be shipped.`:`${r.name} label made: ${res.tracking}. ${money(estShipAmt(h.ship))} goes on the invoice.`)}
     catch(e){toast("Couldn't make the label: "+e.message);if(SHP)SHP.busy=""}render();return true}
