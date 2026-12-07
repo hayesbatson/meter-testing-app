@@ -234,7 +234,15 @@ export async function handleQbo(req, env, g, url, json) {
     }
     if (path === "/items" && req.method === "GET") {
       const rows = await queryAll(env, g, "select * from Item where Active = true");
-      return json({ items: rows.filter(i => i.Type !== "Category").map(i => ({ id: i.Id, name: i.FullyQualifiedName || i.Name, type: i.Type, price: i.UnitPrice || 0, desc: i.Description || "", cost: i.PurchaseCost || 0, vendorId: (i.PrefVendorRef && i.PrefVendorRef.value) || "", purchaseDesc: i.PurchaseDesc || "" })) });
+      return json({ items: rows.filter(i => i.Type !== "Category").map(i => ({ id: i.Id, name: i.FullyQualifiedName || i.Name, type: i.Type, price: i.UnitPrice || 0, desc: i.Description || "", cost: i.PurchaseCost || 0, vendorId: (i.PrefVendorRef && i.PrefVendorRef.value) || "", purchaseDesc: i.PurchaseDesc || "", ...(i.Type === "Inventory" ? { onHand: Number(i.QtyOnHand) || 0 } : {}) })) });
+    }
+    /* current stock for a few items: /stock?ids=12,15 -> {stock:{"12":{type,onHand}}} */
+    if (path === "/stock" && req.method === "GET") {
+      const ids = String(url.searchParams.get("ids") || "").split(",").map(x => x.trim()).filter(x => /^\d{1,12}$/.test(x)).slice(0, 100);
+      if (!ids.length) return json({ stock: {} });
+      const rows = await queryAll(env, g, `select * from Item where Id in (${ids.map(x => `'${x}'`).join(",")})`);
+      const stock = {}; rows.forEach(i => { stock[i.Id] = { type: i.Type, onHand: i.Type === "Inventory" ? Number(i.QtyOnHand) || 0 : null }; });
+      return json({ stock });
     }
     if (path === "/customers" && req.method === "GET") {
       const rows = await queryAll(env, g, "select * from Customer where Active = true");
