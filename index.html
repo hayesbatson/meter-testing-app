@@ -504,7 +504,10 @@ function accList(m){const r=meterResult(m);return r.final.map(t=>t.pct===null?'<
 let jobSearch="";
 function viewJobs(){
   const q=jobSearch.trim().toLowerCase();
-  const allJobs=[...S.orders.values()].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  const prodJobs=ordersAll().filter(r=>!r.parentId).map(r=>{const st=prodJobStatus(r);const nx=r.order.scheduled?ordChildren(r).find(c=>c.order.status!=="Complete"):null;
+    return {pj:r,id:"p"+r.id,client:r.customer,status:st,estimate:(r.est&&r.est.num)||(r.qbo&&r.qbo.docNumber)||"",po:r.po||"",createdAt:r.createdAt,received:"",scheduled:nx?nx.order.due:(r.order.due||"")}});
+  const jtype=o=>o.pj?"product":o.fieldJob?"field":"shop";
+  const allJobs=[...S.orders.values(),...prodJobs].filter(o=>jobType==="all"||jtype(o)===jobType).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   let meterHits="";
   if(q){
     const hits=[...S.meters.values()].filter(m=>String(m.wo||"").toLowerCase().includes(q)||String(m.serial||"").toLowerCase().includes(q)).slice(0,50);
@@ -512,15 +515,17 @@ function viewJobs(){
       ${hits.map(m=>{const o=S.orders.get(m.orderId);return `<tr class="click" data-go="meter-${m.id}"><td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)}</b></td><td>${esc(o&&o.client)}</td><td>${esc(jobName(o))}</td><td>${fmtDate(m.testDate)}</td><td>${chip(meterResult(normalize(clone(m))).overall)}</td><td data-stop><button class="btn small" data-go="report-${m.id}">Report</button></td></tr>`}).join("")||'<tr><td colspan="7"><div class="empty">No meter has that work order or serial number.</div></td></tr>'}
       </tbody></table></div></div>`;
   }
-  const jobs=sortJobs(allJobs.filter(o=>!q||[o.client,o.estimate,o.po,o.workOrder,o.contact].some(v=>String(v||"").toLowerCase().includes(q)))
+  const jobs=sortJobs(allJobs.filter(o=>!q||[o.client,o.estimate,o.po,o.workOrder,o.contact,...(o.pj?(o.pj.lines||[]).map(l=>l.name):[])].some(v=>String(v||"").toLowerCase().includes(q)))
     .filter(o=>q||jobFilter==="all"||(jobFilter==="now"?jobStatus(o)!=="Complete"&&!(o.scheduled&&o.scheduled>ordWindowEnd()):jobFilter==="later"?jobStatus(o)!=="Complete"&&o.scheduled&&o.scheduled>ordWindowEnd():jobFilter==="open"?jobStatus(o)!=="Complete":jobStatus(o)===jobFilter)));
   const rows=jobs.map(o=>{
+    if(o.pj){const r=o.pj;const nch=r.order.scheduled&&!r.parentId?ordChildren(r).length:0;
+      return `<tr class="click" data-go="sale-${r.id}"><td><span class="jstat info">Product</span></td><td><b>${esc(o.client)}</b>${o.scheduled&&o.status!=="Complete"?` <span class="jstat info">Ships ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${nch?` <span class="jstat info">${nch} shipments</span>`:""}<div class="note">${(r.lines||[]).slice(0,3).map(l=>`${esc(l.qty)} × ${esc(l.name)}`).join(", ")}${(r.lines||[]).length>3?"…":""}</div></td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td colspan="7" class="note">Order ${reqRef(r)} · shipping step: ${esc(r.order.status)}${buyOpen(r).length?" · vendor parts to order":""}</td></tr>`}
     const ms=metersOf(o.id);const res=ms.map(m=>meterResult(normalize(clone(m))));
     const p=res.filter(r=>r.overall==="pass").length,f=res.filter(r=>r.overall==="fail").length;
     const appr=ms.filter(m=>m.status==="approved").length;
     const wos=ms.map(m=>num(m.wo)).filter(n=>n!==null).sort((a,b)=>a-b);
     const nn=(o.notes||[]).length;const last=nn?[...o.notes].sort((a,b)=>b.at-a.at)[0]:null;
-    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b>${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
+    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><span class="jstat ${o.fieldJob?"warn":"none"}">${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</span></td><td><b>${esc(o.client)}</b>${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`}).join("");
   return `<div class="stack">
@@ -529,16 +534,17 @@ function viewJobs(){
     ${meterHits}
     ${histHits(q)}
     <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${jobs.length})</span></h2>
-      <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values()].filter(o=>!o.batch&&jobStatus(o)!=="Complete");const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
+      <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values(),...prodJobs].filter(o=>!o.batch&&jobStatus(o)!=="Complete"&&(jobType==="all"||jtype(o)===jobType));const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
         return [["now",`Now (${open.length-lat})`],["later",`Later (${lat})`],["open","All open"],["all","All"]].map(([v,t])=>`<button class="btn small ${jobFilter===v?"primary":""}" data-act="jf" data-v="${v}">${t}</button>`).join("")})()}</div>
-      <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,x])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
-    <div class="tablewrap"><table class="list"><thead><tr>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
-    <tbody>${rows||`<tr><td colspan="11"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
+      <label class="row" style="gap:8px;font-size:13px">Type<select id="jtype" style="width:auto">${[["all","All types"],["shop","Shop"],["field","Field"],["product","Product orders"]].map(([v,t])=>`<option value="${v}" ${jobType===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,jsLabel(x)+(JS_LABEL_PROD[x]?" / "+JS_LABEL_PROD[x]:"")])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
+    <div class="tablewrap"><table class="list"><thead><tr><th>Type</th>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
+    <tbody>${rows||`<tr><td colspan="12"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
   </div>`;
 }
 function jobFields(o,pre,data){
   const a=o.approval||"";
-  return `<label class="f">Job status<select id="${pre}-status" ${data?'data-of="status"':""}>${JOB_STATUSES.map(x=>`<option ${jobStatus(o)===x?"selected":""}>${esc(x)}</option>`).join("")}</select></label>
+  return `<label class="f">Job status<select id="${pre}-status" ${data?'data-of="status"':""}>${JOB_STATUSES.filter(x=>x!=="Scheduled"||jobStatus(o)==="Scheduled").map(x=>`<option value="${esc(x)}" ${jobStatus(o)===x?"selected":""}>${esc(jsLabel(x))}</option>`).join("")}</select></label>
     <label class="f">Client<input id="${pre}-client" ${data?'data-of="client"':""} data-ac="clients" autocomplete="off" value="${esc(o.client)}"></label>
     <label class="f">QBO estimate #<input id="${pre}-est" ${data?'data-of="estimate"':""} value="${esc(o.estimate)}"></label>
     <label class="f">Client PO #<input id="${pre}-po" ${data?'data-of="po"':""} value="${esc(o.po)}" placeholder="If the client sent one"></label>
@@ -1428,6 +1434,7 @@ document.addEventListener("change",async e=>{
   if(t.id==="rq-customer"&&reqDraft){reqDraft.customer=t.value;const pf=reqPrefillFromCustomer(t.value);["contact","email","phone"].forEach(k=>{if(!reqDraft[k]&&pf[k]){reqDraft[k]=pf[k];const el=$("#rq-"+k);if(el)el.value=pf[k]}});
     const h=$("#rq-hint");if(h){const c=qboFor(t.value);const ad=reqAddresses(t.value);h.innerHTML=t.value.trim()?`<div class="note">${c?"QuickBooks customer.":QBO.state==="ready"?"<b>New customer</b> (not in QuickBooks). The form will also ask for their billing contact, tax-exempt certificate and, if they want it, a net 30 application. Connor or Hayes approves them before the job is created and they're added to QuickBooks.":"Not in QuickBooks."} ${ad.shipTo?"Their default return address will be filled in on the form.":"No return address on file; they'll type it."}</div>`:""}return}
   if(t.id==="jfilter"){jobFilter=t.value;render();return}
+  if(t.id==="jtype"){jobType=t.value;render();return}
   if(t.dataset.ret){const m=S.meters.get(t.dataset.ret);const o=m&&S.orders.get(m.orderId);if(!m)return;const want=t.checked?"return":"scrap";
     const n={...m,disposition:want===((o&&o.disposition)||"return")?"":want};S.meters.set(m.id,n);try{await put("meters",m.id,n)}catch(err){toast("Couldn't save: "+err.message)}render();return}
   if(t.id==="nj-client"){const h=$("#nj-hint");if(h)h.innerHTML=clientHint(t.value);return}
@@ -1456,7 +1463,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.42";
+const APP_VERSION="1.43";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1841,11 +1848,22 @@ function histHits(q){
     </tbody></table></div></div>`;
 }
 /* ---------- job status ---------- */
-const JOB_STATUSES=["Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Complete"];
-const JS_TONE={"Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
+const JOB_STATUSES=["Scheduled","Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Shipped","Complete"];
+/* v1.43: one status list for every job. Product orders are jobs too (stored on MTA Requests with order.status = a shipping step);
+   the same step is labeled by job type. Stored values stay the service names, so nothing old needs changing. */
+const JS_LABEL_ALL={"Products on order":"Waiting on parts","Needs followup":"Needs follow-up"};
+const JS_LABEL_PROD={"Ready for service":"Ready to fill","Service in progress":"Filling"};
+const PROD_STATUSES=["Scheduled","Products on order","Ready for service","Service in progress","Ready to ship","Shipped","Complete"];
+const jsLabel=(st,type)=>(type==="product"&&JS_LABEL_PROD[st])||JS_LABEL_ALL[st]||st;
+const ORD2JS={"Scheduled":"Scheduled","Waiting on parts":"Products on order","Ready to fill":"Ready for service","Filling":"Service in progress","Packed":"Ready to ship","Awaiting pick up":"Ready to ship","Picked up":"Shipped","Complete":"Complete"};
+function prodJobStatus(r){if(!r||!r.order)return r&&r.est&&r.est.status==="Pending"?"Waiting for approval":"";
+  if(r.order.scheduled&&!r.parentId){const open=ordChildren(r).filter(c=>c.order.status!=="Complete");if(!open.length)return "Complete";return ORD2JS[open[0].order.status]||"Scheduled"}
+  return ORD2JS[r.order.status]||"Ready for service"}
+function ordStepFor(js,r){const cur=r&&r.order&&r.order.status;return {"Scheduled":"Scheduled","Products on order":"Waiting on parts","Ready for service":"Ready to fill","Service in progress":"Filling","Ready to ship":["Packed","Awaiting pick up"].includes(cur)?cur:"Packed","Shipped":"Picked up","Complete":"Complete"}[js]||null}
+const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
 const jobStatus=o=>JOB_STATUSES.includes(o&&o.status)?o.status:"Not received";
-const jsChip=o=>{const s=jobStatus(o);return `<span class="jstat ${JS_TONE[s]}">${esc(s)}</span>`};
-let jobSort={key:"status",dir:1},jobFilter="now";
+const jsChip=o=>{const s=jobStatus(o);return `<span class="jstat ${JS_TONE[s]}">${esc(jsLabel(s,o&&o.pj?"product":""))}</span>`};
+let jobSort={key:"status",dir:1},jobFilter="now",jobType="all";
 function sortJobs(list){
   const k=jobSort.key,d=jobSort.dir;const minWo=o=>Math.min(...metersOf(o.id).map(m=>num(m.wo)??Infinity));
   const val=o=>k==="status"?JOB_STATUSES.indexOf(jobStatus(o)):k==="client"?String(o.client||"").toLowerCase():k==="received"?(o.received||""):k==="estimate"?String(o.estimate||""):k==="wo"?minWo(o):k==="meters"?metersOf(o.id).length:0;
@@ -2867,7 +2885,7 @@ function inqCustomerInfo(name){const n=String(name||"").trim();if(!n)return "";c
   const reqs=REQ.list.filter(r=>ckey(r.customer)===ckey(n)&&["sent","submitted","estimate","open"].includes(r.status)&&String(r.id)!==String((inqDraft||{}).leadId||""));
   const jobs=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(n)&&jobStatus(o)!=="Complete");
   return `<div class="callout ${c?"info":"warn"}">${c?`<b>Existing customer</b> (in QuickBooks).`:QBO.state==="ready"?`<b>New customer</b>: not in QuickBooks. They'll set up their account on the same link, and Connor or Hayes approves them.${m.length?` Did you mean ${m.map(x=>`<a href="#" data-act="inq-pick" data-n="${esc(x.name)}">${esc(x.name)}</a>`).join(", ")}?`:""}`:"QuickBooks customer list isn't loaded."}
-    ${reqs.length||jobs.length?`<div style="margin-top:6px"><b>Already open:</b> ${[...reqs.map(r=>`<a href="#req-${r.id}">${reqRef(r)} ${esc(KIND_LABEL[reqKind(r)])} (${esc(REQ_STATUS[r.status]||r.status)})</a>`),...jobs.map(o=>`<a href="#job-${o.id}">${esc(jobName(o))} (${esc(jobStatus(o))})</a>`)].join(" · ")}</div>`:""}</div>`}
+    ${reqs.length||jobs.length?`<div style="margin-top:6px"><b>Already open:</b> ${[...reqs.map(r=>`<a href="#req-${r.id}">${reqRef(r)} ${esc(KIND_LABEL[reqKind(r)])} (${esc(REQ_STATUS[r.status]||r.status)})</a>`),...jobs.map(o=>`<a href="#job-${o.id}">${esc(jobName(o))} (${esc(jsLabel(jobStatus(o)))})</a>`)].join(" · ")}</div>`:""}</div>`}
 function viewInq(){
   if(REQ.state!=="ready")return viewDesk();
   if(!inqDraft)inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[]};const d=inqDraft;const isNew=d.customer.trim()&&!qboFor(d.customer);
@@ -3281,7 +3299,8 @@ function custHub(name){const c=qboFor(name);const reqs=REQ.state==="ready"?REQ.l
     <div class="panel"><div class="hd"><h2>Service authorizations, setup and product estimates</h2></div><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>What</th><th>Status</th><th>Contact</th><th>Created</th></tr></thead><tbody>
       ${reqs.map(r=>`<tr class="click" data-go="${reqKind(r)==="sale"?"sale-":"req-"}${r.id}"><td class="mono">${reqRef(r)}</td><td>${esc(KIND_LABEL[reqKind(r)])}${r.qbo&&r.qbo.docNumber?" "+esc(r.qbo.docNumber):""}</td><td>${reqChip(r)}${r.order?` <span class="jstat ${ORDER_CLS[r.order.status]||"info"}">${esc(r.order.status)}</span>`:""}</td><td>${esc(r.contact)}</td><td>${r.createdAt?fmtDay(r.createdAt):""}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">None yet.</div></td></tr>'}</tbody></table></div></div>
     <div class="panel"><div class="hd"><h2>Jobs</h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Job</th><th>Status</th><th>Estimate</th><th>PO</th><th>Received</th></tr></thead><tbody>
-      ${jobs.map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.batch?o.batch.name:jobName(o))}</b>${o.fieldJob?' <span class="note">field</span>':""}</td><td>${esc(jobStatus(o))}</td><td>${esc(o.estimate||"")}</td><td>${esc(o.po||"")}</td><td>${esc(o.received||"")}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">No jobs yet.</div></td></tr>'}</tbody></table></div></div>
+      ${ordersAll().filter(r=>!r.parentId&&ckey(r.customer)===ckey(name)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>{const st=prodJobStatus(r);return `<tr class="click" data-go="sale-${r.id}"><td><b>Product order ${reqRef(r)}</b><div class="note">${(r.lines||[]).slice(0,2).map(l=>`${esc(l.qty)} × ${esc(l.name)}`).join(", ")}</div></td><td><span class="jstat ${JS_TONE[st]||"info"}">${esc(jsLabel(st,"product"))}</span></td><td>${esc((r.est&&r.est.num)||"")}</td><td>${esc(r.po||"")}</td><td></td></tr>`}).join("")}
+      ${jobs.map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.batch?o.batch.name:jobName(o))}</b>${o.fieldJob?' <span class="note">field</span>':""}</td><td>${esc(jsLabel(jobStatus(o)))}</td><td>${esc(o.estimate||"")}</td><td>${esc(o.po||"")}</td><td>${esc(o.received||"")}</td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">No jobs yet.</div></td></tr>'}</tbody></table></div></div>
     ${c?`<div class="panel"><div class="hd"><h2>Estimates in QuickBooks</h2><span class="note">All of them, whether made here or in QuickBooks</span></div><div class="tablewrap"><table class="list"><thead><tr><th>#</th><th>Date</th><th class="num">Total</th><th>Status</th><th></th></tr></thead><tbody>
       ${!ce||ce.state==="loading"?'<tr><td colspan="5"><div class="empty">Loading…</div></td></tr>':ce.state==="error"?`<tr><td colspan="5"><div class="empty">Couldn't load: ${esc(ce.err)}</div></td></tr>`:ce.list.map(e=>`<tr><td class="mono">${esc(e.docNumber)}</td><td>${esc(e.txnDate)}</td><td class="num">${money2(e.total)}</td><td>${esc(e.status||"")}</td><td><a class="btn small" href="${qbEstUrl(e.id)}" target="_blank" rel="noopener">Open</a></td></tr>`).join("")||'<tr><td colspan="5"><div class="empty">No estimates.</div></td></tr>'}</tbody></table></div></div>`:""}
     ${docs.length?`<div class="panel"><div class="hd"><h2>Documents</h2></div><div class="bd">${docs.join("<br>")}</div></div>`:""}`}
@@ -3479,8 +3498,8 @@ const isAdmin=()=>custApprover();
 
 /* ================= Orders: accepted product estimates for the shop to fill =================
    r.order = {status, log:[{status,at,by,note}], note} on an inquiry of kind "sale". Testing jobs stay on Jobs. */
-const ORDER_STEPS=["Scheduled","Waiting on parts","Ready to fill","Packed","Awaiting pick up","Picked up","Complete"];
-const ORDER_CLS={"Scheduled":"info","Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
+const ORDER_STEPS=["Scheduled","Waiting on parts","Ready to fill","Filling","Packed","Awaiting pick up","Picked up","Complete"];
+const ORDER_CLS={"Filling":"info","Scheduled":"info","Waiting on parts":"warn","Ready to fill":"warn","Packed":"info","Awaiting pick up":"info","Picked up":"approved","Complete":"done"};
 const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&r.order&&!r.order.cancelled):[];
 const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
@@ -3496,7 +3515,7 @@ function ordShipBox(r){const e=r.est;const sh=(e?e.ship:r.ship)||{};const dv=(e&
     ${locked?"":`<button class="btn small" data-act="ord-ship" data-id="${r.id}">Save shipping</button>`}</div>
     ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))} (${money(num(sh.charge))} carrier + ${money(estShipAmt(sh)-num(sh.charge))})</div>`:""}
     ${shipListHtml(t)}${open?shipPanelHtml(t):""}`}
-function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const next=ORDER_STEPS[i+1];const q=r.qbo||{};const last=(o.log||[])[o.log.length-1];const e=r.est;
+function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const next=o.status==="Ready to fill"?"Packed":ORDER_STEPS[i+1];const q=r.qbo||{};const last=(o.log||[])[o.log.length-1];const e=r.est;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
       <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${r.release?` · <span class="jstat info">Shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e?buyChip(r):""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
@@ -3534,7 +3553,7 @@ function ordGroup(key,title,n,body,note){const open=ordGrpForce||ordGrpOpen.has(
   return `<div class="panel"><button type="button" class="hd" data-act="ord-grp" data-k="${esc(key)}" aria-expanded="${open}" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit;color:inherit">
     <h2><span aria-hidden="true" style="display:inline-block;width:1em">${open?"▾":"▸"}</span>${esc(title)} (${n})</h2>${note?`<span class="note">${note}</span>`:""}</button>
     ${open?`<div class="bd stack" style="gap:8px">${body}</div>`:""}</div>`}
-const ORD_NOTES={"Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"Moves to Ready to fill 1 week before its ship date","Complete":"Done and invoiced"};
+const ORD_NOTES={"Filling":"Being picked and packed","Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"Moves to Ready to fill 1 week before its ship date","Complete":"Done and invoiced"};
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   setTimeout(ordPromote,0);
@@ -3557,7 +3576,7 @@ function viewOrders(){
     body=future+([...by.entries()].map(([m,l])=>ordGroup("m-"+m,m==="No date"?m:new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}),l.length,cards(l))).join("")||'<div class="empty">Nothing scheduled more than 2 weeks out.</div>')}
   else if(tab==="done")body=ordGroup("done","Complete",list.length,cards(list.slice(0,100))+(list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""))+future;
   else{/* closest to going out the door first */
-    const order=tab==="all"?["Awaiting pick up","Packed","Ready to fill","Waiting on parts","Picked up","Scheduled","Complete"]:["Awaiting pick up","Packed","Ready to fill","Waiting on parts"];
+    const order=tab==="all"?["Awaiting pick up","Packed","Filling","Ready to fill","Waiting on parts","Picked up","Scheduled","Complete"]:["Awaiting pick up","Packed","Filling","Ready to fill","Waiting on parts"];
     const grp=st=>{const l=list.filter(r=>r.order.status===st);return (l.length||tab==="now")?ordGroup("s-"+st,st,l.length,cards(st==="Complete"?l.slice(-50).reverse():l),ORD_NOTES[st]):""};
     body=(tab==="now"&&!q?pickupPanelHtml():"")+order.map(grp).join("")+future
       +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");return l.length?ordGroup("s-Picked up","Picked up",l.length,cards(l),ORD_NOTES["Picked up"]):""})():"")
@@ -4218,9 +4237,9 @@ function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
   const by=(a,b)=>String(a.cust).localeCompare(String(b.cust));out.acc.sort(by);out.pen.sort((a,b)=>(daysSince(b.date)||0)-(daysSince(a.date)||0));return out}
 function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job):it.progress||"";
   if(r.kind==="Product"||r.prod){const rec=r.k.startsWith("sale:")?REQ.list.find(x=>"sale:"+x.id===r.k):null;const ch=rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
-    if(ch)return `<span class="note">${esc(r.status||"")}</span>`;const oc=rec&&rec.order&&!rec.order.cancelled?rec.order.status:"";
-    return `<select id="spo-${esc(r.k)}" data-sop="oprog" data-k="${esc(r.k)}" aria-label="Order status" style="width:auto;max-width:190px"><option value="">${oc?"—":"Not on Orders yet"}</option>${ORDER_STEPS.map(s=>`<option ${s===oc?"selected":""}>${esc(s)}</option>`).join("")}</select>${oc&&rec.order.due?`<div class="note">ships ${fmtDay(rec.order.due+"T12:00")}</div>`:""}${!oc&&it.progress?`<div class="note">Earlier note: ${esc(it.progress)}</div>`:""}`}
-  return `<select id="sp-${esc(r.k)}" data-sop="prog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">—</option>${JOB_STATUSES.map(s=>`<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("")}</select>${it.qbProgress&&!r.job&&it.qbProgress!==cur?`<div class="note">QuickBooks: ${esc(it.qbProgress)}</div>`:""}`}
+    if(ch)return `<span class="jstat ${JS_TONE[prodJobStatus(rec)]||"info"}">${esc(jsLabel(prodJobStatus(rec),"product"))}</span><div class="note">${esc(r.status||"")}</div>`;const on=rec&&rec.order&&!rec.order.cancelled;const cur=on?prodJobStatus(rec):"";
+    return `<select id="spo-${esc(r.k)}" data-sop="oprog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">${on?"—":"Not started"}</option>${PROD_STATUSES.map(s=>`<option value="${esc(s)}" ${s===cur?"selected":""}>${esc(jsLabel(s,"product"))}</option>`).join("")}</select>${on?`<div class="note">Shipping: ${esc(rec.order.status)}${rec.order.due?` · ships ${fmtDay(rec.order.due+"T12:00")}`:""}</div>`:""}${!on&&it.progress?`<div class="note">Earlier note: ${esc(jsLabel(it.progress))}</div>`:""}`}
+  return `<select id="sp-${esc(r.k)}" data-sop="prog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">—</option>${JOB_STATUSES.map(s=>`<option value="${esc(s)}" ${s===cur?"selected":""}>${esc(jsLabel(s))}</option>`).join("")}</select>${it.qbProgress&&!r.job&&it.qbProgress!==cur?`<div class="note">QuickBooks: ${esc(it.qbProgress)}</div>`:""}`}
 function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
   const link=r.go?`<a href="#${esc(r.go)}">${esc(r.ref)}</a>`:r.href?`<a href="${esc(r.href)}" target="_blank" rel="noopener">${esc(r.ref)}</a>`:esc(r.ref);
@@ -4277,9 +4296,9 @@ document.addEventListener("change",async e=>{const el=e.target;if(!el||el.datase
   try{const n=await sopsSetStatus(el.dataset.k,el.value);toast(`Status: ${el.value==="Rejected"?"Declined":el.value}${el.value==="Accepted"&&el.dataset.k.startsWith("sale:")?" (sent to Orders)":""}${n.length?". "+n.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="oprog")return;const k=el.dataset.k;const v=el.value;if(!v)return;el.disabled=true;
   try{let rec;if(k.startsWith("sale:"))rec=REQ.list.find(x=>"sale:"+x.id===k);else{const q=SOPS.qe.find(x=>"qe:"+x.id===k);if(!q)throw new Error("estimate not found");rec=await sopsQeToSale(q)}
-    const was=!!(rec.order&&!rec.order.cancelled);const notes=await sopsOrderTo(rec,v);
+    const was=!!(rec.order&&!rec.order.cancelled);const notes=await sopsOrderTo(rec,ordStepFor(v,rec));
     if(k.startsWith("qe:")){const id=k.slice(3);SOPS.qe=SOPS.qe.map(x=>String(x.id)===id?{...x,status:"Accepted"}:x)}
-    toast(`${was?"Order":"Accepted and on the Orders tab"}: ${v}${notes.length?". "+notes.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
+    toast(`${was?"Job status":"Accepted, job started"}: ${jsLabel(v,"product")}${notes.length?". "+notes.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="prog")return;const k=el.dataset.k;const v=el.value;
   try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){if(SOPS_AFTER_OK.includes(v)&&((k.startsWith("job:")&&r.job.est&&r.job.est.status==="Pending")||(k.startsWith("qe:")&&/pending/i.test((r.qb||{}).status||""))))await sopsSetStatus(k,"Accepted");
       const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
@@ -4383,7 +4402,7 @@ function viewFind(raw){const q=String(raw||"").trim().toLowerCase();if(!q)return
   const sales=reqs.filter(r=>reqKind(r)==="sale"&&(ordMatch(r,q)||has(r.contact)||has(r.email))).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>{const e=r.est||{};const st=r.order?`Order: ${r.order.status}`:e.status?`Estimate: ${e.status}`:r.status||"";
     return `<tr class="click" data-go="sale-${r.id}"><td><b>${esc(r.customer)}</b>${r.release?` <span class="note">shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}</td><td>${reqRef(r)}${e.num?` · est ${esc(e.num)}`:""}</td><td>${r.po?"PO "+esc(r.po):""}</td><td class="note">${esc((r.lines||[]).map(l=>l.name).join(", ").slice(0,80))}</td><td>${esc(st)}</td><td>${fmtDay(r.createdAt)}</td></tr>`});
   const other=reqs.filter(r=>reqKind(r)!=="sale"&&[r.customer,r.contact,r.email,r.phone,r.po,reqRef(r)].some(has)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>`<tr class="click" data-go="req-${r.id}"><td><b>${esc(r.customer||r.contact||"")}</b></td><td>${reqRef(r)}</td><td>${esc(r.status||"")}</td><td>${fmtDay(r.createdAt)}</td></tr>`);
-  const jobs=[...S.orders.values()].filter(o=>[o.client,o.estimate,o.po,o.workOrder,o.contact,o.est&&o.est.num,o.batch&&o.batch.name].some(has)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b></td><td>${esc(jobName(o))}</td><td>${o.po?"PO "+esc(o.po):""}</td><td>${esc(jobStatus(o))}</td><td>${fmtDay(o.createdAt)}</td></tr>`);
+  const jobs=[...S.orders.values()].filter(o=>[o.client,o.estimate,o.po,o.workOrder,o.contact,o.est&&o.est.num,o.batch&&o.batch.name].some(has)).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(o=>`<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><b>${esc(o.client)}</b></td><td>${esc(jobName(o))}</td><td>${o.po?"PO "+esc(o.po):""}</td><td>${esc(jsLabel(jobStatus(o)))}</td><td>${fmtDay(o.createdAt)}</td></tr>`);
   const meters=[...S.meters.values()].filter(m=>has(m.serial)||has(m.wo)).slice(0,200).map(m=>{const o=S.orders.get(m.orderId);return `<tr class="click" data-go="meter-${m.id}"><td class="mono"><b>${esc(m.serial)}</b></td><td>WO ${esc(m.wo||"")}</td><td>${esc(o&&o.client)}</td><td>${fmtDate(m.testDate)}</td></tr>`});
   const out=sec("Customers",cust,["Customer","Email"])+sec("Orders and estimates",sales,["Customer","Ref","PO","Items","Status","Created"])+sec("Testing jobs",jobs,["Client","Job","PO","Status","Created"])+sec("Meters",meters,["Serial","Work order","Client","Tested"])+sec("Service authorizations and setup links",other,["Customer","Ref","Status","Created"]);
   return `<div class="stack"><h1>Search: “${esc(raw)}”</h1>${out||'<div class="empty">Nothing matches. Try part of a name, a PO, an estimate number or a serial number.</div>'}</div>`}
