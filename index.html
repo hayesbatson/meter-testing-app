@@ -1445,7 +1445,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.36.4";
+const APP_VERSION="1.37";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1663,7 +1663,7 @@ setInterval(async()=>{
 },8000);
 async function refresh(){
   if(document.hidden||mode!=="ready")return;
-  try{await flushSave();await loadAll();if(ADDR.state==="ready"&&["customers","cust","job"].includes(route().v))await loadAddresses();if(REQ.state==="ready"){await loadRequests();ordCheckNew()}softRender()}catch(e){}
+  try{await flushSave();await loadAll();if(ADDR.state==="ready"&&["customers","cust","job"].includes(route().v))await loadAddresses();if(REQ.state==="ready"){await loadRequests();ordCheckNew();estOnlineProcess()}softRender()}catch(e){}
 }
 
 /* ---------- start ---------- */
@@ -1684,7 +1684,7 @@ async function afterSignIn(){
     const ok=await Store.connect();
     if(!ok){mode="setup";render();return}
     await loadAll();mode="ready";render();
-    loadHistory();loadQbo().then(autoQbSync);obCount().then(()=>{if(OB.n)obFlush()});arPurge();loadAddresses().then(softRender);loadRequests().then(()=>{ordCheckNew();softRender()});
+    loadHistory();loadQbo().then(autoQbSync);obCount().then(()=>{if(OB.n)obFlush()});arPurge();loadAddresses().then(softRender);loadRequests().then(()=>{ordCheckNew();estOnlineProcess();softRender()});
     clearInterval(refreshTimer);refreshTimer=setInterval(refresh,60000);
   }catch(e){mode="error";loadError=e.status===403||e.status===401?"Your Microsoft account doesn't have access to the Meter Testing App SharePoint site. Ask Hayes to add you as a member. ("+e.message+")":e.message;render()}
 }
@@ -2800,11 +2800,12 @@ function viewDesk(){
     ${(inboxAutoCheck(),inboxPanel())}
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
+    ${estOnlinePanel()}
     ${isAdmin()?sopsDeskHtml():""}
     ${(()=>{const sd=svcDue();return sd.length?`<div class="panel"><div class="hd"><h2>Call to schedule <span class="count">${sd.length}</span></h2><span class="note">Scheduled and repeat services coming due</span></div><div class="bd stack" style="gap:8px">${sd.map(svcCallRow).join("")}</div></div>`:""})()}
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
-      ${due.map(fuRow).join("")||'<span class="muted">No follow-ups due today.</span>'}</div></div>
-    <div class="panel"><div class="hd"><h2>Coming up ${later.length?`(${later.length})`:""}</h2><span class="note">Not due yet, soonest first</span></div><div class="bd stack" style="gap:8px">${later.map(fuRow).join("")||'<span class="muted">Nothing else waiting on customers.</span>'}</div></div>
+      ${estExpiring().filter(x=>x.due).map(estExpRow).join("")}${due.map(fuRow).join("")||(estExpiring().some(x=>x.due)?"":'<span class="muted">No follow-ups due today.</span>')}</div></div>
+    <div class="panel"><div class="hd"><h2>Coming up ${later.length?`(${later.length})`:""}</h2><span class="note">Not due yet, soonest first</span></div><div class="bd stack" style="gap:8px">${estExpiring().filter(x=>!x.due).map(estExpRow).join("")}${later.map(fuRow).join("")||(estExpiring().some(x=>!x.due)?"":'<span class="muted">Nothing else waiting on customers.</span>')}</div></div>
     ${(()=>{const cl=closedItems();return `<div class="panel" id="closed-fu"><div class="hd"><h2>Closed follow-ups (${cl.length})</h2><button class="btn small" data-act="fu-closed">${deskClosed?"Hide":"Show"}</button></div>${deskClosed?`<div class="bd stack" style="gap:8px">${cl.map(i=>`<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(i.customer||"")}">${esc(i.customer)}</a></b> · ${esc(i.what.replace(" waiting for approval","").replace(" not filled in yet",""))} <span class="note">${esc(i.ref)}</span></div>
       <div class="note">Closed ${fmtDay(i.closed.at)}${i.closed.by?" by "+esc(i.closed.by):""}${i.closed.why?": “"+esc(i.closed.why)+"”":""} · ${i.log.filter(x=>x.how==="email"||x.how==="call").length} contact${i.log.filter(x=>x.how==="email"||x.how==="call").length===1?"":"s"} logged</div>
       ${i.log.length?`<details><summary class="note" style="cursor:pointer">History</summary><div class="note">${i.log.map(x=>`${fmtDay(x.at)} ${esc(x.how)}${x.by?" ("+esc(x.by)+")":""}${x.text?": "+esc(x.text):""}`).join("<br>")}</div></details>`:""}</div>
@@ -3000,7 +3001,7 @@ function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
     else if(e.status==="Accepted"&&!e.inv&&isAdmin())b.push(`<button class="btn small primary" data-act="est-invoice" data-pre="${pre}" data-id="${id}">Create the invoice in QuickBooks</button>`);
     if(e.inv)b.push(`<a class="btn small" href="${qbInvUrl(e.inv.id)}" target="_blank" rel="noopener">Open invoice ${esc(e.inv.docNumber||"")} in QuickBooks</a>`)}
   const info=e?`<div class="note">Estimate ${esc(e.num)} · saved ${fmtDay(e.updatedAt||e.createdAt)}${e.sentAt?` · emailed ${fmtDay(e.sentAt)}`:" · not emailed yet"}${e.status!=="Pending"&&e.statusAt?` · ${esc(EST_LABEL[e.status])} ${fmtDay(e.statusAt)}${e.statusBy?" by "+esc(e.statusBy):""}`:""}${e.inv?` · invoice ${esc(e.inv.docNumber||"")} for ${money(num(e.inv.total))}${num(e.inv.tax)?` (incl. ${money(num(e.inv.tax))} tax)`:""}: review and send it from QuickBooks`:""}</div>`:"";
-  return `<div class="row">${b.join("")}</div>${info}${e&&e.status==="Accepted"&&!e.inv&&!isAdmin()?'<div class="note">Connor or Hayes creates the invoice.</div>':""}`}
+  return `<div class="row">${b.join("")}</div>${info}${pre==="sale"&&e&&rec&&!rec.parentId?estAcceptHtml(rec):""}${e&&e.status==="Accepted"&&!e.inv&&!isAdmin()?'<div class="note">Connor or Hayes creates the invoice.</div>':""}`}
 
 /* job page */
 function estJobPanel(o,ms){const e=o.est;
@@ -3043,6 +3044,45 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
   }catch(e){toast("Couldn't save: "+e.message)}finally{a.disabled=false;a.textContent=label}render()}
 
 /* PDF: the estimate, or a packing slip (no prices) */
+/* ---------- online acceptance (v1.37): accept.html#e=<id>.<token>&api=<worker>; the Worker marks est Accepted and adds est.online ---------- */
+const EST_ACCEPT_DAYS=30;
+const estAcceptLink=rec=>`${location.origin}${location.pathname.replace(/[^/]*$/,"")}accept.html#e=${rec.id}.${rec.est.accept.token}&api=${encodeURIComponent(reqApi())}`;
+const estAcceptLive=e=>!!(e&&e.accept&&e.accept.token&&e.status==="Pending"&&!(e.accept.expires&&Date.now()>e.accept.expires));
+/* make sure a Pending product estimate has a link working at least 30 more days (keeps the same link) */
+async function estEnsureAccept(rec,force){const e=rec.est;const until=Date.now()+EST_ACCEPT_DAYS*864e5;const a=e.accept;
+  if(!force&&a&&a.token&&a.expires&&a.expires>=until-864e5&&a.handling===shipHandling())return rec;
+  const accept={token:(a&&a.token)||reqToken(),issuedAt:(a&&a.issuedAt)||Date.now(),expires:Math.max(until,(a&&a.expires)||0),handling:shipHandling()};
+  await saveReq(rec,{est:{...e,accept}});return REQ.list.find(x=>String(x.id)===String(rec.id))||{...rec,est:{...e,accept}}}
+function estAcceptHtml(rec){const e=rec.est;if(!e)return "";const o=e.online;
+  if(o)return `<div class="callout info"><b>Accepted online</b> by ${esc(o.name)}${o.title?", "+esc(o.title):""} on ${fmtDay(o.at)}${o.po?` · PO ${esc(o.po)}`:""}${o.note?`<br>“${esc(o.note)}”`:""}${(o.files||[]).length?`<br>They attached: ${o.files.map(f=>esc(f.name)).join(", ")}`:""}${o.mailed||o.appMailed?"":` <span class="note">· confirmation email not sent yet</span>`}</div>`;
+  if(e.status!=="Pending")return "";const a=e.accept;
+  if(!a||!a.token)return `<div class="note">The estimate email will include a link the customer can use to accept it online.</div>`;
+  const exp=a.expires&&Date.now()>a.expires;
+  return `<div class="row" style="gap:8px"><span class="note">Online accept link ${exp?`<b style="color:var(--fail)">expired ${fmtDay(a.expires)}</b>`:`works until ${fmtDay(a.expires)}`}</span><button class="btn small" data-act="est-acc-copy" data-pre="sale" data-id="${rec.id}">Copy the link</button><button class="btn small" data-act="est-acc-extend" data-pre="sale" data-id="${rec.id}">Extend ${EST_ACCEPT_DAYS} days</button></div>`}
+/* expiring links for the To do list: due = expires within 3 days or expired in the last 14; coming up = within 7 days */
+function estExpiring(){const now=Date.now();return REQ.list.filter(r=>r.kind==="sale"&&!r.parentId&&r.est&&r.est.status==="Pending"&&r.est.accept&&r.est.accept.expires&&r.est.accept.expires>now-14*864e5&&r.est.accept.expires<now+7*864e5)
+  .map(r=>({r,exp:r.est.accept.expires,due:r.est.accept.expires<now+3*864e5})).sort((a,b)=>a.exp-b.exp)}
+const estExpRow=x=>{const r=x.r,gone=x.exp<Date.now();return `<div class="fu${gone?" late":""}"><div class="row spread"><div><b><a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></b> · Estimate ${esc(r.est.num)} for ${money(estTotal(r.est))} <span class="note">· online accept link ${gone?"expired":"expires"} ${fmtDay(x.exp)}</span></div>
+  <div class="row"><button class="btn small primary" data-act="est-acc-extend" data-pre="sale" data-id="${r.id}">Extend ${EST_ACCEPT_DAYS} days</button><a class="btn small" href="#req-${r.id}">Open</a></div></div></div>`};
+const estOnlineNew=()=>REQ.list.filter(r=>r.kind==="sale"&&r.est&&r.est.online&&!r.est.online.seen).sort((a,b)=>b.est.online.at-a.est.online.at);
+function estOnlinePanel(){const l=estOnlineNew();if(!l.length)return "";
+  return `<div class="panel"><div class="hd"><h2>Accepted online <span class="count">${l.length}</span></h2><span class="note">Customers who accepted an estimate from the email link</span></div><div class="bd stack" style="gap:8px">${l.map(r=>{const o=r.est.online;return `<div class="fu"><div class="row spread"><div><b><a href="#req-${r.id}">${esc(r.customer)}</a></b> · Estimate ${esc(r.est.num)} for ${money(estTotal(r.est))} accepted by ${esc(o.name)} ${fmtDay(o.at)}${o.po?` · PO ${esc(o.po)}`:""}
+    <div class="note">${o.done?`On the Orders tab (${esc((r.order&&r.order.status)||"")})${o.mailed||o.appMailed?" · confirmation emailed":" · <b>confirmation email not sent</b>"}`:"Setting up the order…"}${o.note?` · “${esc(o.note)}”`:""}</div></div>
+    <div class="row">${o.done&&!o.mailed&&!o.appMailed?`<button class="btn small" data-act="est-online-mail" data-pre="sale" data-id="${r.id}">Send the confirmation</button>`:""}<a class="btn small" href="#req-${r.id}">Open</a><button class="btn small" data-act="est-online-seen" data-pre="sale" data-id="${r.id}">Got it</button></div></div></div>`}).join("")}</div></div>`}
+function estOnlineMailText(rec){const e=rec.est,o=e.online;return `Hello ${o.name},\n\nThank you. We've received your approval of estimate ${e.num}${rec.po?` (PO ${rec.po})`:""} for ${money(estTotal(e))}.\n\n${(e.lines||[]).filter(l=>l.name).map(l=>`  ${l.qty} x ${l.name}: ${money((num(l.qty)||0)*(num(l.price)||0))}`).join("\n")}${estShipAmt(e.ship)?`\n  Shipping: ${money(estShipAmt(e.ship))}`:""}\n\nWe'll let you know when it ships. If you have any questions, reply to this email or call us at 763-478-8041.\n\nThank you for your business,\n\nMid America Meter LLC\n1985 County Road 90, Suite 200, Maple Plain, MN 55359\n${salesFrom()} · 763-478-8041`}
+async function estOnlineMail(rec){const o=rec.est.online;const to=[...new Set([o.email,rec.email].filter(x=>/@/.test(x||"")))];if(!to.length)throw new Error("there's no email address");
+  await Store.sendMail({from:salesFrom(),to,cc:[],subject:`Thank you: estimate ${rec.est.num} accepted`,body:estOnlineMailText(rec),attachments:[]})}
+/* any signed-in session (the shop computer refreshes every minute) turns an online acceptance into an order */
+let estOnlineBusy=false;
+async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!account)return;const todo=REQ.list.filter(r=>r.kind==="sale"&&r.est&&r.est.online&&!r.est.online.done);if(!todo.length)return;
+  estOnlineBusy=true;const me=userBy();
+  try{for(const r0 of todo){const o0=r0.est.online;if(o0.claim&&Date.now()-o0.claim.at<3*60e3&&o0.claim.by!==me)continue;
+    await saveReq(r0,{est:{...r0.est,online:{...o0,claim:{by:me,at:Date.now()}}}});let rec=REQ.list.find(x=>String(x.id)===String(r0.id));if(!rec||!rec.est.online||rec.est.online.done||rec.est.online.claim.by!==me)continue;
+    const notes=rec.order?[]:await ordCreateFromSale(rec,{online:true});rec=REQ.list.find(x=>String(x.id)===String(r0.id))||rec;
+    let appMailed=null;if(!rec.est.online.mailed){try{await estOnlineMail(rec);appMailed=Date.now()}catch(e){notes.push("the customer's confirmation didn't send ("+e.message+")")}}
+    await saveReq(rec,{est:{...rec.est,online:{...rec.est.online,done:Date.now(),doneBy:me,...(appMailed?{appMailed}:{}),...(notes.length?{notes}:{})}}});
+    toast(`${rec.customer} accepted estimate ${rec.est.num} online. It's on the Orders tab.`)}}
+  catch(e){console.warn("online acceptance",e)}finally{estOnlineBusy=false}softRender()}
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
   const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
@@ -3078,8 +3118,9 @@ function openPdf(blob,name){if(!blob)return;const url=URL.createObjectURL(blob);
 
 /* email the estimate from the sales mailbox, with the PDF */
 function estEmailOpen(pre,rec,e){const to=pre==="job"?firstEmail(rec.emails):rec.email;const first=String(rec.contact||"").trim().split(/\s+/)[0]||"there";const me=userBy();
+  const link=pre==="sale"&&estAcceptLive(e)?estAcceptLink(rec):"";
   fuBox={key:`est:${pre}:${rec.id}`,mode:"email",to:to||"",subject:`Estimate ${e.num} from Mid America Meter`,
-    body:`Hi ${first},\n\nHere's estimate ${e.num}${rec.po?` (your PO ${rec.po})`:""} for ${money(estTotal(e))}${pre==="job"?" for the meters you sent us":""}. A copy is attached. Let us know if you'd like us to go ahead, or if you have any questions.\n\nThanks,\n${me}\nMid America Meter LLC\n763-478-8041`,
+    body:`Hi ${first},\n\nHere's estimate ${e.num}${rec.po?` (your PO ${rec.po})`:""} for ${money(estTotal(e))}${pre==="job"?" for the meters you sent us":""}. A copy is attached. ${link?`To go ahead, you can accept it online (and attach your PO) here:\n\n${link}\n\nThe link works until ${fmtDay(e.accept.expires)}. Or just reply to this email if you'd like us to go ahead, or if you have any questions.`:"Let us know if you'd like us to go ahead, or if you have any questions."}\n\nThanks,\n${me}\nMid America Meter LLC\n763-478-8041`,
     attachable:true,attach:true,estRef:{pre,id:rec.id},days:daysFor(pre==="job"?"job":"sale"),date:dayInput(Date.now()+daysFor(pre==="job"?"job":"sale")*864e5)};render()}
 async function estPdfB64(pre,rec){const blob=estPdfBlob(estInfo(pre,rec,rec.est,false));if(!blob)throw new Error("the PDF couldn't be made");return blobB64(blob)}
 async function estSendEmail(a){const b=fuBox;const {pre,id}=b.estRef;let rec=estRec(pre,id);if(!rec||!rec.est)return;const to=String(b.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return}
@@ -3130,7 +3171,11 @@ async function estAction(act,a){const pre=a.dataset.pre;
   if(act==="est-slip"){openPdf(estPdfBlob(estInfo(pre,rec,rec.est,true)),`Packing slip ${reqRef(rec)}.pdf`);return true}
   const e=rec.est;if(!e)return true;const by=userBy();
   if(act==="est-pdf"){openPdf(estPdfBlob(estInfo(pre,rec,e,false)),`Estimate ${e.num}.pdf`);return true}
-  if(act==="est-email"){estEmailOpen(pre,rec,e);return true}
+  if(act==="est-email"){if(pre==="sale"&&e.status==="Pending"&&!rec.parentId){try{const r2=await estEnsureAccept(rec);estEmailOpen(pre,r2,r2.est)}catch(x){toast("Couldn't make the online accept link ("+x.message+"); emailing without it.");estEmailOpen(pre,rec,e)}}else estEmailOpen(pre,rec,e);return true}
+  if(act==="est-acc-copy"){try{await navigator.clipboard.writeText(estAcceptLink(rec));toast("Link copied. Paste it into an email or text.")}catch(x){prompt("Copy this link:",estAcceptLink(rec))}return true}
+  if(act==="est-acc-extend"){try{const r2=await estEnsureAccept(rec,true);toast(`The online accept link now works until ${fmtDay(r2.est.accept.expires)}. Email the estimate again to send the customer the new date.`)}catch(x){toast("Couldn't save: "+x.message)}render();return true}
+  if(act==="est-online-seen"){try{await saveReq(rec,{est:{...e,online:{...e.online,seen:Date.now(),seenBy:by}}})}catch(x){toast("Couldn't save: "+x.message)}render();return true}
+  if(act==="est-online-mail"){a.disabled=true;try{await estOnlineMail(rec);await saveReq(rec,{est:{...e,online:{...e.online,appMailed:Date.now()}}});toast("Confirmation sent.")}catch(x){toast("Couldn't send: "+x.message)}render();return true}
   if(act==="est-invoice"){if(rec.order&&rec.order.scheduled&&!rec.parentId){toast("This order is invoiced one shipment at a time.");return true}await estInvoice(pre,rec,a);return true}
   try{
     if(act==="est-accept"){await estSetJobStatus(rec,{...e,status:"Accepted",statusAt:Date.now(),statusBy:by},jobStatus(rec)==="Waiting for approval"?"Ready for service":null);toast(`Estimate ${e.num} approved${jobStatus(S.orders.get(rec.id))==="Ready for service"?"; the job is Ready for service":""}`)}
@@ -4167,10 +4212,10 @@ async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromo
     for(const p of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&!x.parentId)){const ch=ordChildren(p);if(ch.length&&ch.every(c=>c.order&&c.order.status==="Complete")){try{await ordSet(p,"Complete")}catch(e){}}}}
   finally{ordPromoting=false}if(n)render()}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
-async function ordCreateFromSale(rec){const by=S.myTech||(account&&account.name)||userName();const notes=[];
+async function ordCreateFromSale(rec,opt={}){const by=S.myTech||(account&&account.name)||userName();const notes=[];
   if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Accepted"}});EST.map.set(String(e.id),e)}catch(e){notes.push("couldn't mark it Accepted in QuickBooks ("+e.message+")")}}
   const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":"Ready to fill";
-  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
+  await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:rec.est.online?rec.est.statusAt||Date.now():Date.now(),statusBy:rec.est.online?rec.est.statusBy||by:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
     if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,

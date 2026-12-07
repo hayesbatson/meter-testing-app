@@ -54,6 +54,11 @@ export default {
       try { return await handleQbo(req, env, G(env), url, json); }
       catch (e) { return json({ error: "Something went wrong reaching QuickBooks. Try again in a minute." }, 502); }
     }
+    const em = url.pathname.match(/^\/e\/(\d{1,9})\.([A-Za-z0-9_-]{20,64})(\/file)?$/);
+    if (em) {
+      try { return await estimatePage(req, env, json, em); }
+      catch (e) { console.error(JSON.stringify({ est: "page-failed", message: e.message })); return json({ error: "Something went wrong. Please try again in a minute, or call Mid America Meter at 763-478-8041." }, 502); }
+    }
     const m = url.pathname.match(/^\/r\/(\d{1,9})\.([A-Za-z0-9_-]{20,64})(\/file)?$/);
     if (!m) return json({ error: "Not found" }, 404);
     const [, itemId, token, isFile] = m;
@@ -92,6 +97,73 @@ export default {
     }
   },
 };
+
+/* ---------- online estimate acceptance: accept.html#e=<id>.<token>&api=<host> ----------
+   The app puts est.accept = {token, issuedAt, expires} on a product estimate when it emails it (30 days, extendable in the app).
+   The customer sees the estimate, can attach their PO, and accepts with their name. We set the estimate Accepted and est.online = {...};
+   the app (next time Connor or Hayes has it open) turns it into an order, emails the shop and the customer's confirmation. */
+const SALES_FROM = "sales@midamericameter.com";
+async function estimatePage(req, env, json, [, itemId, token, isFile]) {
+  const item = await getItem(env, itemId);
+  const data = item && safeParse(item.fields && item.fields.Data);
+  const est = data && data.est; const acc = est && est.accept;
+  if (!data || data.kind !== "sale" || !acc || !acc.token || !sameToken(acc.token, token)) return json({ error: "This link isn't valid. Ask Mid America Meter for a new one." }, 404);
+  const expired = !!acc.expires && Date.now() > acc.expires;
+  if (isFile) {
+    if (req.method !== "POST") return json({ error: "Not allowed" }, 405);
+    if (expired || est.status !== "Pending") return json({ error: "Files can't be added to this estimate any more." }, 409);
+    return await uploadFile(env, req, itemId, json);
+  }
+  if (req.method === "GET") return json(estView(data, itemId, expired));
+  if (req.method !== "POST") return json({ error: "Not allowed" }, 405);
+  const text = await req.text(); if (text.length > 20000) return json({ error: "Too much information." }, 413);
+  const b = safeParse(text) || {};
+  const name = s(b.name, 120), email = s(b.email, 200), title = s(b.title, 120), po = s(b.po, 80), note = s(b.note, LONG);
+  if (!name) return json({ error: "Enter your name." }, 400);
+  if (!b.agree) return json({ error: "Tick the box to accept the estimate." }, 400);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Check the email address." }, 400);
+  if (expired) return json({ error: "This link has expired. Ask Mid America Meter for a new one." }, 410);
+  // re-read so a PO uploaded a moment ago is kept
+  const fresh = safeParse(((await getItem(env, itemId)) || {}).fields?.Data) || data;
+  const e = fresh.est;
+  if (e.status !== "Pending") return json({ error: e.status === "Accepted" ? "This estimate has already been accepted. Thank you!" : "This estimate is no longer open. Please contact Mid America Meter.", view: estView(fresh, itemId, false) }, 409);
+  const now = Date.now();
+  const files = (fresh.files || []).filter(f => f.at >= (acc.issuedAt || 0) && String(f.path || "").startsWith(`requests/R${itemId}/`)).map(f => ({ name: f.name, path: f.path }));
+  const online = { at: now, name, title, email, po, note, files };
+  const next = { ...fresh, po: fresh.po || po, est: { ...e, status: "Accepted", statusAt: now, statusBy: `${name} (online)`, online } };
+  // the customer's confirmation email (needs the app's Mail.Send permission; otherwise the app sends it)
+  const to = [...new Set([email, fresh.email].filter(x => /@/.test(x || "")))];
+  if (to.length) {
+    try {
+      await graph(env, `/users/${encodeURIComponent(SALES_FROM)}/sendMail`, { method: "POST", json: { message: { subject: `Thank you: estimate ${e.num} accepted`, body: { contentType: "Text", content: confirmText(next, name) }, toRecipients: to.map(a => ({ emailAddress: { address: a } })) }, saveToSentItems: true } });
+      next.est.online.mailed = now;
+    } catch (x) { console.log(JSON.stringify({ est: "confirm-mail-skipped", why: x.message })); }
+  }
+  await patchItem(env, itemId, { Data: JSON.stringify(next) });
+  console.log(JSON.stringify({ est: "accepted-online", id: itemId, num: e.num, by: name }));
+  return json({ ok: true, view: estView(next, itemId, false) });
+}
+function estMoney(v) { return "$" + (Math.round((Number(v) || 0) * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function estCalc(e) {
+  const lines = (e.lines || []).filter(l => l.name || l.itemId).map(l => ({ name: s(l.name, 200), desc: s(l.desc, 500), qty: Number(l.qty) || 0, price: Number(l.price) || 0, amount: Math.round((Number(l.qty) || 0) * (Number(l.price) || 0) * 100) / 100 }));
+  const items = lines.reduce((a, l) => a + l.amount, 0);
+  const sh = e.ship || {}; const c = Number(sh.charge) || 0;
+  const ship = c > 0 ? (/^Echo\b/i.test(String(sh.carrier || "")) ? c : c + (sh.handling === undefined || sh.handling === "" || sh.handling === null ? (e.accept && e.accept.handling != null ? Number(e.accept.handling) || 0 : 5) : Number(sh.handling) || 0)) : 0;
+  return { lines, items: Math.round(items * 100) / 100, ship: Math.round(ship * 100) / 100, total: Math.round((items + ship) * 100) / 100 };
+}
+function estView(d, itemId, expired) {
+  const e = d.est || {}; const c = estCalc(e); const o = e.online || null;
+  return { num: e.num, customer: d.customer || "", contact: d.contact || "", email: d.email || "", po: d.po || "", date: e.createdAt || null, sentAt: e.sentAt || null,
+    lines: c.lines, items: c.items, shipping: c.ship, total: c.total, taxNote: e.tax ? "Sales tax will be added to the invoice." : "Prices do not include sales tax.",
+    shipTo: e.shipTo || "", delivery: e.delivery || "ship", message: e.note || "", status: e.status === "Accepted" ? "accepted" : e.status === "Pending" ? (expired ? "expired" : "open") : "closed",
+    expires: (e.accept && e.accept.expires) || null, accepted: o ? { at: o.at, name: o.name, po: o.po } : (e.status === "Accepted" ? { at: e.statusAt || null, name: "", po: d.po || "" } : null),
+    schedule: Array.isArray(e.schedule) ? e.schedule.map(x => ({ date: x.date, qtys: x.qtys })) : [], shipOn: e.shipOn || "",
+    files: (d.files || []).filter(f => f.at >= ((e.accept && e.accept.issuedAt) || 0)).map(f => ({ name: f.name })) };
+}
+function confirmText(d, name) {
+  const e = d.est; const c = estCalc(e);
+  return `Hello ${name},\n\nThank you. We've received your approval of estimate ${e.num}${d.po ? ` (PO ${d.po})` : ""} for ${estMoney(c.total)}.\n\n${c.lines.map(l => `  ${l.qty} x ${l.name}: ${estMoney(l.amount)}`).join("\n")}${c.ship ? `\n  Shipping: ${estMoney(c.ship)}` : ""}\n\nWe'll let you know when it ships. If you have any questions, reply to this email or call us at 763-478-8041.\n\nThank you for your business,\n\nMid America Meter LLC\n1985 County Road 90, Suite 200, Maple Plain, MN 55359\n${SALES_FROM} · 763-478-8041`;
+}
 
 /* only what the customer should see: what MAM pre-filled and what they sent */
 function publicView(d, itemId, expired) {
