@@ -168,6 +168,7 @@ function summarizeEstimate(e) {
     id: e.Id, docNumber: e.DocNumber || "", syncToken: e.SyncToken, total: e.TotalAmt, status: e.TxnStatus || "", txnDate: e.TxnDate || "",
     created: e.MetaData && e.MetaData.CreateTime, emailStatus: e.EmailStatus || "", email: (e.BillEmail && e.BillEmail.Address) || "",
     updated: e.MetaData && e.MetaData.LastUpdatedTime, customer: e.CustomerRef && e.CustomerRef.name,
+    memo: e.PrivateNote || "", custom: Object.fromEntries((e.CustomField || []).filter(f => f.Name).map(f => [f.Name, f.StringValue || ""])),
     lines: (e.Line || []).filter(l => l.DetailType === "SalesItemLineDetail").map(l => ({ item: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.name, itemId: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.value, qty: l.SalesItemLineDetail.Qty, price: l.SalesItemLineDetail.UnitPrice, desc: l.Description || "", amount: l.Amount })),
   };
 }
@@ -269,8 +270,18 @@ export async function handleQbo(req, env, g, url, json) {
       let rows = [];
       if (ids.length) rows = await queryAll(env, g, `select * from Estimate where Id in (${ids.map(i => `'${i}'`).join(",")})`);
       else if (name) { const c = await findCustomer(env, g, name); if (c) rows = await queryAll(env, g, `select * from Estimate where CustomerRef = '${qstr(c.Id)}'`); }
+      else if (url.searchParams.get("open")) rows = await queryAll(env, g, "select * from Estimate where TxnStatus in ('Pending', 'Accepted')");
       return json({ estimates: rows.map(summarizeEstimate) });
     }
+    /* accounts receivable: open invoices, for the weekly sales and operations meeting */
+    if (path === "/ar" && req.method === "GET") {
+      const rows = await queryAll(env, g, "select * from Invoice where Balance > '0'");
+      return json({ invoices: rows.map(i => ({ id: i.Id, docNumber: i.DocNumber || "", customer: i.CustomerRef && i.CustomerRef.name, txnDate: i.TxnDate || "", dueDate: i.DueDate || "", total: i.TotalAmt, balance: i.Balance,
+        email: (i.BillEmail && i.BillEmail.Address) || "", emailStatus: i.EmailStatus || "", sentAt: (i.DeliveryInfo && i.DeliveryInfo.DeliveryTime) || "",
+        po: ((i.CustomField || []).find(f => /po/i.test(f.Name || "")) || {}).StringValue || "" })) });
+    }
+    let ip = path.match(/^\/invoice\/(\d+)\/pdf$/);
+    if (ip && req.method === "GET") return json(await qbPdf(env, g, "invoice", ip[1]));
     if (path === "/estimates/lastnum" && req.method === "GET") return json({ last: await lastDocNumber(env, g, "Estimate") });
     if (path === "/invoice" && req.method === "POST") return json(...await createInvoice(env, g, user, await req.json().catch(() => null)));
     let ia = path.match(/^\/invoice\/(\d+)\/attach$/);
