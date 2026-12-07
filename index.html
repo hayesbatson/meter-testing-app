@@ -1190,6 +1190,7 @@ document.addEventListener("click",async e=>{
     if(act==="desk-tab"){deskTab=a.dataset.tab;if(deskTab!=="todo")sopsLoad();render();return}
     if(act&&act.startsWith("sop-")&&await sopsAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
+    if(act&&act.startsWith("lead-")){e.preventDefault();if(await leadAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
     if(act==="cust-inq"){inqStart({customer:a.dataset.c,choice:a.dataset.choice});return}
     if(act==="cust-sale"){const n=a.dataset.c,cc=qboFor(n)||{};saleDraft={customer:n,contact:cc.contact||"",email:(cc.emails||[])[0]||"",phone:formatPhone(phoneMain(cc.phone||"")),lines:[blankLine()],memo:"",ship:{},tax:false,delivery:"ship",shipTo:"",pending:[]};go("sale-new");return}
@@ -1204,6 +1205,7 @@ document.addEventListener("click",async e=>{
     if(act==="addr-setup"){a.disabled=true;a.textContent="Setting up…";
       try{const n=await setupAddresses();toast(`Address book ready: ${ADDR.list.length.toLocaleString()} addresses`)}catch(err){toast("Couldn't set up the address book: "+err.message);ADDR.state=Store.hasList("addresses")?"ready":"missing"}render();return}
     if(act==="exp-ups"||act==="exp-fedex"){exportCarrier(act==="exp-ups"?"UPS":"FedEx");return}
+    if(act==="cust-tab"){e.preventDefault();custTab=a.dataset.t;render();return}
     if(act==="cust-new"){addrEdit={id:"new",customer:"",isNewCust:true,data:{country:"US",isDefault:true}};go("cust-"+encodeURIComponent("+new"));return}
     if(act==="ab-new"){const c=a.dataset.c;addrEdit={id:"new",customer:c,data:{country:"US",company:c,isDefault:!addrsFor(c).length}};render();const f=$("#ab-label");if(f)f.focus();return}
     if(act==="ab-edit"){const x=ADDR.list.find(y=>y.id===id);if(!x)return;addrEdit={id,customer:x.customer,data:clone(x)};render();window.scrollTo(0,0);return}
@@ -1445,7 +1447,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.37";
+const APP_VERSION="1.38";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2335,8 +2337,8 @@ function contactPanel(o){
 /* ---------- customer meter requests: a link the customer fills in (request.html), saved in SharePoint list "MTA Requests" ---------- */
 const REQ={state:"idle",list:[],err:""};
 const REQ_DAYS=60;
-const REQ_STATUS={sent:"Waiting for customer",submitted:"Ready to review",converted:"Job created",cancelled:"Cancelled",done:"Customer set up",estimate:"Estimate sent",won:"Accepted",lost:"Not going ahead (declined)"};
-const REQ_CLS={sent:"info",submitted:"warn",converted:"approved",cancelled:"done",done:"approved",estimate:"info",won:"approved",lost:"done"};
+const REQ_STATUS={open:"Open inquiry",sent:"Waiting for customer",submitted:"Ready to review",converted:"Job created",cancelled:"Cancelled",done:"Customer set up",estimate:"Estimate sent",won:"Accepted",lost:"Not going ahead (declined)"};
+const REQ_CLS={open:"warn",sent:"info",submitted:"warn",converted:"approved",cancelled:"done",done:"approved",estimate:"info",won:"approved",lost:"done"};
 const BIG_REQUEST=40; // more meters than this: create the job without individual meters (batch-size)
 let reqFilter="open",reqDraft=null,reqMail=null;
 async function loadRequests(){
@@ -2345,7 +2347,7 @@ async function loadRequests(){
   catch(e){REQ.state="error";REQ.err=e.message}
 }
 const reqData=r=>r;
-const reqRef=r=>(reqKind(r)==="setup"?"CS":reqKind(r)==="sale"?"PE":"SA")+r.id;
+const reqRef=r=>({setup:"CS",sale:"PE",lead:"IN"}[reqKind(r)]||"SA")+r.id;
 const reqMeters=r=>((r.submission&&r.submission.meters)||[]).reduce((a,m)=>a+(Math.max(1,num(m.qty)||1)),0);
 function reqToken(){const b=new Uint8Array(24);crypto.getRandomValues(b);return btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 const reqApi=()=>String(S.settings.requestApi||"").trim().replace(/^https?:\/\//,"").replace(/\/.*$/,"");
@@ -2361,7 +2363,7 @@ function viewRequests(){
     <p class="muted" style="margin:0">Send customers an online Service Authorization instead of the paper form, and track inquiries and follow-ups. This creates the list in your SharePoint site.</p>
     <button class="btn primary" data-act="req-setup" style="align-self:flex-start">Set up the Sales desk</button></div></div>`;
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
-  const list=REQ.list.filter(r=>reqFilter==="all"||(reqFilter==="open"?["sent","submitted"].includes(r.status):reqFilter==="remind"?reqNeedsRemind(r):r.status===reqFilter)).sort((a,b)=>(b.submittedAt||b.createdAt||0)-(a.submittedAt||a.createdAt||0));
+  const list=REQ.list.filter(r=>reqKind(r)!=="lead").filter(r=>reqFilter==="all"||(reqFilter==="open"?["sent","submitted"].includes(r.status):reqFilter==="remind"?reqNeedsRemind(r):r.status===reqFilter)).sort((a,b)=>(b.submittedAt||b.createdAt||0)-(a.submittedAt||a.createdAt||0));
   return `<div class="stack">
     <div class="row spread"><h1>Service authorizations and setup links</h1><div class="row"><select id="req-filter" style="width:auto">${[["open","Open"],["submitted","Submitted"],["sent","Waiting for customer"],["remind","Needs a reminder"],["converted","Job created"],["done","Customer set up"],["all","All"]].map(([v,t])=>`<option value="${v}" ${reqFilter===v?"selected":""}>${t}</option>`).join("")}</select><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>
     ${reqApi()?"":`<div class="callout warn">The request form's online service isn't connected yet, so customers can't open the links. Finish the setup under <a href="#setup">Settings → Customer forms</a>. You can still create them now.</div>`}
@@ -2399,6 +2401,7 @@ function reqAddrText(a){if(!a)return "";return [a.company,a.attn?"Attn: "+a.attn
 function viewReq(id){
   const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("item"):viewDesk();
   if(reqKind(r)==="sale")return viewSale(r.id);
+  if(reqKind(r)==="lead")return viewLead(r);
   const s=r.submission;const link=reqLink(r);const expired=r.expires&&Date.now()>r.expires;
   const meterRows=s?s.meters.map(m=>`<tr><td class="num">${esc(m.qty)}</td><td>${esc(m.size)}</td><td>${esc(m.type)}</td><td>${esc([m.brand,m.model].filter(Boolean).join(" "))}</td><td>${esc(m.gpm)}</td><td>${esc(m.location)}</td><td>${m.service==="clean"?"Clean, test &amp; repair":"Test only"}</td><td style="white-space:pre-wrap" class="mono">${esc(m.serials)}</td><td style="white-space:pre-wrap;min-width:160px">${esc(m.notes)}</td></tr>`).join(""):"";
   const total=reqMeters(r);const job=r.jobId&&S.orders.get(r.jobId);
@@ -2647,13 +2650,14 @@ async function reqAction(act,a){
    service (a Service Authorization the customer fills in), setup (Customer Setup only, for buyers or field work), sale (a product estimate made in the app).
    Follow-ups: r.follow / o.follow = {next, log:[{at,by,how,text}], stopped:{at,by,why}} on inquiries and jobs. */
 const FOLLOW_DAYS_DEFAULT=3;
-const FOLLOW_TYPES=[["service","Service authorization not filled in",3],["setup","Customer setup not finished",2],["job","Testing/repair estimate not approved",3],["sale","Product estimate not approved",5]];
+const FOLLOW_TYPES=[["service","Service authorization not filled in",3],["setup","Customer setup not finished",2],["job","Testing/repair estimate not approved",3],["sale","Product estimate not approved",5],["lead","Inquiry (no follow-up date set)",7]];
 const daysFor=t=>{const d=FOLLOW_TYPES.find(x=>x[0]===t);const v=num(((S.settings.followDaysBy||{})[t]));return Math.max(1,Math.round(v||(d?d[2]:FOLLOW_DAYS_DEFAULT)))};
 const followDays=()=>FOLLOW_DAYS_DEFAULT;
 const SALES_EMAIL="sales@midamericameter.com";
 const salesFrom=()=>String(S.settings.salesEmail||"").trim()||SALES_EMAIL;
-const reqKind=r=>r&&r.kind==="setup"?"setup":r&&r.kind==="sale"?"sale":"service";
-const KIND_LABEL={service:"Service authorization",setup:"Customer setup",sale:"Product estimate"};
+const reqKind=r=>r&&r.kind==="setup"?"setup":r&&r.kind==="sale"?"sale":r&&r.kind==="lead"?"lead":"service";
+const KIND_LABEL={service:"Service authorization",setup:"Customer setup",sale:"Product estimate",lead:"Inquiry"};
+const INQ_INTEREST={service:"Send meters in",field:"Field testing",sale:"Buying meters or parts"};
 const endOfToday=()=>{const d=new Date();d.setHours(23,59,59,999);return d.getTime()};
 const dayInput=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const firstEmail=v=>String(v||"").split(/[,;\s]+/).find(x=>/@/.test(x))||"";
@@ -2678,7 +2682,12 @@ async function loadEstStatuses(force){
 function fuMake(src,rec,o){const f=rec.follow||{};const ft=o.ft;const last=Math.max(o.since||0,rec.remindedAt||0,...(f.log||[]).map(x=>x.at||0));
   return {src,id:rec.id,rec,last,due:f.next||last+daysFor(ft)*864e5,log:f.log||[],closed:f.stopped||null,...o}}
 const estFu=e=>({num:e.num,app:true,total:estTotal(e)});
-function fuDescribe(src,rec){if(src==="order"&&rec.est){const o=rec,e=o.est;return {ft:"job",type:"estimate",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:e.sentAt||e.createdAt||Date.now(),
+function fuDescribe(src,rec){
+  if(src==="req"&&reqKind(rec)==="lead"){const r=rec;return {ft:"lead",type:"lead",customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.createdAt||Date.now(),
+    what:`Inquiry${r.interest?": "+(INQ_INTEREST[r.interest]||r.interest).toLowerCase():""}`,ref:reqRef(r),sent:true,prospect:!qboFor(r.customer)}}
+  if(src==="order"&&!rec.est&&!(rec.qbo&&rec.qbo.id)){const o=rec;return {ft:"lead",type:"note",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:o.createdAt||Date.now(),
+    what:`Follow up on ${o.fieldJob?"field job":"job"}`,ref:jobName(o),sent:true,prospect:!qboFor(o.client)}}
+  if(src==="order"&&rec.est){const o=rec,e=o.est;return {ft:"job",type:"estimate",customer:o.client,contact:o.contact,email:firstEmail(o.emails),phone:o.phone,since:e.sentAt||e.createdAt||Date.now(),
     what:`Estimate ${e.num} waiting for approval`,ref:jobName(o),est:estFu(e),sent:!!e.sentAt}}
   if(src==="req"&&reqKind(rec)==="sale"&&rec.est){const r=rec,e=r.est;return {ft:"sale",type:"estimate",customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:e.sentAt||e.createdAt||Date.now(),
     what:`Product estimate ${e.num} waiting for approval`,ref:reqRef(r),est:estFu(e),sent:!!e.sentAt}}
@@ -2689,15 +2698,17 @@ function fuDescribe(src,rec){if(src==="order"&&rec.est){const o=rec,e=o.est;retu
   return {ft:k,type:k,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,since:r.sentAt||r.createdAt||Date.now(),
     what:k==="setup"?"Customer setup not filled in yet":"Service authorization not filled in yet",ref:reqRef(r),sent:!!r.sentAt}}
 function closedItems(){const out=[];
-  if(REQ.state==="ready")REQ.list.forEach(r=>{if(r.follow&&r.follow.stopped)out.push(fuMake("req",r,fuDescribe("req",r)))});
+  if(REQ.state==="ready")REQ.list.forEach(r=>{if(r.follow&&r.follow.stopped&&!(reqKind(r)==="lead"&&r.status==="converted"))out.push(fuMake("req",r,fuDescribe("req",r)))});
   S.orders.forEach(o=>{if(o.follow&&o.follow.stopped)out.push(fuMake("order",o,fuDescribe("order",o)))});
   return out.sort((a,b)=>(b.closed.at||0)-(a.closed.at||0))}
 function followItems(){const out=[];const now=Date.now();
   const mk=(src,rec)=>fuMake(src,rec,fuDescribe(src,rec));
   if(REQ.state==="ready")REQ.list.forEach(r=>{const f=r.follow||{};if(f.stopped)return;const k=reqKind(r);
     if((k==="service"||k==="setup")&&r.status==="sent"&&!(r.expires&&now>r.expires))out.push(mk("req",r));
-    if(k==="sale"&&r.status==="estimate"&&(r.est?r.est.status==="Pending":(r.qbo&&!estDone(r.qbo.id))))out.push(mk("req",r))});
+    if(k==="sale"&&r.status==="estimate"&&(r.est?r.est.status==="Pending":(r.qbo&&!estDone(r.qbo.id))))out.push(mk("req",r));
+    if(k==="lead"&&r.status==="open")out.push(mk("req",r))});
   S.orders.forEach(o=>{const f=o.follow||{};if(f.stopped)return;
+    if(!o.est&&!(o.qbo&&o.qbo.id)&&f.next&&jobStatus(o)!=="Complete"){out.push(mk("order",o));return}
     if(o.est){if(o.est.status==="Pending"&&o.est.sentAt)out.push(mk("order",o));return}
     if(!o.qbo||!o.qbo.id||jobStatus(o)!=="Waiting for approval"||estDone(o.qbo.id))return;out.push(mk("order",o))});
   return out.sort((a,b)=>a.due-b.due)}
@@ -2710,6 +2721,8 @@ function fuDraft(i){const first=String(i.contact||"").trim().split(/\s+/)[0]||"t
     body:`Hi ${first},\n\nJust a reminder: when you're ready to send meters to Mid America Meter, please fill out the service authorization first so we can get them tested quickly when they arrive:\n\n${reqLink(r)}\n\nIt only takes a few minutes, and you'll get our shipping address and a packing slip for the box. If your plans have changed, just let us know.${sig}`}}
   if(i.type==="setup"){const r=i.rec;return {subject:"Reminder: set up your Mid America Meter account",
     body:`Hi ${first},\n\nJust a reminder to set up your account with Mid America Meter so we can get started:\n\n${reqLink(r)}\n\nIt only takes a few minutes. If you have any questions, give us a call.${sig}`}}
+  if(i.type==="lead"||i.type==="note")return {subject:"Following up from Mid America Meter",
+    body:`Hi ${first},\n\nI'm following up on our conversation${i.rec.interest?` about ${(INQ_INTEREST[i.rec.interest]||"").toLowerCase()}`:""}. Is there anything we can help you with or any questions I can answer?${sig}`};
   const e=i.est||{};const tot=e.app?{total:e.total}:EST.map.get(String(e.id));const no=e.num||e.docNumber||"";
   return {subject:`Estimate ${no} from Mid America Meter`,attach:true,
     body:`Hi ${first},\n\nI'm following up on estimate ${no}${tot&&tot.total!=null?` for ${money(tot.total)}`:""}${i.src==="order"?` for the meters you sent us`:""}. A copy is attached. Let us know if you'd like us to go ahead, or if you have any questions.${sig}`}}
@@ -2722,9 +2735,9 @@ async function fuLog(i,entry,next,extra){const by=S.myTech||(account&&account.na
 function fuRow(i){const now=Date.now();const late=i.due<now-864e5;const k=fuKey(i);const open=fuBox&&fuBox.key===k;
   const days=Math.floor((now-i.since)/864e5);const lastLog=i.log[i.log.length-1];
   return `<div class="fu ${late?"late":""}"><div class="row spread" style="align-items:flex-start">
-    <div class="stack" style="gap:2px;min-width:0"><div><b><a href="#cust-${encodeURIComponent(i.customer||"")}">${esc(i.customer)}</a></b> · ${esc(i.what)} <span class="note">${esc(i.ref)}</span></div>
+    <div class="stack" style="gap:2px;min-width:0"><div><b><a href="#cust-${encodeURIComponent(i.customer||"")}">${esc(i.customer)}</a></b>${i.customer&&QBO.state==="ready"&&!qboFor(i.customer)?' <span class="jstat warn">Prospect</span>':""} · ${esc(i.what)} <span class="note">${esc(i.ref)}</span></div>
       <div class="note">${esc(i.contact||"")}${i.phone?` · <a href="tel:${esc(String(i.phone).replace(/[^\d+x]/g,""))}">${esc(i.phone)}</a>`:""}${i.email?" · "+esc(i.email):""}</div>
-      <div class="note">${i.type==="estimate"?"Estimate sent":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
+      <div class="note">${i.type==="estimate"?"Estimate sent":i.type==="lead"?"Inquiry opened":i.type==="note"?"Job created":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
     <div class="row" style="flex-wrap:nowrap"><span class="jstat ${i.due<=endOfToday()?"warn":"info"}">${i.due<=endOfToday()?(late?"Overdue":"Due today"):"Due "+fmtDay(i.due)}</span></div></div>
     <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Close</button>
       ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${i.est&&i.est.id&&!i.est.app?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
@@ -2741,14 +2754,14 @@ function fuBoxHtml(i){const b=fuBox;
   if(b.mode==="snooze")return `<div class="stack fu-box"><label class="f" style="max-width:220px">Follow up on<input type="date" id="fu-date" data-fu="date" value="${esc(b.date)}"></label>
     <div class="row"><button class="btn primary" data-act="fu-snooze">Snooze</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
   return `<div class="stack fu-box"><label class="f">Why close it? <span class="note">optional, e.g. went with someone else, not sending meters after all</span><input id="fu-why" data-fu="why" value="${esc(b.why)}"></label>
-    <div class="note">No more follow-ups for this item. ${i.type==="estimate"?"The estimate stays as it is.":"The link keeps working; to turn it off, open it and choose Cancel."} Closed items are listed under <b>Closed follow-ups</b> on the Sales desk, where you can reopen them.</div>
+    <div class="note">No more follow-ups for this item. ${i.type==="estimate"?"The estimate stays as it is.":i.type==="lead"?"The inquiry is closed (you can reopen it).":i.type==="note"?"The job stays as it is.":"The link keeps working; to turn it off, open it and choose Cancel."} Closed items are listed under <b>Closed follow-ups</b> on the Sales desk, where you can reopen them.</div>
     <div class="row"><button class="btn primary" data-act="fu-stop">Close</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`}
 
 let deskClosed=false;
 async function fuAction(act,a){
   if(act==="fu-closed"){deskClosed=!deskClosed;render();if(deskClosed){const el=$("#closed-fu");if(el)el.scrollIntoView({behavior:"smooth"})}return true}
   if(act==="fu-reopen"){const it=closedItems().find(x=>fuKey(x)===a.dataset.k);if(!it)return true;
-    try{await fuLog(it,{how:"note",text:"Reopened"},Date.now(),{stopped:null});toast("Reopened: it's back on the follow-up list"+(followItems().some(x=>fuKey(x)===fuKey(it))?"":", but there's nothing to follow up any more (the customer already acted, or the link expired)"))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+    try{await fuLog(it,{how:"note",text:"Reopened"},Date.now(),{stopped:null});if(it.type==="lead"){const r=REQ.list.find(x=>String(x.id)===String(it.id));if(r&&r.status==="lost")await saveReq(r,{status:"open"})}toast("Reopened: it's back on the follow-up list"+(followItems().some(x=>fuKey(x)===fuKey(it))?"":", but there's nothing to follow up any more (the customer already acted, or the link expired)"))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-open"){const i=fuFind(a.dataset.k);if(!i)return true;const mode=a.dataset.mode;
     fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+daysFor(i.ft)*864e5),days:daysFor(i.ft)};
     if(mode==="email"){const d=fuDraft(i);Object.assign(fuBox,{to:i.email||"",subject:d.subject,body:d.body,attachable:!!d.attach&&!!(i.est&&(i.est.id||i.est.app)),attach:!!d.attach})}
@@ -2766,7 +2779,7 @@ async function fuAction(act,a){
     catch(e){a.disabled=false;a.textContent="Send from "+salesFrom();toast("Couldn't send: "+e.message);return true}render();return true}
   if(act==="fu-call"){const at=Date.parse(b.date+"T09:00");try{await fuLog(i,{how:"call",text:String(b.note||"").trim()},isNaN(at)?null:at);fuBox=null;toast("Call logged")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-snooze"){const at=Date.parse(b.date+"T09:00");if(isNaN(at)){toast("Pick a date.");return true}try{await fuLog(i,{how:"note",text:"Snoozed to "+fmtDay(at)},at);fuBox=null;toast("Snoozed to "+fmtDay(at))}catch(e){toast("Couldn't save: "+e.message)}render();return true}
-  if(act==="fu-stop"){const by=S.myTech||(account&&account.name)||userName();try{await fuLog(i,{how:"note",text:"Closed"+(b.why?": "+b.why:"")},null,{stopped:{at:Date.now(),by,why:String(b.why||"").trim()}});fuBox=null;toast("Closed. It's under Closed follow-ups on the Sales desk.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="fu-stop"){const by=S.myTech||(account&&account.name)||userName();try{await fuLog(i,{how:"note",text:"Closed"+(b.why?": "+b.why:"")},null,{stopped:{at:Date.now(),by,why:String(b.why||"").trim()}});if(i.type==="lead"){const r=REQ.list.find(x=>String(x.id)===String(i.id));if(r)await saveReq(r,{status:"lost",closedAt:Date.now(),closedBy:by})}fuBox=null;toast("Closed. It's under Closed follow-ups on the Sales desk.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   return false}
 
 /* ---------- the Sales desk page ---------- */
@@ -2813,9 +2826,35 @@ function viewDesk(){
     <div class="panel"><div class="hd"><h2>Jobs</h2><a class="btn small" href="#requests">All service authorizations and setup links</a></div><div class="bd row">${counts.map(([st,n])=>`<button class="btn small" data-act="desk-jobs" data-st="${esc(st)}">${esc(st)}: <b>${n}</b></button>`).join("")}<a class="btn small" href="#jobs">All jobs</a></div></div>
   </div>`}
 
+/* ---------- Saved inquiries (v1.38): MTA Requests kind "lead", status open | converted | lost; notes and next follow-up in follow {log, next} ---------- */
+function viewLead(r){const f=r.follow||{};const log=[...(f.log||[])].sort((a,b)=>b.at-a.at);const c=qboFor(r.customer);const open=r.status==="open";
+  const to=r.convertedTo;
+  return `<div class="stack" style="max-width:900px"><div><div class="crumb"><a href="#desk">Sales desk</a> · <a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></div>
+    <div class="row spread"><h1>Inquiry ${reqRef(r)}: ${esc(r.customer)}</h1><div class="row">${reqChip(r)} ${c?'<span class="jstat approved">Existing customer</span>':'<span class="jstat warn">Prospect</span>'}</div></div></div>
+    ${r.sourceEmail&&r.sourceEmail.subject?`<div class="callout info">From ${esc(r.sourceEmail.vm?"a voicemail":"an email to "+(r.sourceEmail.box||""))}: <b>${esc(r.sourceEmail.subject||"")}</b>${r.sourceEmail.webLink?` · <a href="${esc(r.sourceEmail.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div>`:""}
+    <div class="panel"><div class="bd grid g3"><div><div class="note">Contact</div>${esc(r.contact)||'<span class="muted">—</span>'}</div><div><div class="note">Email</div>${r.email?`<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>`:'<span class="muted">—</span>'}</div><div><div class="note">Phone</div>${r.phone?`<a href="tel:${esc(String(r.phone).replace(/[^\d+x]/g,""))}">${esc(r.phone)}</a>`:'<span class="muted">—</span>'}</div>
+      <div><div class="note">Interested in</div>${esc(INQ_INTEREST[r.interest]||"Not decided")}</div><div><div class="note">Next follow-up</div>${open&&f.next&&!f.stopped?`<b>${fmtDay(f.next)}</b>`:'<span class="muted">none</span>'}</div><div><div class="note">Opened</div>${fmtDay(r.createdAt)}${r.createdByName?" by "+esc(r.createdByName):""}</div></div></div>
+    ${to?`<div class="callout info">Continued as ${esc(to.kind)} on ${fmtDay(r.convertedAt)}: ${/job/.test(to.kind)?`<a href="#job-${esc(to.id)}">open it</a>`:`<a href="#req-${esc(to.id)}">open it</a>`}</div>`:""}
+    <div class="panel"><div class="hd"><h2>Add a note</h2></div><div class="bd stack">
+      <label class="f">Note<textarea id="lead-note" rows="3" placeholder="e.g. Called back, wants pricing on 20 3/4-inch meters in January"></textarea></label>
+      <div class="row" style="align-items:flex-end"><label class="f" style="max-width:240px">Follow up on<input type="date" id="lead-fu" value="${open&&f.next?dayInput(f.next):""}"></label>
+      <button class="btn primary" data-act="lead-note" data-id="${r.id}">Save${open?"":" and reopen"}</button></div></div></div>
+    <div class="row">${open?`<button class="btn primary" data-act="lead-go" data-id="${r.id}">They're ready: send meters in, field job or estimate</button><button class="btn" data-act="lead-close" data-id="${r.id}" title="Type the reason in the note box first if you like">Close: not going ahead</button>`:""}</div>
+    <div class="panel"><div class="hd"><h2>Notes (${log.length})</h2></div><div class="bd stack" style="gap:8px">${log.map(x=>`<div><span class="note">${fmtDay(x.at)}${x.by?" · "+esc(x.by):""}${x.how&&x.how!=="note"?" · "+esc(x.how==="call"?"call":x.how==="email"?"email":x.how):""}</span><div style="white-space:pre-wrap">${esc(x.text||"")}</div></div>`).join("")||'<span class="muted">No notes yet.</span>'}</div></div>
+  </div>`}
+async function leadAction(act,a){const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r)return true;const by=S.myTech||(account&&account.name)||userName();
+  if(act==="lead-go"){inqStart({customer:r.customer,contact:r.contact||"",email:r.email||"",phone:r.phone||"",choice:r.interest||"",leadId:String(r.id),source:r.sourceEmail||undefined});return true}
+  if(act==="lead-note"){const text=($("#lead-note").value||"").trim();const d=$("#lead-fu").value;const nx=d?Date.parse(d+"T09:00"):NaN;if(!text&&isNaN(nx)){toast("Type a note or pick a follow-up date.");return true}
+    const f={...(r.follow||{})};f.log=[...(f.log||[]),...(text?[{at:Date.now(),by,how:"note",text}]:[])];f.next=isNaN(nx)?(r.status==="open"&&f.next?f.next:Date.now()+daysFor("lead")*864e5):nx;f.stopped=null;
+    a.disabled=true;try{await saveReq(r,{follow:f,status:"open"});toast(`Saved. Follow up ${fmtDay(f.next)}.`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="lead-close"){if(a.dataset.armed!=="1"){a.dataset.armed="1";a.classList.add("armed");a.textContent="Click again to close it";return true}
+    const why=($("#lead-note").value||"").trim();const f={...(r.follow||{})};f.log=[...(f.log||[]),{at:Date.now(),by,how:"note",text:"Closed"+(why?": "+why:"")}];f.next=null;f.stopped={at:Date.now(),by,why};
+    try{await saveReq(r,{follow:f,status:"lost",closedAt:Date.now(),closedBy:by});toast("Inquiry closed. Add a note to reopen it.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  return false}
+
 /* ---------- New inquiry ---------- */
 function inqCustomerInfo(name){const n=String(name||"").trim();if(!n)return "";const c=qboFor(n);const m=c?[]:qboMatches(n);
-  const reqs=REQ.list.filter(r=>ckey(r.customer)===ckey(n)&&["sent","submitted","estimate"].includes(r.status));
+  const reqs=REQ.list.filter(r=>ckey(r.customer)===ckey(n)&&["sent","submitted","estimate","open"].includes(r.status)&&String(r.id)!==String((inqDraft||{}).leadId||""));
   const jobs=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(n)&&jobStatus(o)!=="Complete");
   return `<div class="callout ${c?"info":"warn"}">${c?`<b>Existing customer</b> (in QuickBooks).`:QBO.state==="ready"?`<b>New customer</b>: not in QuickBooks. They'll set up their account on the same link, and Connor or Hayes approves them.${m.length?` Did you mean ${m.map(x=>`<a href="#" data-act="inq-pick" data-n="${esc(x.name)}">${esc(x.name)}</a>`).join(", ")}?`:""}`:"QuickBooks customer list isn't loaded."}
     ${reqs.length||jobs.length?`<div style="margin-top:6px"><b>Already open:</b> ${[...reqs.map(r=>`<a href="#req-${r.id}">${reqRef(r)} ${esc(KIND_LABEL[reqKind(r)])} (${esc(REQ_STATUS[r.status]||r.status)})</a>`),...jobs.map(o=>`<a href="#job-${o.id}">${esc(jobName(o))} (${esc(jobStatus(o))})</a>`)].join(" · ")}</div>`:""}</div>`}
@@ -2837,20 +2876,42 @@ function viewInq(){
     <div class="panel"><div class="hd"><h2>2. What do they need?</h2></div><div class="bd stack">
       <div class="grid g3">${ch("service","Send meters in","Testing or repair in the shop. Sends a Service Authorization"+(isNew?" with their account setup":"")+".")}${ch("field","Field testing","We test at their site. Creates a field job"+(isNew?" and sends their account setup":"")+".")}${ch("sale","Buying meters or parts",isNew?"Sends their account setup. After approval, make the estimate here.":"Make a product estimate in QuickBooks from here.")}</div>
       ${d.choice==="service"?`<div class="grid g2"><label class="f">PO # <span class="note">if they gave one</span><input id="inq-po" data-inq="po" value="${esc(d.po)}"></label></div>
-        <label class="f">Note shown at the top of their form <span class="note">optional</span><textarea id="inq-message" data-inq="message" rows="2" placeholder="e.g. Thanks for calling. Please list the 3 meters we discussed.">${esc(d.message)}</textarea></label>
         <div><b>Meters they told you about</b> <span class="note">optional: they're filled in on the form for the customer to check and authorize</span>
         ${d.meters.length?`<div class="tablewrap"><table class="list"><thead><tr><th>Qty</th><th>Size</th><th>Type</th><th>Brand</th><th>Service</th><th></th></tr></thead><tbody>${d.meters.map(mrow).join("")}</tbody></table></div>`:""}
-        <div class="row" style="margin-top:6px"><button class="btn small" data-act="inq-madd">Add a meter</button></div></div>
-        <div class="row"><button class="btn primary" data-act="inq-go">Create the Service Authorization and email it</button></div>`:""}
-      ${d.choice==="field"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button></div>`:""}
-      ${d.choice==="sale"?`<div class="row"><button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button></div>`:""}
-    </div></div>${datalists()}</div>`}
-function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],...(pre||{})};if(inqDraft.customer)inqPrefill(!(pre&&pre.source));go("inq")}
+        <div class="row" style="margin-top:6px"><button class="btn small" data-act="inq-madd">Add a meter</button></div></div>`:""}
+    </div></div>
+    <div class="panel"><div class="hd"><h2>3. Notes and follow-up</h2><span class="note">For us only; the customer doesn't see these</span></div><div class="bd stack">
+      ${d.leadId?`<div class="note">Continuing inquiry IN${esc(d.leadId)}. Its earlier notes stay on the inquiry.</div>`:""}
+      <label class="f">Notes <span class="note">what they asked about, who they are, what you told them</span><textarea id="inq-notes" data-inq="notes" rows="3">${esc(d.notes||"")}</textarea></label>
+      <label class="f" style="max-width:240px">Follow up on <span class="note">${d.choice?"blank = the usual timing":`blank = in ${daysFor("lead")} days`}</span><input type="date" id="inq-fu" data-inq="fuDate" value="${esc(d.fuDate||"")}"></label>
+    </div></div>
+    <div class="row">${d.choice==="service"?`<button class="btn primary" data-act="inq-go">Create the Service Authorization and email it</button>`:d.choice==="field"?`<button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button>`:d.choice==="sale"?`<button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button>`:""}
+      <button class="btn ${d.choice?"":"primary"}" data-act="inq-save" title="Saves the inquiry with your notes and follow-up date. Nothing is sent to the customer and no job is created.">Just save the inquiry and follow up</button></div>
+    ${datalists()}</div>`}
+function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],notes:"",fuDate:"",...(pre||{})};if(inqDraft.customer)inqPrefill(!(pre&&pre.source));go("inq")}
 function inqPrefill(force){const d=inqDraft;const pf=reqPrefillFromCustomer(d.customer);["contact","email","phone"].forEach(k=>{if((force||!d[k])&&pf[k])d[k]=pf[k]})}
 async function inqMakeRecord(kind,extra){const d=inqDraft;const by=S.myTech||(account&&account.name)||userName();const customer=d.customer.trim();const ad=reqAddresses(customer);
   const rec={kind,token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),po:String(d.po||"").trim(),
     messageToCustomer:String(d.message||"").trim(),message:String(d.message||"").trim(),sourceEmail:d.source||null,newCustomer:kind==="setup"?true:QBO.state==="ready"&&!qboFor(customer),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||d.contact.trim()}:null,...(extra||{})};
   stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);return r}
+/* notes + follow-up date from section 3, as a follow object ({log, next}) or null */
+function inqFollow(defDays){const d=inqDraft;const by=S.myTech||(account&&account.name)||userName();const text=String(d.notes||"").trim();const nx=d.fuDate?Date.parse(d.fuDate+"T09:00"):NaN;
+  if(!text&&isNaN(nx)&&!defDays)return null;return {log:text?[{at:Date.now(),by,how:"note",text}]:[],next:!isNaN(nx)?nx:defDays?Date.now()+defDays*864e5:null}}
+async function inqCloseLead(kind,id){const d=inqDraft;if(!d||!d.leadId)return;const l=REQ.list.find(x=>String(x.id)===String(d.leadId));if(!l)return;
+  const by=S.myTech||(account&&account.name)||userName();const f={...(l.follow||{})};f.log=[...(f.log||[]),{at:Date.now(),by,how:"note",text:`Continued as ${kind}`}];f.next=null;
+  try{await saveReq(l,{status:"converted",convertedAt:Date.now(),convertedTo:{kind,id:String(id)},follow:f})}catch(e){}}
+async function inqSave(a){const d=inqDraft;const customer=d.customer.trim();if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
+  if(QBO.state==="ready"&&!qboFor(customer)){const m=qboMatches(customer);if(autoMatch(customer,m)){d.customer=m[0].name;toast("Using the QuickBooks name: "+m[0].name);render();return}}
+  if(d.source&&d.source.vm&&vmText(d.source.key))d.source.transcript=vmText(d.source.key);
+  const f=inqFollow(daysFor("lead"));if(!f.log.length&&d.source&&d.source.transcript)f.log.push({at:Date.now(),by:userBy(),how:"note",text:`Voicemail: “${d.source.transcript}”`});
+  a.disabled=true;
+  try{const fields={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),interest:d.choice||""};
+    if(d.leadId){const l=REQ.list.find(x=>String(x.id)===String(d.leadId));const lf={...(l.follow||{})};lf.log=[...(lf.log||[]),...f.log];lf.next=f.next;lf.stopped=null;
+      await saveReq(l,{...fields,status:"open",follow:lf});inqDraft=null;go("req-"+l.id)}
+    else{const by=S.myTech||(account&&account.name)||userName();const rec={kind:"lead",status:"open",createdAt:Date.now(),createdByName:by,...fields,sourceEmail:d.source||null,follow:f};stamp(rec);
+      const id=await Store.create("requests",rec);REQ.list.push({...rec,id:String(id)});inqDraft=null;go("req-"+id)}
+    toast(`Inquiry saved. Follow up ${fmtDay(f.next)}.`)}
+  catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}}
 async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
   if(d.source&&d.source.vm&&vmText(d.source.key))d.source.transcript=vmText(d.source.key);
   if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
@@ -2860,14 +2921,16 @@ async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
   a.disabled=true;
   try{
     if(d.choice==="service"){const meters=d.meters.filter(m=>m.size||m.type||m.brand).map(m=>({...m,qty:Math.max(1,num(m.qty)||1)}));
-      const r=await inqMakeRecord("service",{prefillMeters:meters});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Service authorization created. Check the email below and send it.");return}
+      const f=inqFollow();const r=await inqMakeRecord("service",{prefillMeters:meters,...(f?{follow:f}:{})});await inqCloseLead("service authorization "+reqRef(r),r.id);inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Service authorization created. Check the email below and send it.");return}
     if(d.choice==="field"){const by=userName();const o={id:uid("o"),client:customer,status:"Not received",statusLog:[{status:"Not received",at:Date.now(),by}],contact:d.contact.trim(),emails:d.email.trim(),phone:formatPhone(d.phone),po:"",approval:"",disposition:"return",showPassFail:true,fieldJob:true,createdAt:Date.now()};
       if(d.source&&d.source.vm&&d.source.transcript)o.notes=[{id:uid("n"),text:`Voicemail ${fmtDay(d.source.at)} from ${formatPhone(d.source.phone)}: “${d.source.transcript}”`,by,at:Date.now()}];
-      fillFromQbo(o,false);const oid=await createRec("orders",o);
-      if(isNew){const r=await inqMakeRecord("setup",{purpose:"field",jobId:oid});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Field job created. Now send their account setup below.");return}
+      const f=inqFollow();if(f&&f.log.length)o.notes=[...(o.notes||[]),{id:uid("n"),text:f.log[0].text,by:f.log[0].by,at:Date.now()}];
+      if(f&&f.next&&!isNew)o.follow={log:f.log,next:f.next};
+      fillFromQbo(o,false);const oid=await createRec("orders",o);await inqCloseLead("field job",oid);
+      if(isNew){const r=await inqMakeRecord("setup",{purpose:"field",jobId:oid,...(f?{follow:f}:{})});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Field job created. Now send their account setup below.");return}
       inqDraft=null;go("job-"+oid);toast("Field job created");return}
-    if(d.choice==="sale"){if(isNew){const r=await inqMakeRecord("setup",{purpose:"sale"});inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Customer setup created. Check the email below and send it.");return}
-      saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),source:d.source||null,lines:[blankLine()],memo:"",ship:{},tax:false,delivery:"ship",shipTo:"",pending:[]};inqDraft=null;go("sale-new");return}
+    if(d.choice==="sale"){const f=inqFollow();if(isNew){const r=await inqMakeRecord("setup",{purpose:"sale",...(f?{follow:f}:{})});await inqCloseLead("customer setup "+reqRef(r),r.id);inqDraft=null;reqMail=reqMailDraft(r);go("req-"+r.id);toast("Customer setup created. Check the email below and send it.");return}
+      saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),source:d.source||null,lines:[blankLine()],memo:"",ship:{},tax:false,delivery:"ship",shipTo:"",pending:[],inqFollow:f,leadId:d.leadId||""};inqDraft=null;go("sale-new");if(f)toast("Your notes and follow-up date are saved with the estimate when you save it.");return}
     toast("Choose what they need.")}
   catch(e){toast("Couldn't create it: "+e.message)}a.disabled=false}
 async function inqAction(act,a){
@@ -2877,6 +2940,7 @@ async function inqAction(act,a){
   if(act==="inq-madd"){inqDraft.meters.push({qty:1,size:"",type:"",brand:"",service:"test"});render();return true}
   if(act==="inq-mrm"){inqDraft.meters.splice(+a.dataset.i,1);render();return true}
   if(act==="inq-go"){await inqGo(a);return true}
+  if(act==="inq-save"){await inqSave(a);return true}
   return false}
 
 /* ---------- product estimates (any QuickBooks item, editable price) ---------- */
@@ -3038,7 +3102,8 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
       const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
-      else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id)}
+      else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...(d.inqFollow?{follow:d.inqFollow}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id);
+        if(d.leadId){const l=REQ.list.find(x=>String(x.id)===String(d.leadId));if(l){const lf={...(l.follow||{})};lf.log=[...(lf.log||[]),{at:now,by,how:"note",text:`Continued as product estimate ${no}`}];lf.next=null;try{await saveReq(l,{status:"converted",convertedAt:now,convertedTo:{kind:"product estimate",id:String(id)},follow:lf})}catch(e){}}d.leadId=""}}
       const bad=await saleAttachPending(saved);
       d.dirty=false;poRemember(d.customer,d.lines);toast(`Estimate ${no} ${prev?"saved":"created"}${bad.length?`. Couldn't save the PO file: ${bad.join(", ")}`:""}`);if(!rec){go("sale-"+d.id);return}}
   }catch(e){toast("Couldn't save: "+e.message)}finally{a.disabled=false;a.textContent=label}render()}
@@ -3197,7 +3262,7 @@ function custHub(name){const c=qboFor(name);const reqs=REQ.state==="ready"?REQ.l
   const fus=followItems().filter(i=>ckey(i.customer)===ckey(name));
   const docs=[];reqs.forEach(r=>{const a=r.custApproval;const nc=r.submission&&r.submission.newCust;if(a&&a.formUrl)docs.push(`<a href="${esc(a.formUrl)}" target="_blank" rel="noopener">New customer form ${reqRef(r)}</a>`);(nc&&nc.certs||[]).forEach(f=>f.url&&docs.push(`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`))});
   return `<div class="panel"><div class="bd stack">
-      <div class="row spread"><div>${status}</div><div class="row"><button class="btn primary small" data-act="cust-inq" data-c="${esc(name)}" data-choice="service">New service authorization</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="field">New field job</button>
+      <div class="row spread"><div>${status}</div><div class="row"><button class="btn primary small" data-act="cust-inq" data-c="${esc(name)}" data-choice="service">New service authorization</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="field">New field job</button><button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="" title="Notes and a follow-up date, nothing sent to the customer">Notes and follow-up</button>
         ${c?`<button class="btn small" data-act="cust-sale" data-c="${esc(name)}">New product estimate</button>`:`<button class="btn small" data-act="cust-inq" data-c="${esc(name)}" data-choice="sale">Send customer setup</button>`}</div></div>
       <div class="grid g3"><div><div class="note">Contact (QuickBooks)</div>${esc(c&&c.contact)||'<span class="muted">—</span>'}</div><div><div class="note">Email(s)</div>${esc(c&&c.emails.join(", "))||'<span class="muted">—</span>'}</div><div><div class="note">Phone</div>${esc(c&&formatPhone(phoneMain(c.phone)))||'<span class="muted">—</span>'}</div></div></div></div>
     ${fus.length?`<div class="panel"><div class="hd"><h2>Follow-ups</h2></div><div class="bd stack" style="gap:8px">${fus.map(fuRow).join("")}</div></div>`:""}
@@ -4380,18 +4445,35 @@ function exportCarrier(which){
 }
 
 /* ----- Customers tab ----- */
-let custSearch="",addrEdit=null; // addrEdit: {id|"new", customer, data}
+let custSearch="",custTab="existing",addrEdit=null; // addrEdit: {id|"new", customer, data}
+/* prospects: names on inquiries, setup links or service authorizations that aren't in QuickBooks and have no jobs */
+function prospectRows(){if(REQ.state!=="ready")return [];const jobs=new Set([...S.orders.values()].map(o=>ckey(o.client)));const by=new Map();
+  REQ.list.forEach(r=>{const n=String(r.customer||"").trim();if(!n||qboFor(n)||jobs.has(ckey(n)))return;const k=ckey(n);const p=by.get(k)||{name:n,recs:[]};p.recs.push(r);by.set(k,p)});
+  return [...by.values()].map(p=>{const rs=p.recs.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));const r=rs[0];const leads=rs.filter(x=>reqKind(x)==="lead");
+    const logs=rs.flatMap(x=>((x.follow||{}).log||[]).filter(l=>l.text&&l.how!=="email"));const last=logs.sort((a,b)=>b.at-a.at)[0]||null;
+    const fus=followItems().filter(i=>ckey(i.customer)===ckey(p.name));const next=fus.length?Math.min(...fus.map(i=>i.due)):null;
+    const open=rs.some(x=>["open","sent","submitted","estimate"].includes(x.status));
+    return {name:p.name,contact:r.contact,email:r.email,phone:r.phone,interest:INQ_INTEREST[(leads[0]||{}).interest]||KIND_LABEL[reqKind(r)],last,next,open,status:open?(leads.some(x=>x.status==="open")?"Open inquiry":REQ_STATUS[r.status]||r.status):"Closed"}})
+    .sort((a,b)=>(b.open-a.open)||((a.next||9e15)-(b.next||9e15))||a.name.localeCompare(b.name))}
 function viewCustomers(){
   if(ADDR.state==="missing")return `<div class="panel" style="max-width:640px;margin:30px auto"><div class="bd stack"><h1>Set up the address book</h1>
     <p class="muted" style="margin:0">This creates the address book in your SharePoint site. Every customer gets their QuickBooks ship-to address to start, and addresses your team saved in the last few days are kept. After that, import your UPS and FedEx files.</p>
     <button class="btn primary" data-act="addr-setup" style="align-self:flex-start">Set up the address book</button></div></div>`;
   if(ADDR.state!=="ready")return `<div class="empty">${ADDR.state==="error"?"Couldn't load the address book: "+esc(ADDR.err):"Loading the address book…"}</div>`;
-  const q=custSearch.trim().toLowerCase();
-  const names=allCustomerNames().filter(n=>!q||n.toLowerCase().includes(q)||addrsFor(n).some(a=>(addrLine(a)+" "+(a.label||"")).toLowerCase().includes(q))).sort((a,b)=>a.localeCompare(b));
+  const q=custSearch.trim().toLowerCase();const pros=prospectRows();const proSet=new Set(pros.map(p=>ckey(p.name)));
+  const tabs=`<div class="row" style="gap:4px;border-bottom:1px solid var(--line)">${[["existing","Existing customers"],["prospects",`Prospective customers (${pros.filter(p=>p.open).length})`]].map(([k,t])=>`<a href="#" class="btn small ${custTab===k?"primary":""}" data-act="cust-tab" data-t="${k}" style="border-bottom-left-radius:0;border-bottom-right-radius:0">${t}</a>`).join("")}</div>`;
+  if(custTab==="prospects"){const list=pros.filter(p=>!q||(p.name+" "+(p.contact||"")+" "+(p.email||"")).toLowerCase().includes(q));
+    return `<div class="stack"><div class="row spread"><h1>Customers</h1><div class="row"><input id="csearch" type="search" placeholder="Prospect, contact or email" value="${esc(custSearch)}" style="width:300px"><button class="btn primary" data-act="inq-start">New inquiry</button></div></div>${tabs}
+      <div class="note">People who've asked about us but aren't set up in QuickBooks yet. Open inquiries are followed up on the Sales desk.</div>
+      <div class="panel"><div class="tablewrap"><table class="list"><thead><tr><th>Prospect</th><th>Contact</th><th>Interested in</th><th>Last note</th><th>Next follow-up</th><th>Status</th></tr></thead><tbody>
+      ${list.map(p=>`<tr class="click" data-go="cust-${encodeURIComponent(p.name)}"><td><b>${esc(p.name)}</b></td><td>${esc(p.contact||"")}${p.phone?`<div class="note">${esc(p.phone)}</div>`:""}</td><td>${esc(p.interest||"")}</td><td style="white-space:normal;max-width:340px">${p.last?`<span class="note">${fmtDay(p.last.at)}</span> ${esc(String(p.last.text||"").slice(0,140))}`:'<span class="muted">—</span>'}</td><td>${p.next?`<span class="jstat ${p.next<=endOfToday()?"warn":"info"}">${fmtDay(p.next)}</span>`:'<span class="muted">—</span>'}</td><td>${esc(p.status)}</td></tr>`).join("")||'<tr><td colspan="6"><div class="empty">No prospects. Use <b>New inquiry</b> and <b>Just save the inquiry and follow up</b> to add one.</div></td></tr>'}
+      </tbody></table></div></div></div>`}
+  const names=allCustomerNames().filter(n=>!proSet.has(ckey(n))).filter(n=>!q||n.toLowerCase().includes(q)||addrsFor(n).some(a=>(addrLine(a)+" "+(a.label||"")).toLowerCase().includes(q))).sort((a,b)=>a.localeCompare(b));
   const shown=names.slice(0,150);
   const srcN=k=>ADDR.list.filter(a=>a.source===k).length;
   return `<div class="stack">
     <div class="row spread"><h1>Customers</h1><div class="row"><input id="csearch" type="search" placeholder="Customer, branch, street or city" value="${esc(custSearch)}" style="width:300px"><button class="btn primary" data-act="cust-new">New customer</button></div></div>
+    ${tabs}
     <div class="panel"><div class="hd"><h2>Address book <span class="muted" style="font-weight:600">(${ADDR.list.length.toLocaleString()} addresses)</span></h2>
       <div class="row"><label class="btn small">Import UPS or FedEx file<input type="file" id="carrier-file" accept=".csv,text/csv" hidden></label><button class="btn small" data-act="exp-ups">Export for UPS</button><button class="btn small" data-act="exp-fedex">Export for FedEx</button></div></div>
       <div class="bd note">From UPS: ${srcN("UPS")} · FedEx: ${srcN("FedEx")} · QuickBooks: ${srcN("QuickBooks")} · Entered here: ${srcN("Manual")}. This is the main list of ship-to addresses. QuickBooks imports only add addresses for customers who don't have one.</div></div>
