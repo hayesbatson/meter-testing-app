@@ -83,10 +83,13 @@ const upsPkg = (p, ref, forShip) => ({ [forShip ? "Packaging" : "PackagingType"]
   PackageWeight: { UnitOfMeasurement: { Code: "LBS" }, Weight: String(p.weight) }, ...(ref && forShip ? { ReferenceNumber: [{ Value: s(ref, 35) }] } : {}) });
 
 /* ---------- rates ---------- */
+/* FedEx Ground isn't certified yet (Dec 8, 2026: Express approved, case 27826294). FEDEX_GROUND_OK = "1" turns it on once FedEx approves it. */
+const FX_GROUND = ["FEDEX_GROUND", "GROUND_HOME_DELIVERY"];
+const fxGroundOff = env => fedexLive(env) && String(env.FEDEX_GROUND_OK || "") !== "1";
 async function fedexRates(env, to, pkgs) {
   const j = await fx(env, "/rate/v1/rates/quotes", { accountNumber: { value: fxAcct(env) }, rateRequestControlParameters: { returnTransitTimes: true },
     requestedShipment: { shipper: { address: fxAddr(FROM) }, recipient: { address: fxAddr(to) }, pickupType: "USE_SCHEDULED_PICKUP", rateRequestType: ["ACCOUNT", "LIST"], requestedPackageLineItems: pkgs.map(p => fxPkg(p)) } });
-  return arr(j.output && j.output.rateReplyDetails).map(d => {
+  return arr(j.output && j.output.rateReplyDetails).filter(d => !(fxGroundOff(env) && FX_GROUND.includes(d.serviceType))).map(d => {
     const det = arr(d.ratedShipmentDetails); const acct = det.find(x => x.rateType === "ACCOUNT") || det[0] || {};
     const c = d.commit || {}; const dd = c.dateDetail || {};
     return { carrier: "FedEx", service: d.serviceType, name: FEDEX_SERVICES[d.serviceType] || d.serviceName || d.serviceType, amount: money(acct.totalNetCharge != null ? acct.totalNetCharge : acct.totalNetFedExCharge), list: money((det.find(x => x.rateType === "LIST") || {}).totalNetCharge), days: c.transitDays && c.transitDays.description || "", arrives: dd.dayFormat || d.operationalDetail && d.operationalDetail.deliveryDate || "" };
@@ -110,6 +113,7 @@ async function upsRates(env, to, pkgs) {
 
 /* ---------- labels ---------- */
 async function fedexLabel(env, b, to, pkgs) {
+  if (fxGroundOff(env) && FX_GROUND.includes(String(b.service))) throw new Error("FedEx Ground isn't approved for our labels yet. Use UPS Ground or a FedEx Express service.");
   const j = await fx(env, "/ship/v1/shipments", { labelResponseOptions: "LABEL", accountNumber: { value: fxAcct(env) }, requestedShipment: {
     shipper: fxParty(FROM), recipients: [fxParty(to)], shipDatestamp: b.date || new Date().toISOString().slice(0, 10), serviceType: s(b.service, 40), packagingType: "YOUR_PACKAGING",
     pickupType: "USE_SCHEDULED_PICKUP", blockInsightVisibility: false, shippingChargesPayment: { paymentType: "SENDER" },

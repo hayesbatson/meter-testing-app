@@ -19,7 +19,8 @@ QBO_ENV = "production"
 # who may approve a new customer from a request and add it to QuickBooks (Microsoft 365 sign-in names, comma-separated)
 CUSTOMER_APPROVERS = "connor@midamericameter.com,hayes@midamericameter.com"
 # FedEx / UPS: "sandbox" / "test" use the carriers' test systems (sample labels, nothing billed); "production" makes real, billed labels
-FEDEX_ENV = "sandbox"
+FEDEX_ENV = "production"
+FEDEX_GROUND_OK = "0"
 UPS_ENV = "test"
 
 # Cloudflare Workers AI: transcribes Sales mailbox voicemails (OpenAI Whisper; nothing is stored)
