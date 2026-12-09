@@ -1475,7 +1475,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.45";
+const APP_VERSION="1.46";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4948,7 +4948,12 @@ function acMatches(key,q){
   const all=(AC_SRC[key]||(()=>[]))();q=String(q||"").trim().toLowerCase();
   if(all.length>AC_SHORT&&q.length<AC_MIN)return [];
   const max=key==="parts"?12:AC_MAX;if(!q)return all.slice(0,max);
-  const sc=[];for(const v of all){const l=String(v).toLowerCase();const s=l.startsWith(q)?0:(" "+l.replace(/[^a-z0-9]+/g," ")).includes(" "+q)?1:l.includes(q)?2:-1;if(s>=0)sc.push([s,v])}
+  /* v1.46: every typed word must start a word in the name (any order); spaces, dashes and inch marks don't matter */
+  const norm=x=>String(x).toLowerCase().replace(/[^a-z0-9.]+/g," ").replace(/(^| )\.+|\.+( |$)/g," ").trim();const sq=x=>norm(x).replace(/ /g,"");
+  const qn=norm(q),qs=sq(q),qw=qn.split(" ").filter(Boolean);
+  const sc=[];for(const v of all){const l=String(v).toLowerCase();const n=norm(v),ws=n.split(" "),s0=sq(v);
+    const s=l.startsWith(q)||n.startsWith(qn)?0:(" "+n).includes(" "+qn)?1:qw.length&&qw.every(w=>ws.some(x=>x.startsWith(w)))?2:qs.length>=3&&s0.includes(qs)?3:qw.length>1&&qw.every(w=>n.includes(w))?4:l.includes(q)?5:-1;
+    if(s>=0)sc.push([s,v])}
   return sc.sort((a,b)=>a[0]-b[0]||String(a[1]).localeCompare(String(b[1]),undefined,{numeric:true})).slice(0,max).map(x=>x[1]);
 }
 const AC={el:null,items:[],idx:-1};
