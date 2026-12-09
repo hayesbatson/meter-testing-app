@@ -741,7 +741,14 @@ function maHTML(m){const a=m.ma;
 function maLines(m){const a=m.ma;if(!a||!a.on)return [];return (a.points||[]).filter(p=>num(p.found)!==null||num(p.cal)!==null).map(p=>{
   const t=v=>String(v==null?"":v).trim();const f=num(p.found)!==null,c=num(p.cal)!==null;return `@${t(p.gpm)}gpm: ${f?t(p.found)+"mA":""}${c?`${f?" ":""}(cal*) ${t(p.cal)}mA`:""}`})}
 /* ---------- work needed (for the QuickBooks estimate; internal) ---------- */
-function workHTML(m){return workHTML0(m)+`<div id="work-price">${qbMeterPrice(m)}</div>`}
+function workHTML(m){const d=editing&&editing.draft===m?editing.partDup:null;
+  return workHTML0(m)+(d?`<div class="callout warn" style="margin-top:8px"><b>${esc(d.name)}</b> is already charged by the <b>${esc(d.work)}</b> box in Work needed. Adding it too would charge it twice.
+    <div class="row" style="margin-top:6px"><button type="button" class="btn small primary" data-act="part-dup-swap">Add it and untick ${esc(d.work)}</button><button type="button" class="btn small" data-act="part-dup-cancel">Keep the ${esc(d.work)} box</button></div></div>`:"")+`<div id="work-price">${qbMeterPrice(m)}</div>`}
+/* v1.45: would this part duplicate a ticked Work needed box? returns that box's name */
+function partDupWork(m,name){const w=m.work||{};const n=String(name).trim().toLowerCase();if(!(w.items||[]).length)return "";
+  for(const wi of w.items){try{const {lines}=qbLines({},[{...m,work:{items:[wi],parts:[]}}]);if(lines.some(l=>qbItemName(l.itemId).trim().toLowerCase()===n))return wi}catch(e){}
+    if(/^test\b/i.test(wi)&&/^test\b/.test(n))return wi;if(/^clean/i.test(wi)&&/clean/.test(n))return wi;if(/^calibrat/i.test(wi)&&/calibrat/.test(n))return wi}
+  return ""}
 function workHTML0(m){const w=m.work,items=S.lists.workItems||DEFAULT_LISTS.workItems;
   return `<div class="stack" style="gap:10px"><div class="row" style="gap:18px">${items.map((it,i)=>`<label class="toggle"><input type="checkbox" id="wk-${i}" data-work="${esc(it)}" ${w.items.includes(it)?"checked":""}>${esc(it)}</label>`).join("")}</div>
     ${w.parts.length?`<div class="tablewrap"><table class="tests" style="max-width:520px"><thead><tr><th>Part</th><th>Qty</th><th></th></tr></thead><tbody>${w.parts.map((p,i)=>`<tr><td>${esc(p.name)}</td><td><input id="wp-${i}" data-partqty="${i}" class="num" inputmode="decimal" value="${esc(p.qty)}" style="width:70px;min-width:0" aria-label="Quantity of ${esc(p.name)}"></td><td><button type="button" class="btn small" data-act="part-rm" data-i="${i}" aria-label="Remove ${esc(p.name)}">✕</button></td></tr>`).join("")}</tbody></table></div>`:""}
@@ -1303,7 +1310,11 @@ document.addEventListener("click",async e=>{
     else if(act==="ma-add"){editing.draft.ma.points.push({gpm:"",found:"",cal:""});scheduleSave();$("#ma-box").innerHTML=maHTML(editing.draft);const f=$(`#ma-${editing.draft.ma.points.length-1}-gpm`);if(f)f.focus()}
     else if(act==="ma-rm"){editing.draft.ma.points.splice(+a.dataset.i,1);scheduleSave();$("#ma-box").innerHTML=maHTML(editing.draft)}
     else if(act==="part-add"){const name=($("#wp-name").value||"").trim();const q=num($("#wp-qty").value)||1;if(!name){toast("Type or pick a part first.");$("#wp-name").focus();return}
+      const dup=partDupWork(editing.draft,name);if(dup){editing.partDup={name,qty:q,work:dup};$("#work-box").innerHTML=workHTML(editing.draft);return}
       const ex=editing.draft.work.parts.find(p=>p.name.toLowerCase()===name.toLowerCase());if(ex)ex.qty=String((num(ex.qty)||1)+q);else editing.draft.work.parts.push({name,qty:String(q)});editing.touched=true;scheduleSave();$("#work-box").innerHTML=workHTML(editing.draft);$("#wp-name").focus()}
+    else if(act==="part-dup-swap"||act==="part-dup-cancel"){const d=editing.partDup;editing.partDup=null;
+      if(d&&act==="part-dup-swap"){const w=editing.draft.work;w.items=w.items.filter(x=>x!==d.work);const ex=w.parts.find(p=>p.name.toLowerCase()===d.name.toLowerCase());if(ex)ex.qty=String((num(ex.qty)||1)+d.qty);else w.parts.push({name:d.name,qty:String(d.qty)});editing.touched=true;scheduleSave()}
+      $("#work-box").innerHTML=workHTML(editing.draft)}
     else if(act==="part-rm"){editing.draft.work.parts.splice(+a.dataset.i,1);scheduleSave();$("#work-box").innerHTML=workHTML(editing.draft)}
     else if(act==="volmode"){editing.draft.volMode=a.dataset.v;scheduleSave();render()}
     else if(act==="mode"){const m=editing.draft;const toCustom=a.dataset.v==="custom";if(!!m.custom===toCustom)return;
@@ -1464,7 +1475,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.44";
+const APP_VERSION="1.45";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4931,14 +4942,14 @@ function closeCamera(){camStop();const ov=$("#cam");if(ov)ov.remove()}
 
 /* ---------- autocomplete for client, tech, size and other lists ---------- */
 const AC_SRC={clients:()=>QBO.state==="ready"&&QBO.list.length?QBO.list.map(c=>c.name):[...new Set([...(S.lists.clients||[]),...HIST.customers])],
-  custs:()=>allCustomerNames(),parts:()=>S.lists.parts||[],techs:()=>S.lists.techs||[],sizes:()=>S.lists.sizes||[],mfr:()=>S.lists.manufacturers||[],models:()=>S.lists.models||[],regs:()=>S.lists.registrations||[],locs:()=>S.lists.locations||[]};
+  custs:()=>allCustomerNames(),parts:()=>{const it=(qbCfg().items||[]).map(i=>i.name).filter(Boolean);return it.length?it:(S.lists.parts||[])},techs:()=>S.lists.techs||[],sizes:()=>S.lists.sizes||[],mfr:()=>S.lists.manufacturers||[],models:()=>S.lists.models||[],regs:()=>S.lists.registrations||[],locs:()=>S.lists.locations||[]};
 const AC_MIN=3,AC_MAX=6,AC_SHORT=40;
 function acMatches(key,q){
   const all=(AC_SRC[key]||(()=>[]))();q=String(q||"").trim().toLowerCase();
   if(all.length>AC_SHORT&&q.length<AC_MIN)return [];
-  if(!q)return all.slice(0,AC_MAX);
+  const max=key==="parts"?12:AC_MAX;if(!q)return all.slice(0,max);
   const sc=[];for(const v of all){const l=String(v).toLowerCase();const s=l.startsWith(q)?0:(" "+l.replace(/[^a-z0-9]+/g," ")).includes(" "+q)?1:l.includes(q)?2:-1;if(s>=0)sc.push([s,v])}
-  return sc.sort((a,b)=>a[0]-b[0]||String(a[1]).localeCompare(String(b[1]))).slice(0,AC_MAX).map(x=>x[1]);
+  return sc.sort((a,b)=>a[0]-b[0]||String(a[1]).localeCompare(String(b[1]),undefined,{numeric:true})).slice(0,max).map(x=>x[1]);
 }
 const AC={el:null,items:[],idx:-1};
 function acBox(){let b=document.getElementById("acbox");if(!b){b=document.createElement("div");b.id="acbox";b.setAttribute("role","listbox");b.hidden=true;document.body.appendChild(b)}return b}
@@ -4947,7 +4958,8 @@ function acShow(el){
   const items=acMatches(el.dataset.ac,el.value);
   if(!items.length||(items.length===1&&items[0]===el.value)){acHide();return}
   AC.el=el;AC.items=items;AC.idx=-1;const b=acBox();
-  b.innerHTML=items.map((v,i)=>`<button type="button" role="option" data-aci="${i}">${esc(v)}</button>`).join("");
+  const typ=el.dataset.ac==="parts"?(v=>{const it=(qbCfg().items||[]).find(i=>i.name===v);const t=it&&{Service:"Service",Inventory:"Inventory",NonInventory:"Non-inventory"}[it.type];return t?` <span class="note" style="float:right;margin-left:12px">${t}</span>`:""}):()=>"";
+  b.innerHTML=items.map((v,i)=>`<button type="button" role="option" data-aci="${i}">${esc(v)}${typ(v)}</button>`).join("");
   const r=el.getBoundingClientRect();b.style.left=(r.left+window.scrollX)+"px";b.style.top=(r.bottom+window.scrollY+2)+"px";b.style.minWidth=Math.max(r.width,220)+"px";b.hidden=false;
 }
 function acPaint(){const b=document.getElementById("acbox");if(!b)return;b.querySelectorAll("button").forEach((x,i)=>x.classList.toggle("on",i===AC.idx))}
