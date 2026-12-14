@@ -178,8 +178,13 @@ export async function handleShip(req, env, url, json, verifyUser) {
     return json(out);
   }
   if (req.method !== "POST") return json({ error: "Not allowed" }, 405);
-  const b = await req.json().catch(() => null);
-  if (!b) return json({ error: "Nothing to send." }, 400);
+  const b0 = await req.json().catch(() => null);
+  if (!b0) return json({ error: "Nothing to send." }, 400);
+  /* fedexTest: Connor/Hayes can make FedEx TEST-system rates and labels while FedEx is live (for certification samples, e.g. Ground). Ground is allowed there. */
+  const approvers = String(env.CUSTOMER_APPROVERS || "connor@midamericameter.com,hayes@midamericameter.com").toLowerCase().split(",").map(x => x.trim());
+  const fxTest = b0.fedexTest === true && approvers.includes(String(user.email || "").toLowerCase());
+  if (fxTest) env = { ...env, FEDEX_ENV: "sandbox" };
+  const b = b0;
   try {
     if (path === "/ship/rates") {
       const to = cleanTo(b.to), pkgs = cleanPkgs(b.packages);
