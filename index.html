@@ -516,7 +516,7 @@ function viewJobs(){
   const q=jobSearch.trim().toLowerCase();
   const prodJobs=ordersAll().filter(r=>!r.parentId).map(r=>{const st=prodJobStatus(r);const nx=r.order.scheduled?ordChildren(r).find(c=>c.order.status!=="Complete"):null;
     return {pj:r,id:"p"+r.id,client:r.customer,status:st,estimate:(r.est&&r.est.num)||(r.qbo&&r.qbo.docNumber)||"",po:r.po||"",createdAt:r.createdAt,received:"",scheduled:nx?nx.order.due:(r.order.due||"")}});
-  const jtype=o=>o.pj?"product":o.fieldJob?"field":"shop";
+  const jtype=o=>o.pj?"product":o.batch?"batch":o.fieldJob?"field":"shop";
   const allJobs=[...S.orders.values(),...prodJobs].filter(o=>jobType==="all"||jtype(o)===jobType).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   let meterHits="";
   if(q){
@@ -544,9 +544,9 @@ function viewJobs(){
     ${meterHits}
     ${histHits(q)}
     <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${jobs.length})</span></h2>
-      <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values(),...prodJobs].filter(o=>!o.batch&&jobStatus(o)!=="Complete"&&(jobType==="all"||jtype(o)===jobType));const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
+      <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values(),...prodJobs].filter(o=>(jobType==="batch"||!o.batch)&&jobStatus(o)!=="Complete"&&(jobType==="all"||jtype(o)===jobType));const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
         return [["now",`Now (${open.length-lat})`],["later",`Later (${lat})`],["open","All open"],["all","All"]].map(([v,t])=>`<button class="btn small ${jobFilter===v?"primary":""}" data-act="jf" data-v="${v}">${t}</button>`).join("")})()}</div>
-      <label class="row" style="gap:8px;font-size:13px">Type<select id="jtype" style="width:auto">${[["all","All types"],["shop","Shop"],["field","Field"],["product","Product orders"]].map(([v,t])=>`<option value="${v}" ${jobType===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="row" style="gap:8px;font-size:13px">Type<select id="jtype" style="width:auto">${[["all","All types"],["shop","Shop"],["field","Field"],["batch","Batch"],["product","Product orders"]].map(([v,t])=>`<option value="${v}" ${jobType===v?"selected":""}>${t}</option>`).join("")}</select></label>
       <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,jsLabel(x)+(JS_LABEL_PROD[x]?" / "+JS_LABEL_PROD[x]:"")])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Type</th>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="12"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
@@ -586,7 +586,7 @@ function viewJob(id){
     <td class="accs">${accList(normalize(clone(m)))}</td>
     <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
-  return `<div class="stack">${timeElsewhereHtml(o)}
+  return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
     <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${jsChip(o)}</h1>
       <div class="row"><button class="btn primary" data-act="add-meter" data-id="${id}">Add meter</button></div></div></div>
@@ -1498,7 +1498,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.49.5";
+const APP_VERSION="1.50";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2177,7 +2177,7 @@ function fieldPanel(o,ms){const fm=ms.filter(isStrap);const any=ms.some(m=>m.set
         <label class="f">Start read<input ${q("reads.begin")} inputmode="decimal" value="${v("reads.begin")}"></label><label class="f">End read<input ${q("reads.end")} inputmode="decimal" value="${v("reads.end")}"></label>
         <label class="f">Our flow (GPM)<input ${q("fld.mamFlow")} inputmode="decimal" value="${v("fld.mamFlow")}"></label><label class="f">${f.range?"Customer low":"Customer flow"}<input ${q("fld.custFlow")} inputmode="decimal" value="${v("fld.custFlow")}"></label>
         ${f.range?`<label class="f">Customer high<input ${q("fld.custFlowHi")} inputmode="decimal" value="${v("fld.custFlowHi")}"></label>`:""}
-        <div class="f"><span class="note">Accuracy</span><b data-facc="${m.id}">${esc(fieldAccTxt(m))||"—"}</b></div></div>
+        <div class="f" style="display:flex;flex-direction:column;gap:2px"><span class="note">Accuracy</span><b data-facc="${m.id}" style="display:block;font-size:18px">${esc(fieldAccTxt(m))||"—"}</b></div></div>
       <div class="fgrid"><label class="f">Couldn't test?<select ${q("fld.cant")}><option value="">Tested</option>${FIELD_CANT.map(x=>`<option ${f.cant===x?"selected":""}>${esc(x)}</option>`).join("")}</select></label>
         <label class="f" style="grid-column:span 2">Tech notes<input ${q("fld.notes")} value="${v("fld.notes")}"></label></div>
       <div class="row"><button class="btn small" data-go="meter-${m.id}">Photos and details</button>${chip(fieldOverall(m)==="tested"?"":fieldOverall(m))}</div></div>`};
@@ -2206,7 +2206,7 @@ function viewFieldReport(id){const o=S.orders.get(id);if(!o)return `<div class="
   const tol=num((o.fieldTol||{}).low)!=null&&num((o.fieldTol||{}).high)!=null;const dates=ms.map(m=>m.testDate).filter(Boolean).sort();const anyRig=ms.some(m=>!isStrap(m));
   const rows=ms.map(m=>{const x=frRow(m,o);const br=a=>a.map(esc).join("<br>");
     return `<tr><td>${esc(m.serial)}</td><td>${esc(m.size)}</td><td>${esc(tl(m.type)||"")}</td><td>${esc(m.mfr)}</td><td>${esc(m.location)}</td><td>${esc(x.method)}</td><td class="num">${br(String(x.begin).split("\n"))}</td><td class="num">${br(String(x.end).split("\n"))}</td><td class="num">${br(x.ours)}</td><td class="num">${esc(x.cust)}</td><td class="num"><b>${br(x.acc)}</b>${x.result?`<div style="white-space:normal">${esc(x.result)}</div>`:""}</td><td>${esc(x.notes)}</td></tr>`}).join("");
-  return `<div class="stack"><div class="row spread noprint"><div class="crumb"><a href="#job-${id}">${esc(o.client)} · ${esc(jobName(o))}</a> › Field results report</div><div class="row"><button class="btn" data-act="fld-xlsx" data-id="${id}">Excel</button><button class="btn primary" data-act="fld-print">Print / Save as PDF</button></div></div>
+  return `<div class="stack">${fieldNextHtml(o)}<div class="row spread noprint"><div class="crumb"><a href="#job-${id}">${esc(o.client)} · ${esc(jobName(o))}</a> › Field results report</div><div class="row"><button class="btn" data-act="fld-xlsx" data-id="${id}">Excel</button><button class="btn primary" data-act="fld-print">Print / Save as PDF</button></div></div>
     <div class="paper fieldrep"><div class="row spread"><img src="${LOGO}" alt="Mid America Meter" style="height:54px"><div style="text-align:right"><b>Meter Testing Results</b></div></div>
     <table class="hdr"><tr><td><b>Customer:</b> ${esc(o.client)}</td><td><b>Project Date:</b> ${esc(dates.length?(dates[0]===dates[dates.length-1]?fmtDate(dates[0]):fmtDate(dates[0])+" – "+fmtDate(dates[dates.length-1])):"")}</td></tr><tr><td colspan="2"><b>Project:</b> ${esc(o.fieldProject||"")}</td></tr></table>
     <table class="frtbl"><colgroup><col class="c-ser"><col class="c-sz"><col class="c-ty"><col class="c-mf"><col class="c-loc"><col class="c-mt"><col class="c-rd"><col class="c-rd"><col class="c-fl"><col class="c-fl"><col class="c-acc"><col class="c-nt"></colgroup><thead><tr><th>Meter Serial Number</th><th>Meter Size</th><th>Meter Type</th><th>Meter Manufacturer</th><th>Meter Location</th><th>Test Method</th><th>Starting Reading</th><th>Ending Reading</th><th>Mid America Flow (GPM)</th><th>Customer Meter Flow (GPM)</th><th>Meter Accuracy (%)</th><th>Tech Notes</th></tr></thead><tbody>${rows||`<tr><td colspan="12">No meters on this job yet.</td></tr>`}</tbody></table>
@@ -2940,6 +2940,7 @@ function viewDesk(){
     ${estOnlinePanel()}
     ${isAdmin()?buyTodoHtml():""}
     ${isAdmin()?sopsDeskHtml():""}
+    ${(()=>{const fj=[...S.orders.values()].filter(fieldNextDue);return fj.length?`<div class="panel"><div class="hd"><h2>Field jobs finished: book next year <span class="count">${fj.length}</span></h2><span class="note">Internal: sets the reminder to call the customer</span></div><div class="bd stack" style="gap:8px">${fj.map(o=>fieldNextHtml(o,true)).join("")}</div></div>`:""})()}
     ${(()=>{const sd=svcDue();return sd.length?`<div class="panel"><div class="hd"><h2>Call to schedule <span class="count">${sd.length}</span></h2><span class="note">Scheduled and repeat services coming due</span></div><div class="bd stack" style="gap:8px">${sd.map(svcCallRow).join("")}</div></div>`:""})()}
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
       ${estExpiring().filter(x=>x.due).map(estExpRow).join("")}${due.map(fuRow).join("")||(estExpiring().some(x=>x.due)?"":'<span class="muted">No follow-ups due today.</span>')}</div></div>
@@ -4172,6 +4173,15 @@ async function svcPut(list){S.svcCfg={...(S.svcCfg||{}),list};await putConfig("s
 const addMonths=(d,n)=>{const x=new Date(d+"T12:00");const day=x.getDate();x.setMonth(x.getMonth()+n);if(x.getDate()<day)x.setDate(0);return x.toISOString().slice(0,10)};
 const svcCallFrom=s=>addDays(s.next,-(num(s.lead)??SVC_LEAD_DEFAULT));
 const svcDue=()=>svcList().filter(s=>s.active!==false&&s.next&&svcCallFrom(s)<=today()).sort((a,b)=>a.next.localeCompare(b.next));
+/* finished field jobs: prompt to book next year's field service (internal), reminder 3 months (90 days) ahead */
+const FIELD_NEXT_LEAD=90;
+const fieldDone=o=>!!o&&!o.batch&&(o.fieldJob||metersOf(o.id).some(m=>m.setting==="Field"))&&JOB_STATUSES.indexOf(jobStatus(o))>=JOB_STATUSES.indexOf("Service complete");
+const fieldHasNext=o=>svcList().some(x=>x.active!==false&&x.field&&ckey(x.customer)===ckey(o.client)&&x.next&&x.next>today());
+const fieldNextDue=o=>fieldDone(o)&&!o.nextSvc&&!fieldHasNext(o);
+const fieldNextDate=o=>{const d=metersOf(o.id).map(m=>m.testDate).filter(Boolean).sort().pop()||o.scheduled||today();return addMonths(d,12)};
+function fieldNextHtml(o,compact){if(!fieldNextDue(o))return "";
+  return `<div class="callout info noprint"><div class="row spread" style="align-items:center;gap:8px"><div><b>${esc(o.client)}: schedule next year's field testing?</b><div class="note">Adds a yearly field service to the customer. The Sales desk reminds you to call ${FIELD_NEXT_LEAD} days (about 3 months) before.</div></div>
+    <div class="row" style="align-items:center"><label class="row note" style="gap:6px">Next due<input type="date" id="fnext-${esc(o.id)}" value="${esc(fieldNextDate(o))}" style="width:auto"></label><button class="btn small primary" data-act="svc-fnext" data-id="${esc(o.id)}">Schedule it</button><button class="btn small" data-act="svc-fno" data-id="${esc(o.id)}">Not needed</button>${compact?`<a class="btn small" href="#job-${esc(o.id)}">Open the job</a>`:""}</div></div></div>`}
 const svcEvery=s=>!num(s.every)?"one time":num(s.every)===12?"every year":`every ${num(s.every)} months`;
 function svcPanel(name){const list=svcList().filter(s=>ckey(s.customer)===ckey(name));const ed=SVCED&&ckey(SVCED.customer)===ckey(name)?SVCED:null;
   return `<div class="panel"><div class="hd"><h2>Scheduled services ${list.length?`<span class="count">${list.length}</span>`:""}</h2>${ed?"":`<button class="btn small" data-act="svc-new" data-c="${esc(name)}">Add a scheduled service</button>`}</div><div class="bd stack" style="gap:6px">
@@ -4195,7 +4205,11 @@ function svcCallRow(s){const c=qboFor(s.customer)||{};const late=s.next<today();
     <div class="row" style="margin-top:6px;align-items:center"><span class="note">Booked for</span><input type="date" id="svcd-${esc(s.id)}" value="${esc(s.next)}" style="width:auto" aria-label="Date booked with the customer">
       <button class="btn small primary" data-act="svc-book" data-id="${esc(s.id)}">Create the ${s.field?"field ":""}job</button><button class="btn small" data-act="svc-skip" data-id="${esc(s.id)}">${SVCED&&SVCED.skip===s.id?"Click again to skip this one":"Skip this one"}</button></div></div>`}
 async function svcAction(act,a){const by=userBy();const list=svcList();
-  if(act==="svc-new"){SVCED={customer:a.dataset.c,what:"Field testing",next:"",every:6,lead:SVC_LEAD_DEFAULT,field:true,notes:""};render();return true}
+  if(act==="svc-fnext"||act==="svc-fno"){const o=S.orders.get(a.dataset.id);if(!o)return true;a.disabled=true;
+    try{if(act==="svc-fnext"){const next=String(($("#fnext-"+o.id)||{}).value||fieldNextDate(o));const s={id:uid("s"),customer:o.client,what:"Field testing",next,every:12,lead:FIELD_NEXT_LEAD,field:true,notes:`Set up when ${jobName(o)} was finished.`,active:true,history:[{date:metersOf(o.id).map(m=>m.testDate).filter(Boolean).sort().pop()||today(),jobId:o.id,at:Date.now(),by}],createdAt:Date.now(),by};
+        await svcPut([...svcList(),s]);await put("orders",o.id,{...S.orders.get(o.id),nextSvc:{id:s.id,at:Date.now(),by}});toast(`Next field testing for ${o.client}: ${fmtDay(next+"T12:00")}. The Sales desk will remind you on ${fmtDay(addDays(next,-FIELD_NEXT_LEAD)+"T12:00")}.`)}
+      else{await put("orders",o.id,{...S.orders.get(o.id),nextSvc:{no:true,at:Date.now(),by}});toast("OK, no next service for this job.")}}catch(e){toast("Couldn't save: "+e.message);a.disabled=false}render();return true}
+  if(act==="svc-new"){SVCED={customer:a.dataset.c,what:"Field testing",next:"",every:12,lead:FIELD_NEXT_LEAD,field:true,notes:""};render();return true}
   if(act==="svc-edit"){const s=list.find(x=>x.id===a.dataset.id);if(s)SVCED=clone(s);render();return true}
   if(act==="svc-cancel"){SVCED=null;render();return true}
   if(act==="svc-del"){if(!SVCED.arm){SVCED.arm=true;render();return true}await svcPut(list.filter(x=>x.id!==SVCED.id));SVCED=null;toast("Scheduled service deleted");render();return true}
