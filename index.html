@@ -584,6 +584,7 @@ function viewJob(id){
     <div class="meterlayout"><div class="stack"><div class="panel"><div class="bd grid g3">${jobFields(o,"o",true)}</div>${datalists()}</div>${contactPanel(o)}</div><aside class="stack">${notesPanel(o)}${docsPanel(o)}${timePanel(o,false)}${emailPanel(o)}</aside></div>
     <div class="panel"><div class="hd"><h2>Meters <span class="muted" style="font-weight:600">(${ms.length})</span></h2>
       <div class="row"><span class="note">${ms.length>1?"Drag ⋮⋮ to change the order · ":""}${selN?`${selN} selected`:"Exports include all meters unless you tick some"}</span>
+      ${(()=>{const pend=(selN?ms.filter(m=>S.sel.has(m.id)):ms).filter(m=>m.status!=="approved").length;return isAdmin()&&pend?`<button class="btn small primary" data-act="approve-all" data-id="${id}">Approve ${selN?"selected":"all"} meters (${pend})</button>`:""})()}
       <button class="btn small" data-act="xlsx" data-id="${id}">Excel</button><button class="btn small" data-act="csv" data-id="${id}">CSV</button><button class="btn small" data-act="pdfs" data-id="${id}">PDF reports</button><button class="btn small" data-act="print-many" data-id="${id}">Print reports</button></div></div>
     <div class="tablewrap"><table class="list"><thead><tr><th title="Drag rows to put the meters in testing order"></th><th><input type="checkbox" id="selall" data-selall="${id}" aria-label="Select all" ${ms.length&&selN===ms.length?"checked":""}></th><th>WO</th><th>Serial</th><th>Size</th><th>Type</th><th>Accuracy %</th><th>Result</th><th>Tested</th><th>Tech</th><th>Status</th><th title="Untick to scrap this meter">Return</th></tr></thead>
     <tbody id="meter-rows" data-oid="${id}">${rows||`<tr><td colspan="12"><div class="empty">No meters on this job yet. Choose <b>Add meter</b>.</div></td></tr>`}</tbody></table></div></div>
@@ -1332,6 +1333,10 @@ document.addEventListener("click",async e=>{
       if(s==="question"&&!String(m.question||"").trim()){toast("Type the question first.");$("#f-question").focus();return}
       m.status=s;if(s==="approved"&&!m.custom)m.limitsUsed=clone(S.limits[m.type]||null);if(s==="in_progress")delete m.limitsUsed;scheduleSave();await flushSave();
       const b=$("#stbadge");if(b){b.className="st "+s;b.textContent=STATUS[s]}$("#stbtns").innerHTML=statusButtons(m);toast(STATUS[s]);if(s==="approved")await checkJobApproved(m.orderId)}
+    else if(act==="approve-all"){if(!isAdmin())return;const all=metersOf(id);const pick=all.some(m=>S.sel.has(m.id))?all.filter(m=>S.sel.has(m.id)):all;const list=pick.filter(m=>m.status!=="approved");if(!list.length)return;
+      if(!confirmClick(a,`Click again to approve ${list.length} meter${list.length===1?"":"s"}`))return;a.disabled=true;let n=0;
+      for(const m of list){a.textContent=`Approving ${n+1} of ${list.length}…`;const x={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)x.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",m.id,x);S.meters.set(m.id,x);n++}catch(err){toast(`Stopped at WO ${m.wo}: ${err.message||err.code}`);break}}
+      try{await checkJobApproved(id)}catch(e){}S.sel.clear();toast(`${n} meter${n===1?"":"s"} approved${metersOf(id).every(m=>m.status==="approved")?". Every meter on this job is approved.":""}`);render()}
     else if(act==="approve"){const m=S.meters.get(id);if(m){const n={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",id,n);S.meters.set(id,n);await checkJobApproved(n.orderId);render()}catch(err){toast("Couldn't approve: "+(err.message||err.code))}}}
     else if(act==="approve-ready"){const list=[...S.meters.values()].filter(m=>m.status==="ready"&&(!reviewTech||m.tech===reviewTech));
       for(const m of list){try{const n={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);await put("meters",m.id,n);S.meters.set(m.id,n)}catch(err){toast("Stopped: "+(err.message||err.code));break}}
@@ -1482,7 +1487,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.48";
+const APP_VERSION="1.48.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
