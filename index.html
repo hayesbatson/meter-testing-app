@@ -247,7 +247,7 @@ textarea{resize:vertical;min-height:64px}
 .fieldrep table.hdr{width:100%;margin:12px 0}.fieldrep table.hdr td{padding:3px 0}
 .frtbl{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}.frtbl th,.frtbl td{border:1px solid #bbb;padding:4px 5px;vertical-align:top;overflow-wrap:break-word}.frtbl th{background:#eef1f3;text-align:left}
 .frtbl th{font-size:10px;overflow-wrap:normal;hyphens:auto}.frtbl td.num{white-space:nowrap}
-.frtbl col.c-ser{width:9%}.frtbl col.c-sz{width:4.5%}.frtbl col.c-ty{width:6.5%}.frtbl col.c-mf{width:9.5%}.frtbl col.c-loc{width:12%}.frtbl col.c-rd{width:9%}.frtbl col.c-fl{width:7.5%}.frtbl col.c-acc{width:7%}.frtbl col.c-nt{width:18.5%}
+.frtbl col.c-ser{width:9%}.frtbl col.c-sz{width:4.5%}.frtbl col.c-ty{width:9%}.frtbl col.c-mf{width:9.5%}.frtbl col.c-loc{width:12%}.frtbl col.c-rd{width:9%}.frtbl col.c-fl{width:7.5%}.frtbl col.c-acc{width:7%}.frtbl col.c-nt{width:16%}
 .frtbl tr{break-inside:avoid;page-break-inside:avoid}.frtbl thead{display:table-header-group}
 .paper.fieldrep{width:11in;min-height:8.5in;padding:.5in}
 @media print{body.print-fr{background:#fff!important}body.print-fr main{padding:0!important;margin:0!important;max-width:none!important;width:auto!important}
@@ -1493,7 +1493,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.48.2";
+const APP_VERSION="1.48.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
