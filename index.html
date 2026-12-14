@@ -247,7 +247,7 @@ textarea{resize:vertical;min-height:64px}
 .fieldrep table.hdr{width:100%;margin:12px 0}.fieldrep table.hdr td{padding:3px 0}
 .frtbl{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}.frtbl th,.frtbl td{border:1px solid #bbb;padding:4px 5px;vertical-align:top;overflow-wrap:break-word}.frtbl th{background:#eef1f3;text-align:left}
 .frtbl th{font-size:10px;overflow-wrap:normal;hyphens:auto}.frtbl td.num{white-space:nowrap}
-.frtbl col.c-ser{width:8.5%}.frtbl col.c-sz{width:4.5%}.frtbl col.c-ty{width:10.5%}.frtbl col.c-mf{width:9.5%}.frtbl col.c-loc{width:12%}.frtbl col.c-rd{width:9%}.frtbl col.c-fl{width:7.5%}.frtbl col.c-acc{width:7%}.frtbl col.c-nt{width:15%}
+.frtbl col.c-ser{width:8%}.frtbl col.c-sz{width:4%}.frtbl col.c-ty{width:11%}.frtbl col.c-mf{width:8%}.frtbl col.c-loc{width:9%}.frtbl col.c-mt{width:7.5%}.frtbl col.c-rd{width:8.5%}.frtbl col.c-fl{width:7%}.frtbl col.c-acc{width:8.5%}.frtbl col.c-nt{width:13%}
 .frtbl tr{break-inside:avoid;page-break-inside:avoid}.frtbl thead{display:table-header-group}
 .paper.fieldrep{width:11in;min-height:8.5in;padding:.5in}
 @media print{body.print-fr{background:#fff!important}body.print-fr main{padding:0!important;margin:0!important;max-width:none!important;width:auto!important}
@@ -1493,7 +1493,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.48.4";
+const APP_VERSION="1.49";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2187,20 +2187,29 @@ function fieldPanel(o,ms){const fm=ms.filter(isStrap);const any=ms.some(m=>m.set
     ${fm.length?`<div class="fcards">${fm.map(card).join("")}</div>`:`<div class="note">No strap-on meters yet. Choose <b>Add field meter</b>${earlier.length?" or copy last time's meter list":""}.</div>`}
     ${earlier.length?`<div class="row"><span class="note">Copy the meter list (serial, size, type, make, location) from an earlier ${esc(o.client)} job:</span>${earlier.slice(0,3).map(x=>`<button class="btn small" data-act="fld-copy" data-id="${o.id}" data-from="${x.id}">${esc(jobName(x))} · ${esc(fmtDate(x.received))} (${metersOf(x.id).filter(isStrap).length})</button>`).join("")}</div>`:""}
   </div></div>`}
-function viewFieldReport(id){const o=S.orders.get(id);if(!o)return `<div class="empty">Job not found.</div>`;const ms=metersOf(id).filter(isStrap).sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true}));
-  const tol=num((o.fieldTol||{}).low)!=null&&num((o.fieldTol||{}).high)!=null;const dates=ms.map(m=>m.testDate).filter(Boolean).sort();
-  const rows=ms.map(m=>{const f=m.fld||{};const flowTxt=f.range&&f.custFlowHi?`${f.custFlow} – ${f.custFlowHi}`:(f.custFlow||"");const r=fieldOverall(m);
-    return `<tr><td>${esc(m.serial)}</td><td>${esc(m.size)}</td><td>${esc(tl(m.type)||"")}</td><td>${esc(m.mfr)}</td><td>${esc(m.location)}</td><td class="num">${esc(f.cant?"N/A":getPath(m,"reads.begin")||"")}</td><td class="num">${esc(f.cant?"N/A":getPath(m,"reads.end")||"")}</td><td class="num">${esc(f.cant?"":f.mamFlow||"")}</td><td class="num">${esc(f.cant?"":flowTxt)}</td><td class="num"><b>${esc(f.cant?"N/A":fieldAccTxt(m))}</b>${tol&&!f.cant&&r!=="incomplete"?` ${r==="pass"?"Pass":"Fail"}`:""}</td><td>${esc([f.cant,f.notes].filter(Boolean).join(" – "))}</td></tr>`}).join("");
+/* field results report: every meter on the job. Strap-on meters show our flow vs. the customer meter's flow; test-rig meters (on site or in the shop) show each test's flow and accuracy */
+function frRow(m,o){const f=m.fld||{};const tol=num((o.fieldTol||{}).low)!=null&&num((o.fieldTol||{}).high)!=null;const pf=o.showPassFail!==false;
+  if(isStrap(m)){const r=fieldOverall(m);const a=fieldAcc(m);
+    return {method:"Strap-on",begin:f.cant?"N/A":getPath(m,"reads.begin")||"",end:f.cant?"N/A":getPath(m,"reads.end")||"",ours:f.cant?[]:[f.mamFlow||""],cust:f.cant?"":(f.range&&f.custFlowHi?`${f.custFlow} – ${f.custFlowHi}`:(f.custFlow||"")),
+      acc:f.cant?["N/A"]:[fieldAccTxt(m)],accNum:!f.cant&&a&&a.lo===a.hi?a.lo:null,result:tol&&!f.cant&&r!=="incomplete"?(r==="pass"?"Pass":"Fail"):"",notes:[f.cant,f.notes].filter(Boolean).join(" – ")}}
+  const r=meterResult(normalize(clone(m)));const ts=r.final.filter(t=>t.gpm!=null||t.pct!=null);
+  return {method:m.setting==="Field"?"Test rig (on site)":"Test rig (shop)",begin:getPath(m,"reads.begin")||"",end:getPath(m,"reads.end")||"",ours:ts.map(t=>t.gpm==null?"":String(Math.round(t.gpm*100)/100)),cust:"",
+    acc:ts.map(t=>t.pct==null?"":(Math.round(t.pct*10)/10).toFixed(1)+"%"),accNum:null,result:pf&&r.overall!=="incomplete"?(r.overall==="pass"?"Pass (AWWA)":"Fail (AWWA)"):"",notes:String(m.comments||"").trim()}}
+const frMeters=id=>metersOf(id).sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true}));
+function viewFieldReport(id){const o=S.orders.get(id);if(!o)return `<div class="empty">Job not found.</div>`;const ms=frMeters(id);
+  const tol=num((o.fieldTol||{}).low)!=null&&num((o.fieldTol||{}).high)!=null;const dates=ms.map(m=>m.testDate).filter(Boolean).sort();const anyRig=ms.some(m=>!isStrap(m));
+  const rows=ms.map(m=>{const x=frRow(m,o);const br=a=>a.map(esc).join("<br>");
+    return `<tr><td>${esc(m.serial)}</td><td>${esc(m.size)}</td><td>${esc(tl(m.type)||"")}</td><td>${esc(m.mfr)}</td><td>${esc(m.location)}</td><td>${esc(x.method)}</td><td class="num">${esc(x.begin)}</td><td class="num">${esc(x.end)}</td><td class="num">${br(x.ours)}</td><td class="num">${esc(x.cust)}</td><td class="num"><b>${br(x.acc)}</b>${x.result?`<div style="white-space:normal">${esc(x.result)}</div>`:""}</td><td>${esc(x.notes)}</td></tr>`}).join("");
   return `<div class="stack"><div class="row spread noprint"><div class="crumb"><a href="#job-${id}">${esc(o.client)} · ${esc(jobName(o))}</a> › Field results report</div><div class="row"><button class="btn" data-act="fld-xlsx" data-id="${id}">Excel</button><button class="btn primary" data-act="fld-print">Print / Save as PDF</button></div></div>
     <div class="paper fieldrep"><div class="row spread"><img src="${LOGO}" alt="Mid America Meter" style="height:54px"><div style="text-align:right"><b>Meter Testing Results</b></div></div>
     <table class="hdr"><tr><td><b>Customer:</b> ${esc(o.client)}</td><td><b>Project Date:</b> ${esc(dates.length?(dates[0]===dates[dates.length-1]?fmtDate(dates[0]):fmtDate(dates[0])+" – "+fmtDate(dates[dates.length-1])):"")}</td></tr><tr><td colspan="2"><b>Project:</b> ${esc(o.fieldProject||"")}</td></tr></table>
-    <table class="frtbl"><colgroup><col class="c-ser"><col class="c-sz"><col class="c-ty"><col class="c-mf"><col class="c-loc"><col class="c-rd"><col class="c-rd"><col class="c-fl"><col class="c-fl"><col class="c-acc"><col class="c-nt"></colgroup><thead><tr><th>Meter Serial Number</th><th>Meter Size</th><th>Meter Type</th><th>Meter Manufacturer</th><th>Meter Location</th><th>Starting Reading</th><th>Ending Reading</th><th>Mid America Average Flow (GPM)</th><th>Customer Average Flow (GPM)</th><th>Meter Accuracy (%)</th><th>Tech Notes</th></tr></thead><tbody>${rows||`<tr><td colspan="11">No strap-on meters on this job yet.</td></tr>`}</tbody></table>
-    ${tol?`<div class="note">Pass range ${esc(o.fieldTol.low)}–${esc(o.fieldTol.high)}%.</div>`:""}</div></div>`}
-function fieldXlsx(id){const o=S.orders.get(id);const ms=metersOf(id).filter(isStrap).sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true}));if(!window.XLSX){toast("The Excel tool didn't load. Reload and try again.");return}
+    <table class="frtbl"><colgroup><col class="c-ser"><col class="c-sz"><col class="c-ty"><col class="c-mf"><col class="c-loc"><col class="c-mt"><col class="c-rd"><col class="c-rd"><col class="c-fl"><col class="c-fl"><col class="c-acc"><col class="c-nt"></colgroup><thead><tr><th>Meter Serial Number</th><th>Meter Size</th><th>Meter Type</th><th>Meter Manufacturer</th><th>Meter Location</th><th>Test Method</th><th>Starting Reading</th><th>Ending Reading</th><th>Mid America Flow (GPM)</th><th>Customer Meter Flow (GPM)</th><th>Meter Accuracy (%)</th><th>Tech Notes</th></tr></thead><tbody>${rows||`<tr><td colspan="12">No meters on this job yet.</td></tr>`}</tbody></table>
+    ${tol&&ms.some(isStrap)?`<div class="note">Strap-on pass range ${esc(o.fieldTol.low)}–${esc(o.fieldTol.high)}%.</div>`:""}${anyRig?`<div class="note">Test rig meters list one flow and accuracy per test, low to high as tested.</div>`:""}</div></div>`}
+function fieldXlsx(id){const o=S.orders.get(id);const ms=frMeters(id);if(!window.XLSX){toast("The Excel tool didn't load. Reload and try again.");return}
   const aoa=[["Mid America Meter","","","","Meter Testing Results"],["Customer:",o.client,"","Project Date:",ms.map(m=>m.testDate).filter(Boolean).sort()[0]||""],["Project:",o.fieldProject||""],[],
-    ["Meter Serial Number","Meter Size","Meter Type","Meter Manufacturer","Meter Location","Starting Reading","Ending Reading","Mid America Average Flow (GPM)","Customer Average Flow (GPM)","Meter Accuracy (%)","Tech Notes"],
-    ...ms.map(m=>{const f=m.fld||{};const a=fieldAcc(m);return [m.serial,m.size,tl(m.type)||"",m.mfr,m.location,f.cant?"N/A":getPath(m,"reads.begin")||"",f.cant?"N/A":getPath(m,"reads.end")||"",f.cant?"":num(f.mamFlow)??"",f.cant?"":(f.range&&f.custFlowHi?`${f.custFlow} - ${f.custFlowHi}`:num(f.custFlow)??""),f.cant||!a?"N/A":(a.lo===a.hi?a.lo:fieldAccTxt(m)),[f.cant,f.notes].filter(Boolean).join(" – ")]})];
-  const ws=XLSX.utils.aoa_to_sheet(aoa);for(let r=5;r<aoa.length;r++){const c=ws[XLSX.utils.encode_cell({r,c:9})];if(c&&c.t==="n")c.z="0.0%";const s=ws[XLSX.utils.encode_cell({r,c:0})];if(s){s.t="s";s.v=String(aoa[r][0]||"")}}
+    ["Meter Serial Number","Meter Size","Meter Type","Meter Manufacturer","Meter Location","Test Method","Starting Reading","Ending Reading","Mid America Flow (GPM)","Customer Meter Flow (GPM)","Meter Accuracy (%)","Result","Tech Notes"],
+    ...ms.map(m=>{const x=frRow(m,o);const one=a=>a.length===1&&num(a[0])!=null?num(a[0]):a.join(" / ");return [m.serial,m.size,tl(m.type)||"",m.mfr,m.location,x.method,num(x.begin)??x.begin,num(x.end)??x.end,one(x.ours),num(x.cust)??x.cust,x.accNum!=null?x.accNum:x.acc.join(" / "),x.result,x.notes]})];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);for(let r=5;r<aoa.length;r++){const c=ws[XLSX.utils.encode_cell({r,c:10})];if(c&&c.t==="n")c.z="0.0%";const s=ws[XLSX.utils.encode_cell({r,c:0})];if(s){s.t="s";s.v=String(aoa[r][0]||"")}}
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Meter Testing Results");XLSX.writeFile(wb,`${safeName(o.client)} field testing results.xlsx`)}
 async function fieldAction(act,a){
   if(act==="fmethod"){editing.draft.fieldMethod=a.dataset.v;editing.touched=true;scheduleSave();render();return true}
