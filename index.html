@@ -1493,7 +1493,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.49";
+const APP_VERSION="1.49.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2204,7 +2204,7 @@ function viewFieldReport(id){const o=S.orders.get(id);if(!o)return `<div class="
     <div class="paper fieldrep"><div class="row spread"><img src="${LOGO}" alt="Mid America Meter" style="height:54px"><div style="text-align:right"><b>Meter Testing Results</b></div></div>
     <table class="hdr"><tr><td><b>Customer:</b> ${esc(o.client)}</td><td><b>Project Date:</b> ${esc(dates.length?(dates[0]===dates[dates.length-1]?fmtDate(dates[0]):fmtDate(dates[0])+" – "+fmtDate(dates[dates.length-1])):"")}</td></tr><tr><td colspan="2"><b>Project:</b> ${esc(o.fieldProject||"")}</td></tr></table>
     <table class="frtbl"><colgroup><col class="c-ser"><col class="c-sz"><col class="c-ty"><col class="c-mf"><col class="c-loc"><col class="c-mt"><col class="c-rd"><col class="c-rd"><col class="c-fl"><col class="c-fl"><col class="c-acc"><col class="c-nt"></colgroup><thead><tr><th>Meter Serial Number</th><th>Meter Size</th><th>Meter Type</th><th>Meter Manufacturer</th><th>Meter Location</th><th>Test Method</th><th>Starting Reading</th><th>Ending Reading</th><th>Mid America Flow (GPM)</th><th>Customer Meter Flow (GPM)</th><th>Meter Accuracy (%)</th><th>Tech Notes</th></tr></thead><tbody>${rows||`<tr><td colspan="12">No meters on this job yet.</td></tr>`}</tbody></table>
-    ${tol&&ms.some(isStrap)?`<div class="note">Strap-on pass range ${esc(o.fieldTol.low)}–${esc(o.fieldTol.high)}%.</div>`:""}${anyRig?`<div class="note">Test rig meters list one flow and accuracy per test, low to high as tested.</div>`:""}</div></div>`}
+    ${tol&&ms.some(isStrap)?`<div class="note">Strap-on pass range ${esc(o.fieldTol.low)}–${esc(o.fieldTol.high)}%.</div>`:""}${anyRig?`<div class="note">Test rig meters list one flow and accuracy per test point, in the order the tests were run.</div>`:""}</div></div>`}
 function fieldXlsx(id){const o=S.orders.get(id);const ms=frMeters(id);if(!window.XLSX){toast("The Excel tool didn't load. Reload and try again.");return}
   const aoa=[["Mid America Meter","","","","Meter Testing Results"],["Customer:",o.client,"","Project Date:",ms.map(m=>m.testDate).filter(Boolean).sort()[0]||""],["Project:",o.fieldProject||""],[],
     ["Meter Serial Number","Meter Size","Meter Type","Meter Manufacturer","Meter Location","Test Method","Starting Reading","Ending Reading","Mid America Flow (GPM)","Customer Meter Flow (GPM)","Meter Accuracy (%)","Result","Tech Notes"],
