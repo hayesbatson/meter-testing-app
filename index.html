@@ -1493,7 +1493,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.49.2";
+const APP_VERSION="1.49.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2193,7 +2193,7 @@ function frRow(m,o){const f=m.fld||{};const tol=num((o.fieldTol||{}).low)!=null&
     return {method:"Strap-on",begin:f.cant?"N/A":getPath(m,"reads.begin")||"",end:f.cant?"N/A":getPath(m,"reads.end")||"",ours:f.cant?[]:[f.mamFlow||""],cust:f.cant?"":(f.range&&f.custFlowHi?`${f.custFlow} – ${f.custFlowHi}`:(f.custFlow||"")),
       acc:f.cant?["N/A"]:[fieldAccTxt(m)],accNum:!f.cant&&a&&a.lo===a.hi?a.lo:null,result:tol&&!f.cant&&r!=="incomplete"?(r==="pass"?"Pass":"Fail"):"",notes:[f.cant,f.notes].filter(Boolean).join(" – ")}}
   const r=meterResult(normalize(clone(m)));const ts=r.final.filter(t=>t.gpm!=null||t.pct!=null);const rd=m.reads||{};
-  const regs=k=>m.type==="Compound"&&(num(rd["low"+k])!=null||num(rd["high"+k])!=null)?[num(rd[k.toLowerCase()])!=null?fmtRead(rd[k.toLowerCase()]):"",num(rd["low"+k])!=null?"Low "+fmtRead(rd["low"+k]):"",num(rd["high"+k])!=null?"High "+fmtRead(rd["high"+k]):""].filter(Boolean).join("\n"):(rd[k.toLowerCase()]||"");
+  const regs=k=>m.type==="Compound"&&(num(rd["low"+k])!=null||num(rd["high"+k])!=null)?[num(rd[k.toLowerCase()])!=null?String(rd[k.toLowerCase()]):"",...(num(rd["low"+k])!=null?["Low:",String(rd["low"+k])]:[]),...(num(rd["high"+k])!=null?["High:",String(rd["high"+k])]:[])].filter(Boolean).join("\n"):(rd[k.toLowerCase()]||"");
   return {method:m.setting==="Field"?"Test rig (on site)":"Test rig (shop)",begin:regs("Begin"),end:regs("End"),ours:ts.map(t=>t.gpm==null?"":String(Math.round(t.gpm*100)/100)),cust:"",
     acc:ts.map(t=>t.pct==null?"":(Math.round(t.pct*10)/10).toFixed(1)+"%"),accNum:null,result:pf&&r.overall!=="incomplete"?(r.overall==="pass"?"Pass (AWWA)":"Fail (AWWA)"):"",notes:String(m.comments||"").trim()}}
 const frMeters=id=>metersOf(id).sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true}));
@@ -2209,7 +2209,7 @@ function viewFieldReport(id){const o=S.orders.get(id);if(!o)return `<div class="
 function fieldXlsx(id){const o=S.orders.get(id);const ms=frMeters(id);if(!window.XLSX){toast("The Excel tool didn't load. Reload and try again.");return}
   const aoa=[["Mid America Meter","","","","Meter Testing Results"],["Customer:",o.client,"","Project Date:",ms.map(m=>m.testDate).filter(Boolean).sort()[0]||""],["Project:",o.fieldProject||""],[],
     ["Meter Serial Number","Meter Size","Meter Type","Meter Manufacturer","Meter Location","Test Method","Starting Reading","Ending Reading","Mid America Flow (GPM)","Customer Meter Flow (GPM)","Meter Accuracy (%)","Result","Tech Notes"],
-    ...ms.map(m=>{const x=frRow(m,o);const one=a=>a.length===1&&num(a[0])!=null?num(a[0]):a.join(" / ");return [m.serial,m.size,tl(m.type)||"",m.mfr,m.location,x.method,num(x.begin)??String(x.begin).replace(/\n/g," / "),num(x.end)??String(x.end).replace(/\n/g," / "),one(x.ours),num(x.cust)??x.cust,x.accNum!=null?x.accNum:x.acc.join(" / "),x.result,x.notes]})];
+    ...ms.map(m=>{const x=frRow(m,o);const one=a=>a.length===1&&num(a[0])!=null?num(a[0]):a.join(" / ");return [m.serial,m.size,tl(m.type)||"",m.mfr,m.location,x.method,num(x.begin)??String(x.begin).replace(/:\n/g," ").replace(/\n/g," / "),num(x.end)??String(x.end).replace(/:\n/g," ").replace(/\n/g," / "),one(x.ours),num(x.cust)??x.cust,x.accNum!=null?x.accNum:x.acc.join(" / "),x.result,x.notes]})];
   const ws=XLSX.utils.aoa_to_sheet(aoa);for(let r=5;r<aoa.length;r++){const c=ws[XLSX.utils.encode_cell({r,c:10})];if(c&&c.t==="n")c.z="0.0%";const s=ws[XLSX.utils.encode_cell({r,c:0})];if(s){s.t="s";s.v=String(aoa[r][0]||"")}}
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Meter Testing Results");XLSX.writeFile(wb,`${safeName(o.client)} field testing results.xlsx`)}
 async function fieldAction(act,a){
