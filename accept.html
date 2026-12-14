@@ -81,7 +81,7 @@ function draw(){const st=V.status;
   const details=`<div class="panel">${table()}
     ${V.schedule&&V.schedule.length>1?`<h2 style="margin-top:14px">Delivery schedule</h2><table><tbody>${V.schedule.map((x,i)=>`<tr><td>${i+1}</td><td>${day(x.date)}</td><td>${x.qtys.map((q,k)=>q?`${Number(q).toLocaleString()} × ${esc((V.lines[k]||{}).name||"")}`:"").filter(Boolean).join(", ")}</td></tr>`).join("")}</tbody></table>`:""}
     ${V.shipOn?`<p style="margin-top:10px"><b>Ships on:</b> ${day(V.shipOn)}</p>`:""}
-    ${V.shipTo?`<p style="margin-top:10px"><b>Ship to:</b><br><span>${esc(V.shipTo).replace(/\n/g,"<br>")}</span></p>`:""}
+    ${V.delivery==="pickup"?`<p style="margin-top:10px"><b>Delivery:</b> you'll pick this up at Mid America Meter.</p>`:V.shipTo?`<p style="margin-top:10px"><b>Ship to:</b><br><span>${esc(V.shipTo).replace(/\n/g,"<br>")}</span></p>`:""}
     ${V.message?`<p style="margin-top:10px">${esc(V.message)}</p>`:""}</div>`;
   if(st==="accepted"){const a=V.accepted||{};$("#main").innerHTML=top+`<div class="msg ok"><b>Accepted${a.name?` by ${esc(a.name)}`:""}${a.at?` on ${day(a.at)}`:""}.</b> Thank you! We'll let you know when it ships. Questions? Call 763-478-8041 or email sales@midamericameter.com.</div>`+details+`<p class="noprint" style="margin-top:14px"><button class="btn" onclick="print()">Print this page</button></p>`;return}
   if(st==="expired"){$("#main").innerHTML=top+`<div class="msg err">This estimate's online link expired on ${day(V.expires)}. To go ahead, reply to our email or call 763-478-8041 and we'll send a new one.</div>`+details;return}

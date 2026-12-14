@@ -140,7 +140,13 @@ function runMissing(run){ // what's left before a run is complete
 const runDone=run=>!runMissing(run).length;
 
 function jobHead(){const j=J();const open=j.runs.filter(r=>!runDone(r)).length;return `<div><div class="crumb"><a href="#jobs">Jobs &amp; meters</a> › ${esc(j.client)} · ${esc(j.name)}</div>
-  <div class="row spread"><h1>${esc(j.client)} · ${esc(j.name)} <span class="jstat ${j.approved?"approved":"info"}" style="vertical-align:middle">${j.approved?"Approved by manager":"Service in progress"}</span></h1><span class="note">Batch job${j.estimate?" · QBO estimate "+esc(j.estimate):""}</span></div>${jobTabs()}</div>`}
+  <div class="row spread"><h1>${esc(j.client)} · ${esc(j.name)} ${(()=>{const o=S.orders.get(B.oid);return o?jsChip(o):""})()}</h1><div class="row"><span class="note">Batch job${j.estimate?" · QBO estimate "+esc(j.estimate):""}</span>
+    ${(()=>{const o=S.orders.get(B.oid);if(!o)return "";const st=jobStatus(o);return `<label class="row" style="gap:6px;font-size:13px">Status<select data-bstat="${esc(o.id)}" style="width:auto">${JOB_STATUSES.map(x=>`<option value="${esc(x)}" ${x===st?"selected":""}>${esc(jsLabel(x))}</option>`).join("")}</select></label>${isAdmin()?`<button class="btn small danger" data-bdel="${esc(o.id)}">Delete batch job</button>`:""}`})()}</div></div>${jobTabs()}</div>`}
+document.addEventListener("change",async e=>{const el=e.target;if(!el||!el.dataset||!el.dataset.bstat)return;const o=S.orders.get(el.dataset.bstat);if(!o||o.status===el.value)return;el.disabled=true;
+  try{await put("orders",o.id,{...o,status:el.value,statusLog:[...(o.statusLog||[]),{status:el.value,at:Date.now(),by:ME()}]});toast(`Status: ${jsLabel(el.value)}`)}catch(err){toast("Couldn't save: "+err.message)}render()},true);
+document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-bdel]");if(!a)return;e.preventDefault();e.stopPropagation();const o=S.orders.get(a.dataset.bdel);if(!o)return;
+  if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to delete this batch job";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Delete batch job"}},5000);return}
+  a.disabled=true;try{await flush();for(const m of metersOf(o.id)){await del("meters",m.id);S.meters.delete(m.id)}await del("orders",o.id);S.orders.delete(o.id);toast(`Batch job deleted: ${o.client} · ${(o.batch&&o.batch.name)||""}. Its run files stay in SharePoint (MeterTestingApp/batch/${o.id}).`);go("jobs")}catch(err){a.disabled=false;toast("Couldn't delete: "+err.message)}},true);
 const statusChip=run=>runDone(run)?'<span class="jstat approved">Complete</span>':run.rows.some(r=>r.ser)?'<span class="jstat warn">In progress</span>':'<span class="jstat">Not started</span>';
 function viewRun(){
   const j=J(),run=R(),lock=j.approved,szs=Object.keys(SIZES);const dis=lock?"disabled":"";
