@@ -1475,7 +1475,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.46";
+const APP_VERSION="1.47";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3192,7 +3192,7 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
   const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
-    bill:c.bill?String(c.bill):"",shipTo,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),prices:!slip,drop:!!(e&&e.delivery==="drop")}}
+    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),prices:!slip,drop:!!(e&&e.delivery==="drop")}}
 function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check your connection and reload.");return null}
   const doc=new window.jspdf.jsPDF({unit:"pt",format:"letter"});const W=612,H=792,M=48;let y=56;
   doc.setFont("helvetica","bold");doc.setFontSize(15);doc.text(info.drop?info.customer:CO.name,M,y);doc.setFontSize(20);doc.text(info.title,W-M,y,{align:"right"});
@@ -3202,7 +3202,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   y+=50;const colW=(W-2*M-20)/2;
   const block=(x,title,lines)=>{doc.setFont("helvetica","bold");doc.text(title,x,y);doc.setFont("helvetica","normal");const t=doc.splitTextToSize(lines.filter(Boolean).join("\n"),colW);doc.text(t,x,y+13);return t.length};
   const n1=info.drop?0:block(M,"Bill to",[info.customer,info.bill.replace(/\n/g,"\n"),info.contact?"Attn: "+info.contact:""]);
-  const n2=block(info.drop?M:M+colW+20,"Ship to",[info.drop?"":info.customer,info.shipTo]);
+  const n2=block(info.drop?M:M+colW+20,"Ship to",[info.drop?"":info.customer,info.shipTo,info.shipPhone?"Phone: "+info.shipPhone:""]);
   y+=24+12*Math.max(n1,n2,2);
   const cols=info.prices?[[M,"Item"],[M+150,"Description"],[W-M-150,"Qty"],[W-M-80,"Price"],[W-M,"Amount"]]:[[M,"Item"],[M+170,"Description"],[W-M,"Qty"]];
   const head=()=>{doc.setFillColor(235,238,242);doc.rect(M-4,y-11,W-2*M+8,16,"F");doc.setFont("helvetica","bold");cols.forEach(([x,t],i)=>doc.text(t,x,y,i>=2?{align:"right"}:{}));doc.setFont("helvetica","normal");y+=16};
@@ -3516,6 +3516,16 @@ const ordersAll=()=>REQ.state==="ready"?REQ.list.filter(r=>reqKind(r)==="sale"&&
 const ordersReadyN=()=>ordersAll().filter(r=>r.order.status==="Ready to fill").length+shipJobsList().filter(o=>jobOutStep(o)==="Ready to pack").length;
 let ordShowDone=false,ordAlert=null,ordSeen=null;
 function ordShipTo(r){const a=ADDR.state==="ready"?defaultAddr(r.customer):null;if(a)return addrLine(a);const c=qboFor(r.customer);return c&&c.ship?String(c.ship).replace(/\n/g,", "):""}
+/* v1.47: phone (and attention) for the ship-to, shown on Shipping cards and packing slips. Carriers need it.
+   Own address: address-book phone, else the order/job phone, else QuickBooks. Drop ship: only a phone found in the ship-to itself. */
+function shipContact(cust,shipText,rec,drop){const has=String(shipText||"").trim();const to=drop?shipToFor0({customer:cust,shipTo:shipText||""}):shipToFor({customer:cust,shipTo:shipText||""});
+  const rp=String((rec&&rec.phone)||"").replace(/\D/g,"");const inText=(String(shipText||"").match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/)||[""])[0];
+  const tp=String(to.phone||inText||"").replace(/\D/g,"");
+  const ph=tp.length>=10?tp:(!drop&&rp.length>=10?rp:"");const name=String(to.attn||(!drop&&!has?(rec&&rec.contact)||"":"")).replace(/^\s*(attn|attention)\b[:.]?\s*/i,"");
+  return {phone:ph?formatPhone(ph.slice(-10)):"",name}}
+function shipContactHtml(cust,shipText,rec,drop){const c=shipContact(cust,shipText,rec,drop);
+  const cp=drop?String((rec&&rec.phone)||(qboFor(cust)||{}).phone||"").replace(/\D/g,""):"";
+  return `<div class="note">${c.phone?`Ship-to phone: <b><a href="tel:${esc(c.phone.replace(/[^\d]/g,""))}">${esc(c.phone)}</a></b>`:`<span class="flag warn">No phone for the ship-to</span>${drop&&cp.length>=10?` · customer's phone ${esc(formatPhone(cp.slice(-10)))}`:""}`}${c.name?` · Attn: ${esc(c.name)}`:""}</div>`}
 const ordShipToFull=r=>(r.est&&r.est.shipTo?String(r.est.shipTo).replace(/\n/g,", "):"")||ordShipTo(r);
 function ordShipBox(r){const e=r.est;const sh=(e?e.ship:r.ship)||{};const dv=(e&&e.delivery)||"ship";const locked=estLocked(e);
   if(dv==="vendor")return `<div class="note"><b>The vendor ships this directly</b>: no packing slip or shipping from us.</div>`;
@@ -3531,7 +3541,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
       <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a>${r.release?` · <span class="jstat info">Shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e?buyChip(r):""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
-      ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>`:""}
+      ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>${shipContactHtml(r.customer,e&&e.shipTo,r,e&&e.delivery==="drop")}`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
       ${o.note?`<div class="note">Note: ${esc(o.note)}</div>`:""}
       ${!["Picked up","Complete"].includes(o.status)||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date" ${["Picked up","Complete"].includes(o.status)?"disabled":""}>${["Picked up","Complete"].includes(o.status)?"":`<button class="btn small" data-act="ord-due" data-id="${r.id}">${o.due?"Change date":"Set a ship date"}</button>${o.due&&!r.release?`<button class="btn small" data-act="ord-due-clear" data-id="${r.id}">Ship when ready</button>`:""}`}<span class="note">${o.due?(o.due>ordReadyEnd()&&o.status==="Scheduled"?`Held until then; moves to Ready to fill ${esc(fmtDay(addDays(o.due,-ORD_READY_DAYS)+"T12:00"))}`:""):"Blank = ship as soon as it's ready"}</span>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
@@ -3660,7 +3670,9 @@ function shipParse(txt,cust){let ls=String(txt||"").split(/\n/).map(x=>x.trim())
   if(si>=0){o.street1=rest[si];o.street2=rest.slice(si+1).join(", ");const pre=rest.slice(0,si);if(pre.length){o.company=pre[0];o.attn=pre.slice(1).join(", ")}}
   else if(rest.length){o.street1=rest[rest.length-1];if(rest.length>1)o.company=rest[0];if(rest.length>2)o.attn=rest.slice(1,-1).join(", ")}
   return o}
-function shipToFor(t){const o=shipToFor0(t);if(!o.phone){const c=qboFor(t.customer);const ph=c&&String(c.phone||"").replace(/\D/g,"");if(ph&&ph.length>=10)o.phone=ph.slice(-10)}return o}
+function shipToFor(t){const o=shipToFor0(t);if(!o.phone){const m=String(t.shipTo||"").match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);if(m)o.phone=m[0].replace(/\D/g,"").slice(-10)}
+  if(!o.phone&&!String(t.shipTo||"").trim()){const ph=String(t.phone||"").replace(/\D/g,"");if(ph.length>=10)o.phone=ph.slice(-10)}
+  if(!o.phone){const c=qboFor(t.customer);const ph=c&&String(c.phone||"").replace(/\D/g,"");if(ph&&ph.length>=10)o.phone=ph.slice(-10)}return o}
 function shipToFor0(t){if(String(t.shipTo||"").trim())return shipParse(t.shipTo,t.customer);
   const a=ADDR.state==="ready"?defaultAddr(t.customer):null;
   if(a){const s=addrToShip(a);return {company:s.company,attn:s.attn,street1:s.street1,street2:s.street2,city:s.city,state:String(s.state||"").toUpperCase(),zip:s.zip,phone:a.phone||"",email:s.email,residential:!!a.residential}}
@@ -3735,7 +3747,7 @@ async function jobOutSet(o,step){const by=userBy();const n={...S.orders.get(Stri
 const jobOutMatch=(o,q)=>!q||[o.client,jobName(o),o.po,o.est&&o.est.num,o.estimate,...(((o.est||o).shipments)||[]).map(x=>x.tracking)].some(v=>String(v||"").toLowerCase().includes(q));
 function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><span class="jstat warn">Meters going back</span> <b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est&&!String(jobName(o)).includes(o.est.num)?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
-      <div class="note">${n} meter${n===1?"":"s"}${o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
+      <div class="note">${n} meter${n===1?"":"s"}${o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>${shipContactHtml(o.client,o.shipTo,o,false)}
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div><span class="jstat ${ORDER_CLS[st]||"info"}">${esc(st)}</span></div>
     <div class="row" style="margin-top:6px">${nx?`<button class="btn small primary" data-act="ord-out" data-id="${o.id}" data-st="${esc(nx)}">Mark ${esc(nx.toLowerCase())}</button>`:""}
       <select data-outjob="${o.id}" style="width:auto" aria-label="Shipping step">${OUT_STEPS.map(x=>`<option ${x===st?"selected":""}>${esc(x)}</option>`).join("")}</select>${open||picked?"":shipOpenBtn("job",o.id)}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}</div>`}
