@@ -840,12 +840,13 @@ function reportParts(m){const w=(m.work&&typeof m.work==="object")?m.work:{};con
 /* "Test calculations" for the client report (job option): each test's meter reads, registered amount, test volume and accuracy = registered ÷ volume × 100 */
 function calcRows(m,o){if(!o||!o.showMath||m.pctDirect||isStrap(m))return [];const out=[];const pts=points(m);
   const add=(which,pre)=>(m[which]||[]).forEach((t,i)=>{const pt=pts[i];if(!pt||pt.internal||!t)return;const reg=testReg(t,m),vol=testVol(t,m);if(reg===null&&vol===null)return;
-    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),reg,regG:regGal(t,m),volG:volGal(t,m),pct:testPct(t,true,m)})});
+    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),ls:num(t.ls),le:num(t.le),hs:num(t.hs),he:num(t.he),reg,regG:regGal(t,m),volG:volGal(t,m),pct:testPct(t,true,m)})});
   add("before",m.calibrated?"Before: ":"");if(m.calibrated)add("after","After: ");return out}
 const fx=v=>v===null||v===undefined?"":(Math.round(v*10000)/10000).toLocaleString(undefined,{maximumFractionDigits:4});
 /* Test Calculations columns: reads in the meter's unit; registered also in gallons when the meter reads in another unit; test volume in gallons */
 function calcCols(m){const u=String(m.registration||"").trim(),g=!isGalUnit(m)&&meterGalPer(m)!==null;
-  return [["Test",c=>c.label],[`Start Read${u?` (${u})`:""}`,c=>fx(c.start)],[`End Read${u?` (${u})`:""}`,c=>fx(c.end)],[`Registered${g?` (${u})`:""}`,c=>fx(c.reg)],...(g?[["Registered (gal)",c=>fx(c.regG)]]:[]),[`Test Volume${g||unitsOn(m)?" (gal)":""}`,c=>fx(c.volG)],["Accuracy %",c=>c.pct===null?"":f2(c.pct)]]}
+  const rds=isDual(m)?[["Low Start",c=>fx(c.ls)],["Low End",c=>fx(c.le)],["High Start",c=>fx(c.hs)],["High End",c=>fx(c.he)]]:[[`Start Read${u?` (${u})`:""}`,c=>fx(c.start)],[`End Read${u?` (${u})`:""}`,c=>fx(c.end)]];
+  return [["Test",c=>c.label],...rds,[`Registered${g?` (${u})`:""}`,c=>fx(c.reg)],...(g?[["Registered (gal)",c=>fx(c.regG)]]:[]),[`Test Volume${g||unitsOn(m)?" (gal)":""}`,c=>fx(c.volG)],["Accuracy %",c=>c.pct===null?"":f2(c.pct)]]}
 function reportHTML(m,o){
   const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
   const pfc=t=>pf?`<td>${t.pass===null?"":t.pass?"Pass":"Fail"}</td>`:"";
@@ -866,9 +867,9 @@ function reportHTML(m,o){
       <tr><td>Model:</td><td>${esc(m.model)}</td><td>Location:</td><td>${esc(m.location||"None Listed")}</td></tr>
       <tr><td>Type:</td><td>${esc(tl(m.type))}</td><td></td><td></td></tr></table>
     <div class="sh">Register Readings</div>
-    <table><tr><th></th><th class="r">${comp?"Single Register":"Reading"}</th>${comp?'<th class="r">Low</th><th class="r">High</th>':""}</tr>
-      <tr><td>Beginning</td><td class="r">${fmtRead(m.reads.begin)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowBegin)}</td><td class="r">${fmtRead(m.reads.highBegin)}</td>`:""}</tr>
-      <tr><td>Ending</td><td class="r">${fmtRead(m.reads.end)}</td>${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>
+    ${(()=>{const one=!comp||num(m.reads.begin)!=null||num(m.reads.end)!=null;return `<table><tr><th></th>${one?`<th class="r">${comp?"Single Register":"Reading"}</th>`:""}${comp?'<th class="r">Low</th><th class="r">High</th>':""}</tr>
+      <tr><td>Beginning</td>${one?`<td class="r">${fmtRead(m.reads.begin)}</td>`:""}${comp?`<td class="r">${fmtRead(m.reads.lowBegin)}</td><td class="r">${fmtRead(m.reads.highBegin)}</td>`:""}</tr>
+      <tr><td>Ending</td>${one?`<td class="r">${fmtRead(m.reads.end)}</td>`:""}${comp?`<td class="r">${fmtRead(m.reads.lowEnd)}</td><td class="r">${fmtRead(m.reads.highEnd)}</td>`:""}</tr></table>`})()}
     ${isStrap(m)?(()=>{const fc=fieldCert(m,o);return `<div class="sh">Field Test Results</div><table class="kv">${fc.rows.map(([k,v])=>`<tr><td>${esc(k)}:</td><td>${esc(v)}</td></tr>`).join("")}${fc.notes?`<tr><td>Tech notes:</td><td>${esc(fc.notes)}</td></tr>`:""}</table>${pf&&fc.stmt?`<div class="stmt">${esc(fc.stmt)}</div>`:""}`})():`<div class="sh">Test Results</div>
     <table>${m.calibrated?`<tr><th></th><th colspan="${span}">Before</th><th colspan="${span}">After</th></tr>`:""}
       <tr><th>Test</th><th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}${m.calibrated?`<th class="r">GPM</th><th class="r">Percent</th>${pf?"<th>AWWA</th>":""}`:""}</tr>
@@ -901,10 +902,10 @@ function drawReport(doc,m,o){
   [["Size:",m.size,"Serial Number:",m.serial],["Manufacturer:",m.mfr,"Unit of Measure:",m.registration],["Model:",m.model,"Location:",m.location||"None Listed"],["Type:",tl(m.type),"",""]]
     .forEach((rw,i)=>{if(i)y+=14;kv(rw[0],rw[1],L);if(rw[2])kv(rw[2],rw[3],320)});
   sec("Register Readings");
-  const rc=comp?[230,330,430]:[230];
-  B(10);doc.text(comp?"Single Register":"Reading",rc[0],y,{align:"right"});if(comp){doc.text("Low",rc[1],y,{align:"right"});doc.text("High",rc[2],y,{align:"right"})}
+  const one=!comp||num(m.reads.begin)!=null||num(m.reads.end)!=null;const rc=comp?(one?[230,330,430]:[null,230,330]):[230];
+  B(10);if(one)doc.text(comp?"Single Register":"Reading",rc[0],y,{align:"right"});if(comp){doc.text("Low",rc[1],y,{align:"right"});doc.text("High",rc[2],y,{align:"right"})}
   [["Beginning",m.reads.begin,m.reads.lowBegin,m.reads.highBegin],["Ending",m.reads.end,m.reads.lowEnd,m.reads.highEnd]].forEach(rw=>{y+=14;N(10.5);doc.text(rw[0],L,y);
-    doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});
+    if(one)doc.text(fmtRead(rw[1]),rc[0],y,{align:"right"});if(comp){doc.text(fmtRead(rw[2]),rc[1],y,{align:"right"});doc.text(fmtRead(rw[3]),rc[2],y,{align:"right"})}});
   if(isStrap(m)){sec("Field Test Results");const fc=fieldCert(m,o);fc.rows.forEach(([k,v],i)=>{if(i)y+=14;N(10.5);doc.setTextColor(80);doc.text(k+":",L,y);doc.setTextColor(0);doc.text(String(v??""),L+200,y)});
     if(fc.notes){y+=14;N(10.5);doc.setTextColor(80);doc.text("Tech notes:",L,y);doc.setTextColor(0);const nl=doc.splitTextToSize(fc.notes,300).slice(0,3);doc.text(nl,L+200,y);y+=(nl.length-1)*13}
     if(pf&&fc.stmt){y+=22;B(11);doc.text(fc.stmt,L,y)}}
@@ -917,8 +918,8 @@ function drawReport(doc,m,o){
     if(c.k==="pf"){if(t.pass!==null)doc.text(t.pass?"Pass":"Fail",c.x,y)}else{const v=c.k==="gpm"?t.gpm:t.pct;if(v!==null)doc.text(f2(v),c.x,y,{align:"right"})}})});
   if(pf&&r.overall!=="incomplete"){y+=22;B(11);doc.text(r.overall==="pass"?"Meter meets AWWA standards.":"Meter does not meet AWWA standards.",L,y)}}
   const cr=calcRows(m,o);if(cr.length){sec("Test Calculations");const cols=calcCols(m),nc=cols.length-1,x0=nc>5?190:230,step=(558-x0)/(nc-1);const cx=cols.slice(1).map((_,i)=>x0+i*step);
-    B(8.5);doc.text("Test",L,y);cols.slice(1).forEach(([h],i)=>doc.text(h,cx[i],y,{align:"right"}));
-    cr.forEach(c=>{y+=13;N(9.5);doc.text(doc.splitTextToSize(c.label,x0-L-60)[0],L,y);cols.slice(1).forEach(([,f],i)=>doc.text(f(c),cx[i],y,{align:"right"}))});}
+    const fs=nc>6?8:9.5;B(nc>6?7.5:8.5);doc.text("Test",L,y);cols.slice(1).forEach(([h],i)=>doc.text(h,cx[i],y,{align:"right"}));
+    cr.forEach(c=>{y+=13;N(fs);doc.text(doc.splitTextToSize(c.label,x0-L-60)[0],L,y);cols.slice(1).forEach(([,f],i)=>doc.text(f(c),cx[i],y,{align:"right"}))});}
   const ml=maLines(m);if(ml.length){sec("4-20mA Output");N(10.5);doc.text("4-20mA signal tested and verified accurate:",L,y);ml.forEach(l=>{y+=13;doc.text(l,L+16,y)});
     if(ml.some(l=>l.includes("(cal*)"))){y+=13;doc.setFont("helvetica","italic");doc.setFontSize(9);doc.text("* after calibration",L+16,y)}}
   const FOOT=748;
@@ -1493,7 +1494,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.49.3";
+const APP_VERSION="1.49.4";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
