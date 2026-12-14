@@ -361,7 +361,11 @@ const clone=o=>o===undefined?undefined:JSON.parse(JSON.stringify(o));
 const num=v=>{if(v===null||v===undefined)return null;const s=String(v).replace(/,/g,"").trim();if(s==="")return null;const n=Number(s);return isFinite(n)?n:null};
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const fmtDate=s=>{if(!s)return"";const [y,m,d]=s.split("-");return y&&m&&d?`${+m}/${+d}/${y}`:s};
-const fmtRead=v=>{const n=num(v);return n===null?"":n.toLocaleString("en-US",{maximumFractionDigits:3})};
+/* a meter read as the tech typed it: keeps the decimals they recorded (423.0 stays 423.0), adds thousands commas */
+const readDec=v=>{const m=String(v??"").trim().replace(/,/g,"").match(/\.(\d+)$/);return m?Math.min(m[1].length,6):0};
+const fmtRead=v=>{const n=num(v);if(n===null)return "";const d=typeof v==="string"?readDec(v):null;return n.toLocaleString("en-US",d==null?{maximumFractionDigits:3}:{minimumFractionDigits:d,maximumFractionDigits:d})};
+/* the same read for Excel/CSV: a number, or the typed text when it ends in zeros after the decimal point (so 423.0 isn't shown as 423) */
+const readCell=v=>{const n=num(v);if(n===null)return null;const t=String(v).trim().replace(/,/g,"");return /\.\d*0$/.test(t)?t:n};
 const f2=v=>v===null||v===undefined?"":Number(v).toFixed(2);
 function toast(msg){const t=$("#toast");t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,3200)}
 function getPath(o,p){return p.split(".").reduce((a,k)=>a==null?a:a[k],o)}
@@ -840,12 +844,12 @@ function reportParts(m){const w=(m.work&&typeof m.work==="object")?m.work:{};con
 /* "Test calculations" for the client report (job option): each test's meter reads, registered amount, test volume and accuracy = registered ÷ volume × 100 */
 function calcRows(m,o){if(!o||!o.showMath||m.pctDirect||isStrap(m))return [];const out=[];const pts=points(m);
   const add=(which,pre)=>(m[which]||[]).forEach((t,i)=>{const pt=pts[i];if(!pt||pt.internal||!t)return;const reg=testReg(t,m),vol=testVol(t,m);if(reg===null&&vol===null)return;
-    out.push({label:pre+pt.label,start:isDual(m)?null:num(t.start),end:isDual(m)?null:num(t.end),ls:num(t.ls),le:num(t.le),hs:num(t.hs),he:num(t.he),reg,regG:regGal(t,m),volG:volGal(t,m),pct:testPct(t,true,m)})});
+    out.push({label:pre+pt.label,start:isDual(m)?null:t.start,end:isDual(m)?null:t.end,ls:t.ls,le:t.le,hs:t.hs,he:t.he,reg,regG:regGal(t,m),volG:volGal(t,m),pct:testPct(t,true,m)})});
   add("before",m.calibrated?"Before: ":"");if(m.calibrated)add("after","After: ");return out}
 const fx=v=>v===null||v===undefined?"":(Math.round(v*10000)/10000).toLocaleString(undefined,{maximumFractionDigits:4});
 /* Test Calculations columns: reads in the meter's unit; registered also in gallons when the meter reads in another unit; test volume in gallons */
 function calcCols(m){const u=String(m.registration||"").trim(),g=!isGalUnit(m)&&meterGalPer(m)!==null;
-  const rds=isDual(m)?[["Low Start",c=>fx(c.ls)],["Low End",c=>fx(c.le)],["High Start",c=>fx(c.hs)],["High End",c=>fx(c.he)]]:[[`Start Read${u?` (${u})`:""}`,c=>fx(c.start)],[`End Read${u?` (${u})`:""}`,c=>fx(c.end)]];
+  const rds=isDual(m)?[["Low Start",c=>fmtRead(c.ls)],["Low End",c=>fmtRead(c.le)],["High Start",c=>fmtRead(c.hs)],["High End",c=>fmtRead(c.he)]]:[[`Start Read${u?` (${u})`:""}`,c=>fmtRead(c.start)],[`End Read${u?` (${u})`:""}`,c=>fmtRead(c.end)]];
   return [["Test",c=>c.label],...rds,[`Registered${g?` (${u})`:""}`,c=>fx(c.reg)],...(g?[["Registered (gal)",c=>fx(c.regG)]]:[]),[`Test Volume${g||unitsOn(m)?" (gal)":""}`,c=>fx(c.volG)],["Accuracy %",c=>c.pct===null?"":f2(c.pct)]]}
 function reportHTML(m,o){
   const r=meterResult(m);const pf=o.showPassFail!==false;const comp=m.type==="Compound";
@@ -964,11 +968,11 @@ function exportRows(list,o){
   if(pf)head.push("Overall Pass/Fail");head.push("Parts","Comments");const anyMa=list.some(m=>maLines(m).length);if(anyMa)head.push("4-20mA");
   const rd=v=>v===null?null:Math.round(v*100)/100;
   const rows=list.map(m=>{const r=meterResult(m);
-    const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,num(m.reads.begin),num(m.reads.end)];
-    if(anyComp)row.push(num(m.reads.lowBegin),num(m.reads.lowEnd),num(m.reads.highBegin),num(m.reads.highEnd));
+    const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,readCell(m.reads.begin),readCell(m.reads.end)];
+    if(anyComp)row.push(readCell(m.reads.lowBegin),readCell(m.reads.lowEnd),readCell(m.reads.highBegin),readCell(m.reads.highEnd));
     const cells=(which,tests)=>{for(let i=0;i<N;i++){const t=tests&&tests[i];if(!t){for(let k=0;k<width;k++)row.push(null);continue}
       const raw=(m[which]||[])[t._i]||{};if(anyCustom)row.push(t.label);row.push(t.gpm);if(pf)row.push(t.lim?t.lim[0]:null,t.lim?t.lim[1]:null);
-      if(anyReads)row.push(m.pctDirect||isDual(m)?null:num(raw.start),m.pctDirect||isDual(m)?null:num(raw.end),m.pctDirect?null:testVol(raw,m));row.push(rd(t.pct));if(pf)row.push(t.pass===null?"":t.pass?"Pass":"Fail")}};
+      if(anyReads)row.push(m.pctDirect||isDual(m)?null:readCell(raw.start),m.pctDirect||isDual(m)?null:readCell(raw.end),m.pctDirect?null:testVol(raw,m));row.push(rd(t.pct));if(pf)row.push(t.pass===null?"":t.pass?"Pass":"Fail")}};
     cells("before",r.before.filter(t=>!t.internal));if(anyCal)cells("after",m.calibrated?r.after.filter(t=>!t.internal):null);
     if(anyStrap){const f=m.fld||{},a=isStrap(m)&&!f.cant?fieldAcc(m):null;row.push(isStrap(m)&&!f.cant?num(f.mamFlow):null,isStrap(m)&&!f.cant?(f.range&&f.custFlowHi?`${f.custFlow} - ${f.custFlowHi}`:num(f.custFlow)):null,a?(a.lo===a.hi?rd(a.lo*100):`${rd(a.lo*100)} - ${rd(a.hi*100)}`):null,isStrap(m)?f.cant||"":"",isStrap(m)?f.notes||"":"")}
     if(pf)row.push(r.overall==="pass"?"Pass":r.overall==="fail"?"Fail":"");
@@ -1494,7 +1498,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.49.4";
+const APP_VERSION="1.49.5";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
