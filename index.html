@@ -11,7 +11,7 @@
 /* Layout: sticky shop header with tabs; working views below. Meter entry = form column + sticky result panel. */
 :root{
   --bg:#eef2f4; --surface:#ffffff; --surface-2:#f6f8f9; --ink:#14232e; --muted:#566874; --line:#d3dce1;
-  --accent:#8a5d12; --on-accent:#ffffff; --accent-soft:#f5ead3; --focus:#1f6f94; --notehi:#c2410c;
+  --accent:#8a5d12; --on-accent:#ffffff; --accent-soft:#f5ead3; --focus:#1f6f94; --notehi:#c2410c; --rowhi:#fff8e6;
   --pass:#1b7342; --pass-bg:#e1f2e8; --fail:#b3261e; --fail-bg:#fbe5e2; --warn:#7e5300; --warn-bg:#fcefd0; --info:#1f5f7a; --info-bg:#e1eef4;
   --paper:#ffffff; --paper-ink:#111111; --paper-line:#999999;
   --f-display:"Barlow Semi Condensed","Arial Narrow",Arial,sans-serif;
@@ -20,12 +20,12 @@
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0e161c; --surface:#16222b; --surface-2:#1b2933; --ink:#e3eaee; --muted:#93a5b1; --line:#2b3c48;
-  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347;
+  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347; --rowhi:#2a2313;
   --pass:#63cf92; --pass-bg:#123220; --fail:#ff8d84; --fail-bg:#3b1714; --warn:#f0c25a; --warn-bg:#3a2c0c; --info:#7cc4e4; --info-bg:#11303d;
   color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0e161c; --surface:#16222b; --surface-2:#1b2933; --ink:#e3eaee; --muted:#93a5b1; --line:#2b3c48;
-  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347;
+  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347; --rowhi:#2a2313;
   --pass:#63cf92; --pass-bg:#123220; --fail:#ff8d84; --fail-bg:#3b1714; --warn:#f0c25a; --warn-bg:#3a2c0c; --info:#7cc4e4; --info-bg:#11303d;
   color-scheme:dark}
 *{box-sizing:border-box}
@@ -122,6 +122,7 @@ textarea{resize:vertical;min-height:64px}
 .sec{border-top:1px solid var(--line);padding-top:16px;margin-top:4px}
 .note{font-size:13px;color:var(--muted)}
 .notehi{font-weight:700;color:var(--notehi)}
+tr.rowhi>td{background:var(--rowhi)}tr.rowhi>td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .callout{padding:10px 12px;border-radius:8px;font-size:14px}
 .fu{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface)}.fu.late{border-left:4px solid var(--fail)}
 .fu-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
@@ -1506,7 +1507,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.51.2";
+const APP_VERSION="1.51.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4416,7 +4417,7 @@ function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job)
 function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
   const link=r.go?`<a href="#${esc(r.go)}">${esc(r.ref)}</a>`:r.href?`<a href="${esc(r.href)}" target="_blank" rel="noopener">${esc(r.ref)}</a>`:esc(r.ref);
-  return `<tr${changed?' style="background:#fff8e6"':""}><td><b>${esc(r.cust||"")}</b><div class="note">${link}${r.po?" · PO "+esc(r.po):""}${r.kind&&!ar?" · "+esc(r.kind):""}</div></td>
+  return `<tr${changed?' class="rowhi"':""}><td><b>${esc(r.cust||"")}</b><div class="note">${link}${r.po?" · PO "+esc(r.po):""}${r.kind&&!ar?" · "+esc(r.kind):""}</div></td>
     <td class="num">${money(ar?num(r.balance):r.amt)}${ar&&num(r.total)!==num(r.balance)?`<div class="note">of ${money(num(r.total))}</div>`:""}</td>
     <td class="num">${ar?(r.overdue>0?`<b style="color:${r.overdue>30?"var(--fail)":"inherit"}">${r.overdue} days late</b>`:"Not due")+`<div class="note">due ${esc(fmtDay((r.dueDate||"")+"T12:00"))}</div>`:age==null?"":`${age} days`}</td>
     <td>${ar?`<span class="note">${r.emailStatus==="EmailSent"?"QuickBooks emailed it":"Not emailed from QuickBooks"}</span>`:sopsProgHtml(r)}</td>
