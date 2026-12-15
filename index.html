@@ -554,7 +554,8 @@ function viewJobs(){
 }
 function jobFields(o,pre,data){
   const a=o.approval||"";
-  return `<label class="f">Job status<select id="${pre}-status" ${data?'data-of="status"':""}>${JOB_STATUSES.filter(x=>x!=="Scheduled"||jobStatus(o)==="Scheduled").map(x=>`<option value="${esc(x)}" ${jobStatus(o)===x?"selected":""}>${esc(jsLabel(x))}</option>`).join("")}</select></label>
+  const pu=data&&jobPickup(o);const cur=jobStatus(o);
+  return `<label class="f">Job status<select id="${pre}-status" ${data?'data-of="status"':""}>${JOB_STATUSES.filter(x=>x!=="Scheduled"||cur==="Scheduled").map(x=>`<option value="${esc(x)}" ${cur===x&&!(pu&&PICKUP_JS[x])?"selected":""}>${esc(jsLabel(x))}</option>${data&&PICKUP_JS[x]?`<option value="${esc(x)}|pickup" ${cur===x&&pu?"selected":""}>${esc(PICKUP_JS[x])}</option>`:""}`).join("")}</select></label>
     <label class="f">Client<input id="${pre}-client" ${data?'data-of="client"':""} data-ac="clients" autocomplete="off" value="${esc(o.client)}"></label>
     <label class="f">QBO estimate #<input id="${pre}-est" ${data?'data-of="estimate"':""} value="${esc(o.estimate)}"></label>
     <label class="f">Client PO #<input id="${pre}-po" ${data?'data-of="po"':""} value="${esc(o.po)}" placeholder="If the client sent one"></label>
@@ -1434,7 +1435,10 @@ document.addEventListener("change",async e=>{
   if(t.dataset.f&&editing&&t.dataset.f==="registration"&&unitsOn(editing.draft)){setTimeout(()=>{if(editing&&route().v==="meter"){render();updateLive()}},0)}
   if(t.dataset.f&&editing&&t.dataset.f==="size"){applyFlowSug(editing.draft);setTimeout(()=>{if(editing&&route().v==="meter")render()},0)}
   if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);applyFlowSug(editing.draft);scheduleSave();render();return}
-  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
+  if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);
+    let puSet=null;if(t.dataset.of==="status"){const [st,flag]=String(t.value).split("|");puSet=flag==="pickup"?true:(PICKUP_JS[st]&&String(((o.est||o).ship||{}).carrier||"")===PICKUP?false:null);t.value=st}
+    const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
+    if(puSet!==null){if(n.est){n.est={...n.est,ship:{...(n.est.ship||{}),carrier:puSet?PICKUP:"",...(puSet?{tracking:""}:{})}}}else n.ship={...(n.ship||{}),carrier:puSet?PICKUP:"",...(puSet?{tracking:""}:{})}}
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
       if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n);
@@ -1501,7 +1505,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.51";
+const APP_VERSION="1.51.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
