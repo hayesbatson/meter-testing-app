@@ -11,7 +11,7 @@
 /* Layout: sticky shop header with tabs; working views below. Meter entry = form column + sticky result panel. */
 :root{
   --bg:#eef2f4; --surface:#ffffff; --surface-2:#f6f8f9; --ink:#14232e; --muted:#566874; --line:#d3dce1;
-  --accent:#8a5d12; --on-accent:#ffffff; --accent-soft:#f5ead3; --focus:#1f6f94;
+  --accent:#8a5d12; --on-accent:#ffffff; --accent-soft:#f5ead3; --focus:#1f6f94; --notehi:#c2410c;
   --pass:#1b7342; --pass-bg:#e1f2e8; --fail:#b3261e; --fail-bg:#fbe5e2; --warn:#7e5300; --warn-bg:#fcefd0; --info:#1f5f7a; --info-bg:#e1eef4;
   --paper:#ffffff; --paper-ink:#111111; --paper-line:#999999;
   --f-display:"Barlow Semi Condensed","Arial Narrow",Arial,sans-serif;
@@ -20,12 +20,12 @@
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0e161c; --surface:#16222b; --surface-2:#1b2933; --ink:#e3eaee; --muted:#93a5b1; --line:#2b3c48;
-  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6;
+  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347;
   --pass:#63cf92; --pass-bg:#123220; --fail:#ff8d84; --fail-bg:#3b1714; --warn:#f0c25a; --warn-bg:#3a2c0c; --info:#7cc4e4; --info-bg:#11303d;
   color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0e161c; --surface:#16222b; --surface-2:#1b2933; --ink:#e3eaee; --muted:#93a5b1; --line:#2b3c48;
-  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6;
+  --accent:#d9a54a; --on-accent:#1a1205; --accent-soft:#33280f; --focus:#6cc0e6; --notehi:#ffb347;
   --pass:#63cf92; --pass-bg:#123220; --fail:#ff8d84; --fail-bg:#3b1714; --warn:#f0c25a; --warn-bg:#3a2c0c; --info:#7cc4e4; --info-bg:#11303d;
   color-scheme:dark}
 *{box-sizing:border-box}
@@ -121,6 +121,7 @@ textarea{resize:vertical;min-height:64px}
 .tests .res{width:76px;text-align:center}
 .sec{border-top:1px solid var(--line);padding-top:16px;margin-top:4px}
 .note{font-size:13px;color:var(--muted)}
+.notehi{font-weight:700;color:var(--notehi)}
 .callout{padding:10px 12px;border-radius:8px;font-size:14px}
 .fu{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface)}.fu.late{border-left:4px solid var(--fail)}
 .fu-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
@@ -777,7 +778,7 @@ function workPanel(o,ms){const tot=workSummary(ms);if(!tot.size)return "";
 function workText(o,ms){const tot=workSummary(ms);return [`${o.client} · ${jobName(o)}`,"",...[...tot].map(([k,q])=>`${q}\t${k}`),"",...ms.filter(m=>m.work&&((m.work.items||[]).length||(m.work.parts||[]).length)).map(m=>`WO ${m.wo} ${m.serial}: ${[...(m.work.items||[]),...(m.work.parts||[]).map(p=>`${p.name}${(num(p.qty)||1)>1?" x"+p.qty:""}`)].join(", ")}`)].join("\n")}
 /* ---------- job notes (office ↔ techs) ---------- */
 function notesList(o,compact){const ns=[...(o.notes||[])].sort((a,b)=>b.at-a.at);
-  return ns.map(n=>`<div class="qbox" style="border-left-color:var(--info);background:var(--info-bg)"><div style="white-space:pre-wrap">${esc(n.text)}</div><div class="note" style="margin-top:4px">${esc(n.by)} · ${esc(fmtDay(n.at))} ${esc(fmtTime(n.at))}${compact?"":` · <button type="button" class="linkbtn" data-act="note-rm" data-oid="${o.id}" data-nid="${n.id}">Delete</button>`}</div></div>`).join("")}
+  return ns.map(n=>`<div class="qbox" style="border-left-color:var(--info);background:var(--info-bg)"><div class="notehi" style="white-space:pre-wrap">${esc(n.text)}</div><div class="note" style="margin-top:4px">${esc(n.by)} · ${esc(fmtDay(n.at))} ${esc(fmtTime(n.at))}${compact?"":` · <button type="button" class="linkbtn" data-act="note-rm" data-oid="${o.id}" data-nid="${n.id}">Delete</button>`}</div></div>`).join("")}
 function notesPanel(o){return `<div class="panel"><div class="hd"><h2>Job notes</h2><span class="note">For everyone on this job</span></div><div class="bd stack">
   ${notesList(o,false)||'<div class="note">No notes yet. Use notes for things like "Waiting on payment before shipping".</div>'}
   <label class="f">Add a note<textarea id="note-new" rows="2" placeholder="e.g. Waiting on payment from Carolina Water Service. Don't ship yet."></textarea></label>
@@ -1505,7 +1506,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.51.1";
+const APP_VERSION="1.51.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3645,7 +3646,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")&&!isPickup(e,(e?e.ship:r.ship))?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>${shipContactHtml(r.customer,e&&e.shipTo,r,e&&e.delivery==="drop")}`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
-      ${o.note?`<div class="note">Note: ${esc(o.note)}</div>`:""}
+      ${String(o.note||"").trim()?`<div class="notehi" style="white-space:pre-wrap">Note: ${esc(String(o.note).trim())}</div>`:""}
       ${!["Picked up","Complete"].includes(o.status)||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date" ${["Picked up","Complete"].includes(o.status)?"disabled":""}>${["Picked up","Complete"].includes(o.status)?"":`<button class="btn small" data-act="ord-due" data-id="${r.id}">${o.due?"Change date":"Set a ship date"}</button>${o.due&&!r.release?`<button class="btn small" data-act="ord-due-clear" data-id="${r.id}">Ship when ready</button>`:""}`}<span class="note">${o.due?(o.due>ordReadyEnd()&&o.status==="Scheduled"?`Held until then; moves to Ready to fill ${esc(fmtDay(addDays(o.due,-ORD_READY_DAYS)+"T12:00"))}`:""):"Blank = ship as soon as it's ready"}</span>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
       ${o.status==="Waiting on parts"||o.eta?`<div class="row" style="gap:6px;align-items:center"><span class="note">Parts ETA</span><input type="date" id="ordeta-${r.id}" value="${esc(o.eta||"")}" style="width:auto" aria-label="Parts ETA"><button class="btn small" data-act="ord-eta" data-id="${r.id}">Save ETA</button>${o.eta?`<span class="jstat ${o.eta<today()&&o.status==="Waiting on parts"?"bad":"info"}">${o.eta<today()&&o.status==="Waiting on parts"?"Late: ":""}ETA ${esc(fmtDay(o.eta+"T12:00"))}</span>`:""}</div>`:""}
       <div class="note">${esc(o.status)}${last?` since ${fmtDay(last.at)} ${fmtTime(last.at)}${last.by?" ("+esc(last.by)+")":""}`:""}</div></div>
@@ -3855,6 +3856,7 @@ async function jobOutSet(o,step){const by=userBy();const n={...S.orders.get(Stri
 const jobOutMatch=(o,q)=>!q||[o.client,jobName(o),o.po,o.est&&o.est.num,o.estimate,...(((o.est||o).shipments)||[]).map(x=>x.tracking)].some(v=>String(v||"").toLowerCase().includes(q));
 function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const pu=jobPickup(o);const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><span class="jstat warn">Meters going back</span>${pu?" "+pickupChip:""} <b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est&&!String(jobName(o)).includes(o.est.num)?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
+      ${(()=>{const ln=[...(o.notes||[])].sort((x,y)=>y.at-x.at)[0];return ln?`<div class="notehi" style="white-space:pre-wrap">Note: ${esc(ln.text)}</div>`:""})()}
       <div class="note">${n} meter${n===1?"":"s"}${pu?" · The customer picks them up here":o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>${pu?"":shipContactHtml(o.client,o.shipTo,o,false)}
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div><span class="jstat ${ORDER_CLS[st]||"info"}">${esc(st)}</span></div>
     <div class="row" style="margin-top:6px">${nx?`<button class="btn small primary" data-act="ord-out" data-id="${o.id}" data-st="${esc(nx)}">Mark ${esc(nx.toLowerCase())}</button>`:""}
