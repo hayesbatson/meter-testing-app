@@ -1407,7 +1407,7 @@ document.addEventListener("input",e=>{
     estUpdateTotals(pre);return}
   if(t.dataset&&t.dataset.ef){const [pre,path]=t.dataset.ef.split("|");const d=estDraft(pre);if(!d)return;const v=t.type==="checkbox"?t.checked:t.value;d.dirty=true;
     if(path.startsWith("ship.")){d.ship=d.ship||{};d.ship[path.slice(5)]=v}else d[path]=v;
-    if(path==="delivery"){d.ship=d.ship||{};if(v==="pickup")d.ship={...d.ship,carrier:PICKUP,charge:"",tracking:""};else if(d.ship.carrier===PICKUP)d.ship.carrier=""}
+    if(path==="delivery"){d.ship=d.ship||{};if(v==="pickup")d.ship={...d.ship,carrier:PICKUP,tracking:""};else if(d.ship.carrier===PICKUP)d.ship.carrier=""}
     if(path==="ship.carrier"&&pre==="sale"){if(v===PICKUP)d.delivery="pickup";else if(d.delivery==="pickup")d.delivery="ship"}
     estUpdateTotals(pre);if(path==="tax"||path==="delivery"||path==="ship.carrier")render();return}
   if(t.id==="sale-file"&&saleDraft){const ok=/^(application\/pdf|image\/jpeg|image\/png)$/;const fs=[...t.files];t.value="";
@@ -1501,7 +1501,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.50.1";
+const APP_VERSION="1.51";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1900,7 +1900,7 @@ function prodJobStatus(r){if(!r||!r.order)return r&&r.est&&r.est.status==="Pendi
 function ordStepFor(js,r){const cur=r&&r.order&&r.order.status;return {"Scheduled":"Scheduled","Products on order":"Waiting on parts","Ready for service":"Ready to fill","Service in progress":"Filling","Ready to ship":["Packed","Awaiting pick up"].includes(cur)?cur:"Packed","Shipped":"Picked up","Complete":"Complete"}[js]||null}
 const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
 const jobStatus=o=>JOB_STATUSES.includes(o&&o.status)?o.status:"Not received";
-const jsChip=o=>{const s=jobStatus(o);return `<span class="jstat ${JS_TONE[s]}">${esc(jsLabel(s,o&&o.pj?"product":""))}</span>`};
+const jsChip=o=>{const s=jobStatus(o);const pu=PICKUP_JS[s]&&jobPickup(o);return `<span class="jstat ${pu?"approved":JS_TONE[s]}">${esc(pu?PICKUP_JS[s]:jsLabel(s,o&&o.pj?"product":""))}</span>`};
 let jobSort={key:"status",dir:1},jobFilter="now",jobType="all";
 function sortJobs(list){
   const k=jobSort.key,d=jobSort.dir;const minWo=o=>Math.min(...metersOf(o.id).map(m=>num(m.wo)??Infinity));
@@ -3100,9 +3100,9 @@ function viewSale(id){
       ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map(f=>esc(f.name)).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
       ${(()=>{const has=[...(rec&&rec.files||[]),...(d.pending||[])].length;const pr=d.poRead||(rec&&rec.poRead);return has?`<div class="row" style="margin-top:4px">${poReadBtn("sale",d.id||"",has)}</div>${poReadHtml("sale",d.id||"",pr,!locked)}`:""})()}
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
-        ${d.delivery==="pickup"?`<div class="f"><span class="note">The customer picks it up at our shop: no ship-to, label or shipping charge. The shop marks it <b>Picked up</b> on the Shipping tab.</span></div>`:`<label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label>`}
+        ${d.delivery==="pickup"?`<div class="f"><span class="note">The customer picks it up at our shop: no ship-to or label. A shipping charge (freight we paid) can still go on the invoice below. The shop marks it <b>Picked up</b> on the Shipping tab.</span></div>`:`<label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label>`}
         ${(d.schedule||[]).length>=2?"":`<label class="f">Ship on <span class="note">leave blank to ship as soon as it's ready; set a date if the customer wants it later</span><input type="date" id="sale-shipon" data-ef="sale|shipOn" value="${esc(d.shipOn||"")}" style="width:auto" ${dis}></label>`}</div>
-      ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:d.delivery==="pickup"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:estShipHtml(d,"sale",locked)}
+      ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:estShipHtml(d,"sale",locked)}
       ${rec&&rec.parentId?`<div class="callout info">Shipment ${esc(rec.release.n)} of ${esc(rec.release.of)} of <a href="#sale-${esc(rec.parentId)}">the scheduled order</a>, ships ${esc(fmtDay((rec.order&&rec.order.due||"")+"T12:00"))}.</div>`:schedHtml(d,locked||!!(rec&&rec.order))}
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
       <label class="f">Note printed on the estimate <span class="note">optional</span><textarea id="sale-memo" data-sale="memo" rows="2" ${dis}>${esc(d.memo)}</textarea></label>
@@ -3136,7 +3136,11 @@ const shipItemName=()=>{const set=String(S.settings.shipItem||"").trim();if(set)
 const PICKUP="Customer pickup";
 const SHIP_CARRIERS=["FedEx","UPS","Spee-Dee","Echo (LTL)",PICKUP,"Other"];
 /* customer picks it up at our shop: no label, no shipping charge (estimate delivery "pickup", or carrier "Customer pickup") */
-const isPickup=(e,sh)=>!!((e&&e.delivery==="pickup")||String(((sh||(e&&e.ship))||{}).carrier||"")===PICKUP);
+const PICKUP_RX=/\b(will[\s-]*call|(customer\s+)?pick[\s-]*up)\b/i;
+const isPickup=(e,sh,shipTo)=>!!((e&&e.delivery==="pickup")||String(((sh||(e&&e.ship))||{}).carrier||"")===PICKUP||PICKUP_RX.test(String(shipTo??(e&&e.shipTo)??"")));
+/* pickup jobs read as pickups on the Jobs board */
+const PICKUP_JS={"Ready to ship":"Ready for customer pickup","Shipped":"Picked up by customer"};
+const jobPickup=o=>{if(!o)return false;if(o.pj){const r=o.pj,e=r.est;return isPickup(e,e?e.ship:r.ship,(e&&e.shipTo)||"")}return isPickup(o.est||null,(o.est||o).ship,o.shipTo||"")};
 const pickupChip=`<span class="jstat approved">Customer pickup</span>`;
 /* LTL freight through Echo: the charge is Echo's actual bill, with no handling added */
 const shipNoHandling=sh=>/^Echo\b/i.test(String((sh&&sh.carrier)||""));
@@ -3144,7 +3148,7 @@ const DELIVERY={ship:"We ship to the customer",pickup:"Customer picks it up at o
 const blankLine=()=>({name:"",itemId:"",qty:1,price:"",desc:""});
 const qbInvUrl=id=>`https://qbo.intuit.com/app/invoice?txnId=${encodeURIComponent(id)}`;
 const userBy=()=>S.myTech||(account&&account.name)||userName();
-function estShipAmt(sh){if(!sh||String(sh.carrier||"")===PICKUP)return 0;const c=num(sh.charge);if(!(c>0))return 0;if(shipNoHandling(sh))return Math.round(c*100)/100;const h=sh.handling===undefined||sh.handling===null||sh.handling===""?shipHandling():num(sh.handling)||0;return Math.round((c+h)*100)/100}
+function estShipAmt(sh){if(!sh)return 0;const c=num(sh.charge);if(!(c>0))return 0;if(shipNoHandling(sh))return Math.round(c*100)/100;const h=sh.handling===undefined||sh.handling===null||sh.handling===""?shipHandling():num(sh.handling)||0;return Math.round((c+h)*100)/100}
 const estItemsTotal=lines=>Math.round((lines||[]).reduce((t,l)=>t+(num(l.qty)||0)*(num(l.price)||0),0)*100)/100;
 const estTotal=e=>Math.round((estItemsTotal(e.lines)+estShipAmt(e.ship))*100)/100;
 const estLocked=e=>!!(e&&(e.status==="Closed"||e.inv));
@@ -3179,11 +3183,11 @@ function estShipHtml(d,pre,locked){const sh=d.ship||(d.ship={});const dis=locked
   return `<div class="grid g3"><label class="f">Shipped by<select id="${pre}-carrier" data-ef="${pre}|ship.carrier" ${dis}><option value="">Not shipped yet</option>${SHIP_CARRIERS.map(c=>`<option ${sh.carrier===c?"selected":""}>${c}</option>`).join("")}</select></label>
     <label class="f">Carrier charge <span class="note">exactly what the carrier charges</span><input id="${pre}-charge" data-ef="${pre}|ship.charge" value="${esc(sh.charge||"")}" inputmode="decimal" class="num" ${dis}></label>
     <label class="f">Tracking #<input id="${pre}-tracking" data-ef="${pre}|ship.tracking" value="${esc(sh.tracking||"")}" ${dis}></label></div>
-    ${sh.carrier===PICKUP?`<div class="note"><b>Customer pickup:</b> no label and no ${esc(shipItemName())} line. The shop marks it <b>Picked up</b> on the Shipping tab when the customer collects it.</div>`:""}
+    ${sh.carrier===PICKUP?`<div class="note"><b>Customer pickup:</b> no label. To pass on freight we paid (product shipped to us, then resold), enter it as the shipping charge and it goes on the invoice's ${esc(shipItemName())} line; leave it blank for none. The shop marks it <b>Picked up</b> on the Shipping tab.</div>`:""}
     <div class="row">${!locked&&sh.carrier!==PICKUP&&reqApi()&&!(SHP&&SHP.mode==="quote"&&SHP.pre===pre)?`<button class="btn small" data-act="shp-quote" data-pre="${pre}">Get a FedEx / UPS shipping quote</button>`:""}${sh.quote?`<span class="note">Quoted ${esc(sh.quote.name)} for ${esc(sh.quote.boxes)}, ${fmtDay(sh.quote.at)}</span>`:""}</div>
     ${SHP&&SHP.mode==="quote"&&SHP.pre===pre?shipPanelHtml(shipQuoteTarget(pre)):""}
     ${shipNoHandling(sh)?`<div class="note"><b>Echo (LTL):</b> enter Echo's quote here, including liftgate or residential delivery if needed. When it ships, change it to the total on Echo's bill and put the PRO or BOL number in Tracking. Nothing is added on.</div>`:""}
-    <div class="note">On the estimate this is the expected shipping. The label itself is made when it ships: <b>Ship with FedEx / UPS</b> on the Orders tab (or the job page), which replaces this with the real charge. The ${esc(shipItemName())} line is the carrier charge plus ${money(h)} per shipment for pickup fees and later carrier adjustments.</div>
+    <div class="note"${sh.carrier===PICKUP?" hidden":""}>On the estimate this is the expected shipping. The label itself is made when it ships: <b>Ship with FedEx / UPS</b> on the Orders tab (or the job page), which replaces this with the real charge. The ${esc(shipItemName())} line is the carrier charge plus ${money(h)} per shipment for pickup fees and later carrier adjustments.</div>
     <label class="toggle"><input type="checkbox" id="${pre}-tax" data-ef="${pre}|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice <span class="note">(leave off for tax-exempt customers: QuickBooks won't add any)</span></label>`}
 function estUpdateTotals(pre){const d=estDraft(pre);if(!d)return;d.lines.forEach((l,i)=>{const el=$(`#${pre}l-${i}-amt`);if(el)el.textContent=money((num(l.qty)||0)*(num(l.price)||0))});
   const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);[["items",it],["ship",sh],["total",it+sh]].forEach(([k,v])=>{const el=$(`#${pre}-${k}`);if(el)el.textContent=money(v)})}
@@ -3711,8 +3715,8 @@ async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||use
 async function ordAction(act,a){
   if(act==="ord-out"){const o=S.orders.get(a.dataset.id);if(!o)return true;a.disabled=true;try{await jobOutSet(o,a.dataset.st);toast(`${o.client}: ${a.dataset.st}${a.dataset.st==="Picked up"?" (job marked Shipped)":""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-outpickup"){const o=S.orders.get(a.dataset.id);if(!o)return true;const on=a.dataset.on==="1";const n=clone(o);const tgt=n.est?n.est:n;const sh={...(tgt.ship||{})};
-    if(on)Object.assign(sh,{carrier:PICKUP,charge:"",tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";tgt.ship=sh;a.disabled=true;
-    try{await put("orders",n.id,n);toast(on?`${o.client}: customer pickup (no label or shipping charge)`:`${o.client}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+    if(on)Object.assign(sh,{carrier:PICKUP,tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";tgt.ship=sh;a.disabled=true;
+    try{await put("orders",n.id,n);toast(on?`${o.client}: customer pickup (no label; any shipping charge stays on the invoice)`:`${o.client}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-done"){ordShowDone=!ordShowDone;render();return true}
   if(act==="ord-tab"){ordTab=a.dataset.tab;ordQ="";render();return true}
   if(act==="ord-grp"){const k=a.dataset.k;ordGrpOpen.has(k)?ordGrpOpen.delete(k):ordGrpOpen.add(k);try{localStorage.setItem("mam-ordgrp",JSON.stringify([...ordGrpOpen]))}catch(e){}render();return true}
@@ -3720,13 +3724,13 @@ async function ordAction(act,a){
   if(act==="ord-exp"){const k=String(a.dataset.id);ordOpen.has(k)?ordOpen.delete(k):ordOpen.add(k);render();return true}
   if(act==="ord-alert-close"){ordAlert=null;updateOrdAlert();if(a.tagName==="A")go("orders");return true}
   const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r)return true;
-  if(act==="ord-pickup"){const on=a.dataset.on==="1";const sh={...((r.est?r.est.ship:r.ship)||{})};if(on)Object.assign(sh,{carrier:PICKUP,charge:"",tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";
-    a.disabled=true;try{await saveReq(r,r.est?{est:{...r.est,ship:sh,delivery:on?"pickup":(r.est.delivery==="pickup"?"ship":r.est.delivery)}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(on?`${r.customer}: customer pickup (no label or shipping charge)`:`${r.customer}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="ord-pickup"){const on=a.dataset.on==="1";const sh={...((r.est?r.est.ship:r.ship)||{})};if(on)Object.assign(sh,{carrier:PICKUP,tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";
+    a.disabled=true;try{await saveReq(r,r.est?{est:{...r.est,ship:sh,delivery:on?"pickup":(r.est.delivery==="pickup"?"ship":r.est.delivery)}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(on?`${r.customer}: customer pickup (no label; any shipping charge stays on the invoice)`:`${r.customer}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-set"){try{await ordSet(r,a.dataset.st);toast(`${r.customer}: ${a.dataset.st}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-ship"){const sh={...((r.est?r.est.ship:r.ship)||{}),carrier:($("#ordcar-"+r.id)||{}).value||"",charge:String(($("#ordchg-"+r.id)||{}).value||"").replace(/[$,\s]/g,""),tracking:String(($("#ordtrk-"+r.id)||{}).value||"").trim()};
     if(sh.charge&&!(num(sh.charge)>=0)){toast("Enter the carrier charge as a number.");return true}
     if(num(sh.charge)>0&&(sh.handling===undefined||sh.handling===null||sh.handling===""))sh.handling=shipHandling();
-    if(sh.carrier===PICKUP){sh.charge="";sh.tracking=""}const dv=r.est?(sh.carrier===PICKUP?"pickup":r.est.delivery==="pickup"?"ship":r.est.delivery):null;
+    if(sh.carrier===PICKUP)sh.tracking="";const dv=r.est?(sh.carrier===PICKUP?"pickup":r.est.delivery==="pickup"?"ship":r.est.delivery):null;
     try{await saveReq(r,r.est?{est:{...r.est,ship:sh,...(dv?{delivery:dv}:{})}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(`Shipping saved${num(sh.charge)>0?`: ${money(estShipAmt(sh))} goes on the invoice`:""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-due"){const v=String(($("#orddue-"+r.id)||{}).value||"");if(!v){toast("Pick the ship date.");return true}
     try{const o={...r.order,due:v};if(o.status==="Scheduled"&&v<=ordReadyEnd()){o.status="Ready to fill";o.log=[...(o.log||[]),{status:"Ready to fill",at:Date.now(),by:userBy()}]}
@@ -3845,7 +3849,7 @@ async function jobOutSet(o,step){const by=userBy();const n={...S.orders.get(Stri
   if(step!=="Picked up"&&jobStatus(n)==="Shipped"){n.status="Ready to ship";n.statusLog=[...(n.statusLog||[]),{status:"Ready to ship",at:now,by:userName(),auto:true}]}
   await put("orders",n.id,n)}
 const jobOutMatch=(o,q)=>!q||[o.client,jobName(o),o.po,o.est&&o.est.num,o.estimate,...(((o.est||o).shipments)||[]).map(x=>x.tracking)].some(v=>String(v||"").toLowerCase().includes(q));
-function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const pu=isPickup(null,sh);const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
+function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const pu=jobPickup(o);const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><span class="jstat warn">Meters going back</span>${pu?" "+pickupChip:""} <b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est&&!String(jobName(o)).includes(o.est.num)?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
       <div class="note">${n} meter${n===1?"":"s"}${pu?" · The customer picks them up here":o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>${pu?"":shipContactHtml(o.client,o.shipTo,o,false)}
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div><span class="jstat ${ORDER_CLS[st]||"info"}">${esc(st)}</span></div>
