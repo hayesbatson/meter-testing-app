@@ -864,7 +864,7 @@ function reportHTML(m,o){
     <div class="ttl">Meter Test Results</div>
     <div><b>Tested for:</b> ${esc(o.client)}</div>
     <div class="sh">Work Order Information</div>
-    <table class="kv"><tr><td>Work Order:</td><td>${esc(m.wo)}</td></tr>${o.po?`<tr><td>PO Number:</td><td>${esc(o.po)}</td></tr>`:""}<tr><td>Test Date:</td><td>${fmtDate(m.testDate)}</td></tr><tr><td>Tested by:</td><td>${esc(m.tech)}</td></tr>${m.legacy?"":`<tr><td>Disposition:</td><td>${DISP_LABEL[effDisp(m,o)]}</td></tr>`}</table>
+    <table class="kv"><tr><td>Work Order:</td><td>${esc(m.wo)}</td></tr>${o.po?`<tr><td>PO Number:</td><td>${esc(o.po)}</td></tr>`:""}<tr><td>Test Date:</td><td>${fmtDate(m.testDate)}</td></tr><tr><td>Tested by:</td><td>${esc(m.tech)}</td></tr>${m.legacy||noDisp(m,o)?"":`<tr><td>Disposition:</td><td>${DISP_LABEL[effDisp(m,o)]}</td></tr>`}</table>
     <div class="sh">Meter Information</div>
     <table class="kv" style="width:100%"><tr><td>Size:</td><td>${esc(m.size)}</td><td>Serial Number:</td><td>${esc(m.serial)}</td></tr>
       <tr><td>Manufacturer:</td><td>${esc(m.mfr)}</td><td>Unit of Measure:</td><td>${esc(m.registration)}</td></tr>
@@ -900,7 +900,7 @@ function drawReport(doc,m,o){
   const sec=t=>{y+=22;B(11.5);doc.text(t,L,y);doc.setDrawColor(150);doc.line(L,y+4,558,y+4);y+=17};
   const kv=(k,v,x)=>{N(10.5);doc.setTextColor(80);doc.text(k,x,y);doc.setTextColor(0);doc.text(String(v??""),x+92,y)};
   sec("Work Order Information");
-  const wi=[["Work Order:",m.wo]];if(o.po)wi.push(["PO Number:",o.po]);wi.push(["Test Date:",fmtDate(m.testDate)],["Tested by:",m.tech]);if(!m.legacy)wi.push(["Disposition:",DISP_LABEL[effDisp(m,o)]]);
+  const wi=[["Work Order:",m.wo]];if(o.po)wi.push(["PO Number:",o.po]);wi.push(["Test Date:",fmtDate(m.testDate)],["Tested by:",m.tech]);if(!m.legacy&&!noDisp(m,o))wi.push(["Disposition:",DISP_LABEL[effDisp(m,o)]]);
   wi.forEach((p,i)=>{if(i)y+=14;kv(p[0],p[1],L)});
   sec("Meter Information");
   [["Size:",m.size,"Serial Number:",m.serial],["Manufacturer:",m.mfr,"Unit of Measure:",m.registration],["Model:",m.model,"Location:",m.location||"None Listed"],["Type:",tl(m.type),"",""]]
@@ -955,6 +955,8 @@ async function pdfFor(list){
   }
   return doc.output("blob");
 }
+/* field work has no disposition (meters stay in place): left off reports, PDFs and exports */
+const noDisp=(m,o)=>!!((o&&o.fieldJob)||m.setting==="Field");
 function exportRows(list,o){
   list=list.map(m=>normalize(clone(m)));
   const anyComp=list.some(m=>m.type==="Compound"),anyCal=list.some(m=>m.calibrated),pf=o.showPassFail!==false,anyReads=list.some(m=>!m.pctDirect),anyCustom=list.some(m=>m.custom);
@@ -968,7 +970,7 @@ function exportRows(list,o){
   if(pf)head.push("Overall Pass/Fail");head.push("Parts","Comments");const anyMa=list.some(m=>maLines(m).length);if(anyMa)head.push("4-20mA");
   const rd=v=>v===null?null:Math.round(v*100)/100;
   const rows=list.map(m=>{const r=meterResult(m);
-    const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,readCell(m.reads.begin),readCell(m.reads.end)];
+    const row=[o.client,o.estimate||"",o.po||"",m.wo,m.serial,m.size,m.mfr,m.model,tl(m.type),m.registration,m.location,m.instructions||"",fmtDate(m.dateIn),fmtDate(m.dateOut),m.setting||"Shop",noDisp(m,o)?"":DISP_SHORT[effDisp(m,o)],fmtDate(m.testDate),m.tech,readCell(m.reads.begin),readCell(m.reads.end)];
     if(anyComp)row.push(readCell(m.reads.lowBegin),readCell(m.reads.lowEnd),readCell(m.reads.highBegin),readCell(m.reads.highEnd));
     const cells=(which,tests)=>{for(let i=0;i<N;i++){const t=tests&&tests[i];if(!t){for(let k=0;k<width;k++)row.push(null);continue}
       const raw=(m[which]||[])[t._i]||{};if(anyCustom)row.push(t.label);row.push(t.gpm);if(pf)row.push(t.lim?t.lim[0]:null,t.lim?t.lim[1]:null);
@@ -977,6 +979,7 @@ function exportRows(list,o){
     if(anyStrap){const f=m.fld||{},a=isStrap(m)&&!f.cant?fieldAcc(m):null;row.push(isStrap(m)&&!f.cant?num(f.mamFlow):null,isStrap(m)&&!f.cant?(f.range&&f.custFlowHi?`${f.custFlow} - ${f.custFlowHi}`:num(f.custFlow)):null,a?(a.lo===a.hi?rd(a.lo*100):`${rd(a.lo*100)} - ${rd(a.hi*100)}`):null,isStrap(m)?f.cant||"":"",isStrap(m)?f.notes||"":"")}
     if(pf)row.push(r.overall==="pass"?"Pass":r.overall==="fail"?"Fail":"");
     row.push(reportParts(m),m.comments||"");if(anyMa)row.push(maLines(m).join("; "));return row});
+  if(list.length&&list.every(m=>noDisp(m,o))){const i=head.indexOf("Disposition");if(i>=0){head.splice(i,1);rows.forEach(r=>r.splice(i,1))}}
   return [head,...rows];
 }
 function selectedOrAll(oid){const ms=metersOf(oid);const s=ms.filter(m=>S.sel.has(m.id));return s.length?s:ms}
@@ -1498,7 +1501,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.50";
+const APP_VERSION="1.50.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
