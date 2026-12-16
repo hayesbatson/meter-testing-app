@@ -1507,7 +1507,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.52";
+const APP_VERSION="1.53";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2879,6 +2879,7 @@ function fuBoxHtml(i){const b=fuBox;
   if(b.mode==="email")return `<div class="stack fu-box"><div class="grid g2"><label class="f">To<input id="fu-to" data-fu="to" value="${esc(b.to)}"></label><label class="f">Subject<input id="fu-subject" data-fu="subject" value="${esc(b.subject)}"></label></div>
     <label class="f">Message<textarea id="fu-body" data-fu="body" rows="9">${esc(b.body)}</textarea></label>
     ${b.attachable?`<label class="toggle"><input type="checkbox" id="fu-attach" data-fu="attach" ${b.attach?"checked":""}> Attach the estimate PDF</label>`:""}
+    ${fuEstDocs(b,i).map(d=>`<label class="toggle"><input type="checkbox" data-fudoc="${esc(d.path)}" ${(b.skipDocs||[]).includes(d.path)?"":"checked"}> Attach ${esc(d.name)}</label>`).join("")}
     <label class="f" style="max-width:240px">Follow up again on <span class="note">(${b.days||""} days)</span><input type="date" id="fu-date" data-fu="date" value="${esc(b.date||"")}"></label>
     <div class="row"><button class="btn primary" data-act="fu-send">Send from ${esc(salesFrom())}</button><button class="btn" data-act="fu-close">Cancel</button></div></div>`;
   if(b.mode==="call")return `<div class="stack fu-box"><label class="f">What happened? <span class="note">e.g. left a voicemail, they'll send it Friday</span><textarea id="fu-note" data-fu="note" rows="3">${esc(b.note)}</textarea></label>
@@ -2906,6 +2907,7 @@ async function fuAction(act,a){
     try{const attachments=[];
       if(b.attachable&&b.attach&&i.est.app){const pre=i.src==="order"?"job":"sale";attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${i.est.num}.pdf`,contentType:"application/pdf",contentBytes:await estPdfB64(pre,i.rec)})}
       else if(b.attachable&&b.attach){const p=await qbCall(`/estimate/${encodeURIComponent(i.est.id)}/pdf`);attachments.push({"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${i.est.docNumber||i.est.id}.pdf`,contentType:"application/pdf",contentBytes:p.pdf})}
+      attachments.push(...await estDocAttachments(fuEstDocs(b,i),b.skipDocs));
       await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
       const nx=Date.parse(b.date+"T09:00");const next=isNaN(nx)?Date.now()+daysFor(i.ft)*864e5:nx;
       await fuLog(i,{how:"email",to:to.join(", "),text:b.subject},next);fuBox=null;toast("Emailed "+to.join(", ")+`. Next follow-up ${fmtDay(next)}.`)}
@@ -3113,7 +3115,7 @@ function viewSale(id){
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
       <label class="f">Note printed on the estimate <span class="note">optional</span><textarea id="sale-memo" data-sale="memo" rows="2" ${dis}>${esc(d.memo)}</textarea></label>
       ${rec&&rec.order?`<div class="callout info">Order: <b>${esc(rec.order.status)}</b>. <a href="#orders">Open Orders</a></div>`:""}
-      ${estActionsHtml("sale",rec,e,locked)}
+      ${estActionsHtml("sale",rec,e,locked)}${e?estDocsHtml("sale",rec,e):""}
     </div></div>
     ${fuBox&&rec&&fuBox.key===`est:sale:${rec.id}`?`<div class="panel"><div class="bd">${fuBoxHtml({})}</div></div>`:""}</div>`}
 /* PO files: saved in SharePoint with the inquiry; attached to the QuickBooks invoice when it's created */
@@ -3198,6 +3200,31 @@ function estShipHtml(d,pre,locked){const sh=d.ship||(d.ship={});const dis=locked
 function estUpdateTotals(pre){const d=estDraft(pre);if(!d)return;d.lines.forEach((l,i)=>{const el=$(`#${pre}l-${i}-amt`);if(el)el.textContent=money((num(l.qty)||0)*(num(l.price)||0))});
   const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);[["items",it],["ship",sh],["total",it+sh]].forEach(([k,v])=>{const el=$(`#${pre}-${k}`);if(el)el.textContent=money(v)})}
 const estChip=e=>e?`<span class="jstat ${EST_CLS[e.status]||"info"}">Estimate ${esc(e.num||"")} · ${esc(EST_LABEL[e.status]||e.status)}</span>`:'<span class="jstat info">Not saved yet</span>';
+/* PDFs kept with an estimate (e.g. a product data sheet), attached when the estimate is emailed. Not the customer's PO. */
+const EST_DOC_MAX=3e6;
+const estDocs=e=>(e&&e.docs)||[];
+function estDocsHtml(pre,rec,e){if(!e||!rec)return "";const ds=estDocs(e);
+  return `<div class="stack" style="gap:6px;margin-top:10px"><b>Attachments to send with the estimate</b><span class="note">PDFs such as a product data sheet. They go out with the estimate email (you can untick any when sending). Not for the customer's PO.</span>
+    ${ds.map(f=>`<div class="row" style="gap:6px;align-items:center"><a href="#" data-estdoc-open="${esc(f.path)}">${esc(f.name)}</a><span class="note">${f.size?Math.round(f.size/1024)+" KB":""}</span><button class="btn small" data-estdoc-del="${esc(f.path)}" data-pre="${pre}" data-id="${esc(rec.id)}">Remove</button></div>`).join("")}
+    <label class="f" style="max-width:420px">Attach a PDF<input type="file" accept="application/pdf,.pdf" multiple data-estdoc-pre="${pre}" data-estdoc-id="${esc(rec.id)}"></label></div>`}
+async function estDocsSave(pre,id,docs){const rec=estRec(pre,id);if(!rec||!rec.est)throw new Error("estimate not found");const est={...rec.est,docs};
+  if(pre==="job"){const o=S.orders.get(String(id));await put("orders",o.id,{...o,est});if(typeof jobEst!=="undefined"&&jobEst&&String(jobEst.id)===String(id))jobEst={...jobEst,docs}}
+  else{await saveReq(rec,{est});if(saleDraft&&String(saleDraft.id)===String(id))saleDraft={...saleDraft,docs}}}
+document.addEventListener("change",async e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.estdocPre)return;const pre=t.dataset.estdocPre,id=t.dataset.estdocId;const fs=[...t.files];t.value="";
+  const bad=fs.filter(f=>!/pdf$/i.test(f.type)&&!/\.pdf$/i.test(f.name));if(bad.length)toast("PDF only: "+bad.map(f=>f.name).join(", "));
+  const big=fs.filter(f=>f.size>EST_DOC_MAX);if(big.length)toast(`Too big to email (over 3 MB): ${big.map(f=>f.name).join(", ")}`);
+  const ok=fs.filter(f=>!bad.includes(f)&&!big.includes(f));if(!ok.length)return;const add=[];
+  for(const f of ok){try{const path=`estimates/${pre==="job"?"J":"R"}${id}/${f.name.replace(/[\\/:*?"<>|#%]/g,"-")}`;const it=await Store.putFile(path,f);add.push({name:f.name,type:"application/pdf",path,url:(it&&it.webUrl)||"",size:f.size,at:Date.now(),by:userBy()})}catch(err){toast(`Couldn't save ${f.name}: ${err.message}`)}}
+  if(!add.length)return;try{const rec=estRec(pre,id);const docs=[...estDocs(rec&&rec.est).filter(d=>!add.some(x=>x.path===d.path)),...add];await estDocsSave(pre,id,docs);toast(`Attached to the estimate: ${add.map(x=>x.name).join(", ")}`)}catch(err){toast("Couldn't save: "+err.message)}render()});
+document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-estdoc-open],[data-estdoc-del]");if(!a)return;e.preventDefault();e.stopPropagation();
+  if(a.dataset.estdocOpen){try{const r=await Store.getFile(a.dataset.estdocOpen);openPdf(await r.blob(),a.textContent)}catch(err){toast("Couldn't open it: "+err.message)}return}
+  if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to remove";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Remove"}},4000);return}
+  const pre=a.dataset.pre,id=a.dataset.id;const rec=estRec(pre,id);try{await estDocsSave(pre,id,estDocs(rec&&rec.est).filter(d=>d.path!==a.dataset.estdocDel));toast("Removed from the estimate (the file stays in SharePoint)")}catch(err){toast("Couldn't save: "+err.message)}render()},true);
+/* estimate docs for an email box: {list, on(path)} */
+function fuEstDocs(b,i){let est=null;if(b.estRef){const r=estRec(b.estRef.pre,b.estRef.id);est=r&&r.est}else if(i&&i.est&&i.est.app&&i.rec)est=i.rec.est;return estDocs(est)}
+async function estDocAttachments(docs,skip){const out=[];let total=0;for(const d of docs){if((skip||[]).includes(d.path))continue;const r=await Store.getFile(d.path);const blob=await r.blob();total+=blob.size;if(total>EST_DOC_MAX)throw new Error("the attachments are over 3 MB together; untick one");
+  out.push({"@odata.type":"#microsoft.graph.fileAttachment",name:d.name,contentType:"application/pdf",contentBytes:await blobB64(blob)})}return out}
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.fudoc||!fuBox)return;const sk=new Set(fuBox.skipDocs||[]);if(t.checked)sk.delete(t.dataset.fudoc);else sk.add(t.dataset.fudoc);fuBox.skipDocs=[...sk]});
 function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
   if(!locked)b.push(`<button class="btn primary" data-act="est-save" data-pre="${pre}">${e?"Save changes":"Save the estimate"}</button>`);
   if(e){b.push(`<button class="btn" data-act="est-email" data-pre="${pre}" data-id="${id}">${e.sentAt?"Email it again":"Email it to the customer"}</button>`,`<button class="btn" data-act="est-pdf" data-pre="${pre}" data-id="${id}">PDF</button>`);
@@ -3227,7 +3254,7 @@ function estJobPanel(o,ms){const e=o.est;
     ${workChanged?`<div class="callout warn">Work needed changed since the estimate was saved. Use <b>Refill from Work needed</b> to update the lines.</div>`:""}
     ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(", ")} (attached to the invoice)</div>`:""}
     ${estLinesHtml(d,"job",locked)}${estShipHtml(d,"job",locked)}
-    ${estActionsHtml("job",o,e,locked)}${e?poBlockHtml("job",o.id):""}
+    ${estActionsHtml("job",o,e,locked)}${e?estDocsHtml("job",o,e):""}${e?poBlockHtml("job",o.id):""}
     ${fuBox&&fuBox.key===`est:job:${o.id}`?fuBoxHtml({}):""}</div></div>`}
 
 async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.lines.filter(l=>l.name||l.itemId||String(l.price||"").trim());
@@ -3336,6 +3363,7 @@ async function estPdfB64(pre,rec){const blob=estPdfBlob(estInfo(pre,rec,rec.est,
 async function estSendEmail(a){const b=fuBox;const {pre,id}=b.estRef;let rec=estRec(pre,id);if(!rec||!rec.est)return;const to=String(b.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return}
   a.disabled=true;a.textContent="Sending…";
   try{const attachments=b.attach?[{"@odata.type":"#microsoft.graph.fileAttachment",name:`Estimate ${rec.est.num}.pdf`,contentType:"application/pdf",contentBytes:await estPdfB64(pre,rec)}]:[];
+    attachments.push(...await estDocAttachments(estDocs(rec.est),b.skipDocs));
     await Store.sendMail({from:salesFrom(),to,cc:[],subject:b.subject,body:b.body,attachments});
     const est={...rec.est,sentAt:rec.est.sentAt||Date.now(),lastSentAt:Date.now()};
     if(pre==="job"){const o=S.orders.get(rec.id);const n={...o,est};if(jobStatus(o)==="Needs evaluation"){n.status="Waiting for approval";n.statusLog=[...(o.statusLog||[]),{status:"Waiting for approval",at:Date.now(),by:userBy(),auto:true}]}await put("orders",o.id,n)}
