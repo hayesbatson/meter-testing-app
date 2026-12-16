@@ -1507,7 +1507,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.53";
+const APP_VERSION="1.54";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3084,7 +3084,7 @@ async function inqAction(act,a){
 function viewSale(id){
   if(id!=="new"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("estimate"):viewDesk();
     if(!saleDraft||saleDraft.id!==r.id){const e=r.est;saleDraft={id:r.id,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,lines:clone((e&&e.lines)||r.lines||[]),memo:(e&&e.note)||r.memo||"",po:r.po||"",pending:[],
-      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),shipOn:(e&&e.shipOn)||"",poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
+      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),shipOn:(e&&e.shipOn)||"",leadTime:(e&&e.leadTime)||"",poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
   const d=saleDraft;if(!d)return viewDesk();d.ship=d.ship||{};d.delivery=d.delivery||"ship";
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const e=rec&&rec.est;const q=rec&&rec.qbo;
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
@@ -3115,6 +3115,7 @@ function viewSale(id){
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
       <label class="f">Note printed on the estimate <span class="note">optional</span><textarea id="sale-memo" data-sale="memo" rows="2" ${dis}>${esc(d.memo)}</textarea></label>
       ${rec&&rec.order?`<div class="callout info">Order: <b>${esc(rec.order.status)}</b>. <a href="#orders">Open Orders</a></div>`:""}
+      ${estLeadHtml("sale",rec,d,e,locked)}
       ${estActionsHtml("sale",rec,e,locked)}${e?estDocsHtml("sale",rec,e):""}
     </div></div>
     ${fuBox&&rec&&fuBox.key===`est:sale:${rec.id}`?`<div class="panel"><div class="bd">${fuBoxHtml({})}</div></div>`:""}</div>`}
@@ -3173,7 +3174,7 @@ async function estNextNum(){const path="estimate-number.json";let seed=0;
 let jobEst=null;
 function jobEstFromWork(o){const {lines}=qbLines(o,metersOf(o.id));return lines.map(l=>{const it=qbItem(l.itemId);return {itemId:String(l.itemId),name:it?it.name:"",desc:l.desc,qty:l.qty,price:it&&it.price!=null?String(it.price):""}})}
 function jobEstDraft(o){if(jobEst&&jobEst.id===o.id&&(jobEst.dirty||o.est||jobEst.manual))return jobEst;const e=o.est;
-  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstFromWork(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||""};
+  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstFromWork(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||"",leadTime:(e&&e.leadTime)||""};
   if(!jobEst.lines.length)jobEst.lines.push(blankLine());return jobEst}
 const estDraft=pre=>pre==="sale"?saleDraft:jobEst;
 
@@ -3200,6 +3201,15 @@ function estShipHtml(d,pre,locked){const sh=d.ship||(d.ship={});const dis=locked
 function estUpdateTotals(pre){const d=estDraft(pre);if(!d)return;d.lines.forEach((l,i)=>{const el=$(`#${pre}l-${i}-amt`);if(el)el.textContent=money((num(l.qty)||0)*(num(l.price)||0))});
   const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);[["items",it],["ship",sh],["total",it+sh]].forEach(([k,v])=>{const el=$(`#${pre}-${k}`);if(el)el.textContent=money(v)})}
 const estChip=e=>e?`<span class="jstat ${EST_CLS[e.status]||"info"}">Estimate ${esc(e.num||"")} · ${esc(EST_LABEL[e.status]||e.status)}</span>`:'<span class="jstat info">Not saved yet</span>';
+/* lead time: always printed on the estimate ("To be confirmed" until filled); the ETA is added once known and saves at once, even on an accepted or invoiced estimate */
+const LEAD_TBC="To be confirmed";
+function estLeadHtml(pre,rec,d,e,locked){const id=rec&&rec.id;
+  return `<div class="grid g2" style="margin-top:8px"><label class="f">Lead time <span class="note">printed on the estimate; "${LEAD_TBC}" when blank</span><input data-ef="${pre}|leadTime" value="${esc(d.leadTime||"")}" placeholder="e.g. 3-4 weeks after order" ${locked?"disabled":""}></label>
+    ${e?`<label class="f">ETA <span class="note">once known; saves right away (techs can set it too)</span><input type="date" data-esteta-pre="${pre}" data-esteta-id="${esc(id)}" value="${esc(e.eta||"")}" style="width:auto"></label>`:`<div class="note" style="align-self:end">Save the estimate, then add the ETA once you know it.</div>`}</div>`}
+async function estEtaSave(pre,id,eta){const rec=estRec(pre,id);if(!rec||!rec.est)throw new Error("estimate not found");const est={...rec.est,eta,etaAt:Date.now(),etaBy:userBy()};
+  if(pre==="job"){const o=S.orders.get(String(id));await put("orders",o.id,{...o,est})}else await saveReq(rec,{est})}
+document.addEventListener("change",async e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.estetaPre)return;try{await estEtaSave(t.dataset.estetaPre,t.dataset.estetaId,t.value||"");toast(t.value?`ETA set: ${fmtDay(t.value+"T12:00")}`:"ETA cleared")}catch(err){toast("Couldn't save: "+err.message)}render()});
+const leadLine=e=>`Lead time: ${(e&&e.leadTime)||LEAD_TBC}${e&&e.eta?` · ETA ${fmtDay(e.eta+"T12:00")}`:""}`;
 /* PDFs kept with an estimate (e.g. a product data sheet), attached when the estimate is emailed. Not the customer's PO. */
 const EST_DOC_MAX=3e6;
 const estDocs=e=>(e&&e.docs)||[];
@@ -3253,7 +3263,7 @@ function estJobPanel(o,ms){const e=o.est;
     ${missing.length&&!locked?`<div class="callout warn">Not linked to a QuickBooks item yet: ${esc(missing.join(", "))}. Link them on the <a href="#qbo">QuickBooks page</a>, or add the line by hand.</div>`:""}
     ${workChanged?`<div class="callout warn">Work needed changed since the estimate was saved. Use <b>Refill from Work needed</b> to update the lines.</div>`:""}
     ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(f=>`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(", ")} (attached to the invoice)</div>`:""}
-    ${estLinesHtml(d,"job",locked)}${estShipHtml(d,"job",locked)}
+    ${estLinesHtml(d,"job",locked)}${estShipHtml(d,"job",locked)}${estLeadHtml("job",o,d,e,locked)}
     ${estActionsHtml("job",o,e,locked)}${e?estDocsHtml("job",o,e):""}${e?poBlockHtml("job",o.id):""}
     ${fuBox&&fuBox.key===`est:job:${o.id}`?fuBoxHtml({}):""}</div></div>`}
 
@@ -3266,11 +3276,11 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
   try{
     if(pre==="job"){const o=S.orders.get(d.id);const prev=o.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:d.note||"",createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by,workSig:qbSig(qbLines(o,metersOf(o.id)).lines)};
+      const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:d.note||"",leadTime:String(d.leadTime||"").trim(),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by,workSig:qbSig(qbLines(o,metersOf(o.id)).lines)};
       const n={...S.orders.get(o.id),est};if(!String(n.estimate||"").trim())n.estimate=no;await put("orders",o.id,n);jobEst=null;toast(`Estimate ${no} ${prev?"saved":"created"}`)}
     else{const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const prev=rec&&rec.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
+      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),leadTime:String(d.leadTime||"").trim(),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
       else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...(d.inqFollow?{follow:d.inqFollow}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id);
@@ -3323,7 +3333,7 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
   const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
-    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
 function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check your connection and reload.");return null}
   const doc=new window.jspdf.jsPDF({unit:"pt",format:"letter"});const W=612,H=792,M=48;let y=56;
   doc.setFont("helvetica","bold");doc.setFontSize(15);doc.text(info.drop?info.customer:CO.name,M,y);doc.setFontSize(20);doc.text(info.title,W-M,y,{align:"right"});
@@ -3348,6 +3358,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   if(info.prices){y+=6;const tot=[["Items",estItemsTotal(info.lines)]];if(shAmt)tot.push([shipItemName(),shAmt]);tot.push(["Total",estItemsTotal(info.lines)+shAmt]);
     tot.forEach(([k,v],i)=>{if(i===tot.length-1)doc.setFont("helvetica","bold");doc.text(k,W-M-90,y,{align:"right"});doc.text(money(v),W-M,y,{align:"right"});y+=14});doc.setFont("helvetica","normal");
     doc.setFontSize(8.5);doc.text(info.tax?"Sales tax, if any, is added on the invoice.":"Prices do not include sales tax.",M,y);y+=14;doc.setFontSize(9.5)}
+  if(info.lead){y+=6;doc.setFont("helvetica","bold");doc.text(info.lead,M,y);doc.setFont("helvetica","normal");y+=16}
   if(info.note){y+=6;doc.setFont("helvetica","bold");doc.text("Note",M,y);doc.setFont("helvetica","normal");doc.text(doc.splitTextToSize(info.note,W-2*M),M,y+13)}
   if(info.prices){doc.setFontSize(8.5);doc.setTextColor(110);doc.text(`${CO.name} · ${CO.street}, ${CO.city} · ${CO.phone}`,W/2,H-30,{align:"center"});doc.setTextColor(0)}
   return doc.output("blob")}
@@ -3676,6 +3687,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
       ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")&&!isPickup(e,(e?e.ship:r.ship))?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>${shipContactHtml(r.customer,e&&e.shipTo,r,e&&e.delivery==="drop")}`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(f=>f.url?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:esc(f.name)).join(", ")}</div>`:""}
       ${String(o.note||"").trim()?`<div class="notehi" style="white-space:pre-wrap">Note: ${esc(String(o.note).trim())}</div>`:""}
+      ${e&&!["Picked up","Complete"].includes(o.status)?`<div class="row note" style="gap:8px;align-items:center">Lead time: ${esc(e.leadTime||LEAD_TBC)} · ETA <input type="date" data-esteta-pre="sale" data-esteta-id="${esc(r.id)}" value="${esc(e.eta||"")}" style="width:auto;padding:2px 6px"></div>`:""}
       ${!["Picked up","Complete"].includes(o.status)||o.due?`<div class="row" style="gap:6px;align-items:center"><span class="note">Ship date</span><input type="date" id="orddue-${r.id}" value="${esc(o.due||"")}" style="width:auto" aria-label="Ship date" ${["Picked up","Complete"].includes(o.status)?"disabled":""}>${["Picked up","Complete"].includes(o.status)?"":`<button class="btn small" data-act="ord-due" data-id="${r.id}">${o.due?"Change date":"Set a ship date"}</button>${o.due&&!r.release?`<button class="btn small" data-act="ord-due-clear" data-id="${r.id}">Ship when ready</button>`:""}`}<span class="note">${o.due?(o.due>ordReadyEnd()&&o.status==="Scheduled"?`Held until then; moves to Ready to fill ${esc(fmtDay(addDays(o.due,-ORD_READY_DAYS)+"T12:00"))}`:""):"Blank = ship as soon as it's ready"}</span>${o.due&&o.due<today()&&o.status!=="Complete"&&o.status!=="Picked up"?'<span class="jstat bad">Past the ship date</span>':""}</div>`:""}
       ${o.status==="Waiting on parts"||o.eta?`<div class="row" style="gap:6px;align-items:center"><span class="note">Parts ETA</span><input type="date" id="ordeta-${r.id}" value="${esc(o.eta||"")}" style="width:auto" aria-label="Parts ETA"><button class="btn small" data-act="ord-eta" data-id="${r.id}">Save ETA</button>${o.eta?`<span class="jstat ${o.eta<today()&&o.status==="Waiting on parts"?"bad":"info"}">${o.eta<today()&&o.status==="Waiting on parts"?"Late: ":""}ETA ${esc(fmtDay(o.eta+"T12:00"))}</span>`:""}</div>`:""}
       <div class="note">${esc(o.status)}${last?` since ${fmtDay(last.at)} ${fmtTime(last.at)}${last.by?" ("+esc(last.by)+")":""}`:""}</div></div>
