@@ -1509,7 +1509,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.56";
+const APP_VERSION="1.57";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3035,7 +3035,7 @@ function viewInq(){
         <label class="f">Phone<input id="inq-phone" data-inq="phone" value="${esc(d.phone)}"></label></div>
       <div id="inq-info">${inqCustomerInfo(d.customer)}</div></div></div>
     <div class="panel"><div class="hd"><h2>2. What do they need?</h2></div><div class="bd stack">
-      <div class="grid g3">${ch("service","Send meters in","Testing or repair in the shop. Sends a Service Authorization"+(isNew?" with their account setup":"")+".")}${ch("field","Field testing","We test at their site. Creates a field job"+(isNew?" and sends their account setup":"")+".")}${ch("sale","Buying meters or parts",isNew?"Sends their account setup. After approval, make the estimate here.":"Make a product estimate in QuickBooks from here.")}</div>
+      <div class="grid g3">${ch("service","Send meters in","Testing or repair in the shop. Sends a Service Authorization"+(isNew?" with their account setup":"")+", or make the job and estimate right away.")}${ch("field","Field testing","We test at their site. Creates a field job"+(isNew?" and sends their account setup":"")+".")}${ch("sale","Buying meters or parts",isNew?"Sends their account setup. After approval, make the estimate here.":"Make a product estimate in QuickBooks from here.")}</div>
       ${d.choice==="service"?`<div class="grid g2"><label class="f">PO # <span class="note">if they gave one</span><input id="inq-po" data-inq="po" value="${esc(d.po)}"></label></div>
         <div><b>Meters they told you about</b> <span class="note">optional: they're filled in on the form for the customer to check and authorize</span>
         ${d.meters.length?`<div class="tablewrap"><table class="list"><thead><tr><th>Qty</th><th>Size</th><th>Type</th><th>Brand</th><th>Service</th><th></th></tr></thead><tbody>${d.meters.map(mrow).join("")}</tbody></table></div>`:""}
@@ -3046,7 +3046,7 @@ function viewInq(){
       <label class="f">Notes <span class="note">what they asked about, who they are, what you told them</span><textarea id="inq-notes" data-inq="notes" rows="3">${esc(d.notes||"")}</textarea></label>
       <label class="f" style="max-width:240px">Follow up on <span class="note">${d.choice?"blank = the usual timing":`blank = in ${daysFor("lead")} days`}</span><input type="date" id="inq-fu" data-inq="fuDate" value="${esc(d.fuDate||"")}"></label>
     </div></div>
-    <div class="row">${d.choice==="service"?`<button class="btn primary" data-act="inq-go">Create the Service Authorization and email it</button>`:d.choice==="field"?`<button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button>`:d.choice==="sale"?`<button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button>`:""}
+    <div class="row">${d.choice==="service"?`<button class="btn primary" data-act="inq-go">Create the Service Authorization and email it</button><button class="btn" data-act="inq-job" title="Makes the job now and opens its estimate. No authorization link is sent; you can still send one later.">Create the job and estimate (no link)</button>`:d.choice==="field"?`<button class="btn primary" data-act="inq-go">${isNew?"Create the field job and send their account setup":"Create the field job"}</button>`:d.choice==="sale"?`<button class="btn primary" data-act="inq-go">${isNew?"Send their account setup":"Start the product estimate"}</button>`:""}
       <button class="btn ${d.choice?"":"primary"}" data-act="inq-save" title="Saves the inquiry with your notes and follow-up date. Nothing is sent to the customer and no job is created.">Just save the inquiry and follow up</button></div>
     ${datalists()}</div>`}
 function inqStart(pre){inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[],notes:"",fuDate:"",...(pre||{})};if(inqDraft.customer)inqPrefill(!(pre&&pre.source));go("inq")}
@@ -3094,6 +3094,23 @@ async function inqGo(a){const d=inqDraft;const customer=d.customer.trim();
       saleDraft={customer,contact:d.contact.trim(),email:d.email.trim(),phone:formatPhone(d.phone),source:d.source||null,lines:[blankLine()],memo:"",ship:{},tax:false,delivery:"ship",shipTo:"",pending:[],inqFollow:f,leadId:d.leadId||""};inqDraft=null;go("sale-new");if(f)toast("Your notes and follow-up date are saved with the estimate when you save it.");return}
     toast("Choose what they need.")}
   catch(e){toast("Couldn't create it: "+e.message)}a.disabled=false}
+/* Send meters in without the authorization link: make the shop job now and open its estimate */
+async function inqJob(a){const d=inqDraft;const customer=d.customer.trim();
+  if(!customer){toast("Enter the customer.");$("#inq-customer").focus();return}
+  if(QBO.state==="ready"&&!qboFor(customer)){const m=qboMatches(customer);if(autoMatch(customer,m)){d.customer=m[0].name;toast("Using the QuickBooks name: "+m[0].name);render();return}}
+  const isNew=!qboFor(customer);a.disabled=true;
+  try{const by=userName();const meters=d.meters.filter(m=>m.size||m.type||m.brand).map(m=>({...m,qty:Math.max(1,num(m.qty)||1)}));
+    const o={id:uid("o"),client:customer,status:"Not received",statusLog:[{status:"Not received",at:Date.now(),by}],contact:d.contact.trim(),emails:d.email.trim(),phone:formatPhone(d.phone),po:String(d.po||"").trim(),approval:d.po?"po":"",disposition:"return",showPassFail:true,noLink:true,createdAt:Date.now()};
+    const notes=[];if(d.source&&d.source.vm&&d.source.transcript)notes.push(`Voicemail ${fmtDay(d.source.at)} from ${formatPhone(d.source.phone)}: “${d.source.transcript}”`);
+    if(meters.length)notes.push("Meters they told us about: "+meters.map(m=>`${m.qty} × ${[m.size,m.type,m.brand].filter(Boolean).join(" ")} (${m.service==="clean"?"clean, test & repair":"test only"})`).join("; "));
+    const f=inqFollow();if(f&&f.log.length)notes.push(f.log[0].text);
+    if(notes.length)o.notes=notes.map(t=>({id:uid("n"),text:t,by,at:Date.now()}));
+    if(f&&f.next)o.follow={log:f.log,next:f.next};
+    fillFromQbo(o,false);const oid=await createRec("orders",o);await inqCloseLead("job (no authorization link)",oid);
+    jobEst={id:oid,lines:meters.length?meters.map(m=>({...blankLine(),desc:`${[m.size,m.type,m.brand].filter(Boolean).join(" ")} meter: ${m.service==="clean"?"clean, test & repair":"test"}`,qty:String(m.qty)})):[blankLine()],ship:{},tax:false,note:"",manual:true,dirty:true};
+    inqDraft=null;go("job-"+oid);
+    toast(isNew?`Job created. ${customer} isn't in QuickBooks yet: add them before you invoice. Fill in the estimate below and save it.`:"Job created. Fill in the estimate below, save it, then email it.")}
+  catch(e){toast("Couldn't create it: "+e.message);a.disabled=false}}
 async function inqAction(act,a){
   if(act==="inq-start"){inqStart();return true}
   if(!inqDraft)return false;
@@ -3101,6 +3118,7 @@ async function inqAction(act,a){
   if(act==="inq-madd"){inqDraft.meters.push({qty:1,size:"",type:"",brand:"",service:"test"});render();return true}
   if(act==="inq-mrm"){inqDraft.meters.splice(+a.dataset.i,1);render();return true}
   if(act==="inq-go"){await inqGo(a);return true}
+  if(act==="inq-job"){await inqJob(a);return true}
   if(act==="inq-save"){await inqSave(a);return true}
   return false}
 
