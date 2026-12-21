@@ -1509,7 +1509,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.55";
+const APP_VERSION="1.56";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4483,31 +4483,36 @@ function sopsRows(){const out={acc:[],pen:[]};const linked=new Set();
   if(REQ.state==="ready")REQ.list.filter(r=>r.kind==="sale"&&r.est&&!r.parentId).forEach(r=>{const e=r.est;if(e.qboId)linked.add(String(e.qboId));if(e.inv||e.status==="Declined"||e.status==="Closed")return;
     const ch=r.order&&r.order.scheduled?ordChildren(r):[];const nx=ch.find(c=>!["Picked up","Complete"].includes(c.order.status));
     const row={k:"sale:"+r.id,go:"sale-"+r.id,cust:r.customer,ref:`Est ${e.num}`,po:r.po,amt:ch.length?ch.filter(c=>!(c.est&&c.est.inv)).reduce((a,c)=>a+total(c.est),0):total(e),
-      date:e.status==="Accepted"?e.statusAt:(e.sentAt||e.createdAt),status:r.order?(ch.length?`${ch.length} shipments${nx?`, next ${fmtDay(nx.order.due+"T12:00")}`:""}`:`Order: ${r.order.status}${r.order.due?` (ships ${fmtDay(r.order.due+"T12:00")})`:""}`):e.sentAt?"Emailed":"Not emailed yet",kind:"Product"};
+      date:e.status==="Accepted"?e.statusAt:(e.sentAt||e.createdAt),created:e.createdAt,sent:e.sentAt||null,status:r.order?(ch.length?`${ch.length} shipments${nx?`, next ${fmtDay(nx.order.due+"T12:00")}`:""}`:`Order: ${r.order.status}${r.order.due?` (ships ${fmtDay(r.order.due+"T12:00")})`:""}`):e.sentAt?"Emailed":"Not emailed yet",kind:"Product"};
     (e.status==="Accepted"?out.acc:e.status==="Pending"?out.pen:[]).push(row)});
   S.orders.forEach(o=>{if(o.qbo&&o.qbo.id)linked.add(String(o.qbo.id));const e=o.est;if(!e||o.batch)return;if(e.qboId)linked.add(String(e.qboId));if(e.inv||e.status==="Declined"||e.status==="Closed")return;
-    const row={k:"job:"+o.id,go:"job-"+o.id,cust:o.client,ref:`Est ${e.num}`,po:o.po,amt:total(e),date:e.status==="Accepted"?e.statusAt:(e.sentAt||e.createdAt),job:o,kind:o.fieldJob?"Field job":"Testing job"};
+    const row={k:"job:"+o.id,go:"job-"+o.id,cust:o.client,ref:`Est ${e.num}`,po:o.po,amt:total(e),date:e.status==="Accepted"?e.statusAt:(e.sentAt||e.createdAt),created:e.createdAt,sent:e.sentAt||null,job:o,kind:o.fieldJob?"Field job":"Testing job"};
     (e.status==="Accepted"?out.acc:e.status==="Pending"?out.pen:[]).push(row)});
   SOPS.qe.filter(e=>!linked.has(String(e.id))||[...S.orders.values()].some(o=>o.qbo&&String(o.qbo.id)===String(e.id)&&!o.est)).forEach(e=>{const job=sopsJobFor(e);const prod=!job&&sopsQeProduct(e);
-    const row={k:"qe:"+e.id,go:job?"job-"+job.id:"",href:job?"":qbEstUrl(e.id),cust:e.customer,ref:`Est ${e.docNumber} (QuickBooks)`,amt:num(e.total)||0,date:e.txnDate,job,qb:e,kind:job?(job.fieldJob?"Field job":"Testing job"):prod?"Product (QuickBooks)":"Testing (no job in the app)",prod};
+    const row={k:"qe:"+e.id,go:job?"job-"+job.id:"",href:job?"":qbEstUrl(e.id),cust:e.customer,ref:`Est ${e.docNumber} (QuickBooks)`,amt:num(e.total)||0,date:e.txnDate,created:e.txnDate?e.txnDate+"T12:00":e.created,sent:e.sentAt||(e.emailStatus==="EmailSent"?"yes":null),job,qb:e,kind:job?(job.fieldJob?"Field job":"Testing job"):prod?"Product (QuickBooks)":"Testing (no job in the app)",prod};
     (/accepted/i.test(e.status)?out.acc:out.pen).push(row)});
   const by=(a,b)=>String(a.cust).localeCompare(String(b.cust));out.acc.sort(by);out.pen.sort((a,b)=>(daysSince(b.date)||0)-(daysSince(a.date)||0));return out}
 function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job):it.progress||"";
   if(r.kind==="Product"||r.prod){const rec=r.k.startsWith("sale:")?REQ.list.find(x=>"sale:"+x.id===r.k):null;const ch=rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
     if(ch)return `<span class="jstat ${JS_TONE[prodJobStatus(rec)]||"info"}">${esc(jsLabel(prodJobStatus(rec),"product"))}</span><div class="note">${esc(r.status||"")}</div>`;const on=rec&&rec.order&&!rec.order.cancelled;const cur=on?prodJobStatus(rec):"";
-    return `<select id="spo-${esc(r.k)}" data-sop="oprog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">${on?"—":"Not started"}</option>${PROD_STATUSES.map(s=>`<option value="${esc(s)}" ${s===cur?"selected":""}>${esc(jsLabel(s,"product"))}</option>`).join("")}</select>${on?`<div class="note">Shipping: ${esc(rec.order.status)}${rec.order.due?` · ships ${fmtDay(rec.order.due+"T12:00")}`:""}</div>`:""}${!on&&it.progress?`<div class="note">Earlier note: ${esc(jsLabel(it.progress))}</div>`:""}`}
+    return `<select id="spo-${esc(r.k)}" data-sop="oprog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">${on?"—":"Not started"}</option>${on?"":`<option value="Waiting for approval" ${it.progress==="Waiting for approval"?"selected":""}>Waiting for approval</option>`}${PROD_STATUSES.map(s=>`<option value="${esc(s)}" ${s===cur?"selected":""}>${esc(jsLabel(s,"product"))}</option>`).join("")}</select>${on?`<div class="note">Shipping: ${esc(rec.order.status)}${rec.order.due?` · ships ${fmtDay(rec.order.due+"T12:00")}`:""}</div>`:""}${!on&&it.progress&&it.progress!=="Waiting for approval"?`<div class="note">Earlier note: ${esc(jsLabel(it.progress))}</div>`:""}`}
   return `<select id="sp-${esc(r.k)}" data-sop="prog" data-k="${esc(r.k)}" aria-label="Job status" style="width:auto;max-width:190px"><option value="">—</option>${JOB_STATUSES.map(s=>`<option value="${esc(s)}" ${s===cur?"selected":""}>${esc(jsLabel(s))}</option>`).join("")}</select>${it.qbProgress&&!r.job&&it.qbProgress!==cur?`<div class="note">QuickBooks: ${esc(it.qbProgress)}</div>`:""}`}
+/* created vs. sent to the customer */
+function sopsSentHtml(r){const d=v=>{const t=typeof v==="number"?v:Date.parse(v);return isNaN(t)?"":fmtDay(t)};const c=r.created?d(r.created):"";
+  const sent=r.sent==="yes"?`<span class="note">Sent (date not in QuickBooks)</span>`:r.sent?`Sent ${esc(d(r.sent))}${r.created&&typeof r.sent==="number"&&typeof r.created==="number"&&r.sent-r.created>864e5?` <span class="note">(${Math.round((r.sent-r.created)/864e5)} days after)</span>`:""}`:`<span class="jstat warn">Not sent</span>`;
+  return `<div>${c?`Created ${esc(c)}`:""}</div><div>${sent}</div>`}
 function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
   const link=r.go?`<a href="#${esc(r.go)}">${esc(r.ref)}</a>`:r.href?`<a href="${esc(r.href)}" target="_blank" rel="noopener">${esc(r.ref)}</a>`:esc(r.ref);
   return `<tr${changed?' class="rowhi"':""}><td><b>${esc(r.cust||"")}</b><div class="note">${link}${r.po?" · PO "+esc(r.po):""}${r.kind&&!ar?" · "+esc(r.kind):""}</div></td>
     <td class="num">${money(ar?num(r.balance):r.amt)}${ar&&num(r.total)!==num(r.balance)?`<div class="note">of ${money(num(r.total))}</div>`:""}</td>
+    ${ar?"":`<td style="white-space:nowrap;font-size:13px">${sopsSentHtml(r)}</td>`}
     <td class="num">${ar?(r.overdue>0?`<b style="color:${r.overdue>30?"var(--fail)":"inherit"}">${r.overdue} days late</b>`:"Not due")+`<div class="note">due ${esc(fmtDay((r.dueDate||"")+"T12:00"))}</div>`:age==null?"":`${age} days`}</td>
     <td>${ar?`<span class="note">${r.emailStatus==="EmailSent"?"QuickBooks emailed it":"Not emailed from QuickBooks"}</span>`:sopsProgHtml(r)}</td>
     <td style="max-width:320px">${last?`<span>${esc(last.text)}</span><div class="note">${esc(last.by)} · ${fmtDay(last.at)}${(it.notes||[]).length>1?` · ${it.notes.length} notes`:""}</div>`:'<span class="muted">—</span>'}</td>
     <td>${fu?`<span class="jstat ${fu.date<=today()?"warn":"info"}">${esc(fmtDay(fu.date+"T12:00"))}</span><div class="note">${esc(fu.what)}${fu.who?" · "+esc(fu.who):""}</div>`:""}</td>
     <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button>${ar?"":sopsStatusSel(r)}</div></td></tr>
-    ${open?`<tr><td colspan="7"><div class="stack" style="gap:6px;background:var(--bg,#f6f7f9);padding:8px;border-radius:8px">
+    ${open?`<tr><td colspan="${ar?7:8}"><div class="stack" style="gap:6px;background:var(--bg,#f6f7f9);padding:8px;border-radius:8px">
       ${(it.notes||[]).length?`<div class="stack" style="gap:2px">${it.notes.slice(-6).map(n=>`<div class="note"><b>${fmtDay(n.at)} ${esc(n.by)}:</b> ${esc(n.text)}</div>`).join("")}</div>`:""}
       <label class="f">New note<input id="sop-note" placeholder="${ar?"e.g. Called AP, check cut 12/20":"e.g. Waiting on their budget approval"}"></label>
       <div class="row" style="align-items:flex-end;gap:8px"><label class="f">Follow up on<input type="date" id="sop-fudate" value="${esc((fu&&fu.date)||"")}" style="width:auto"></label>
@@ -4546,12 +4551,14 @@ function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd n
   const bucket=(lo,hi)=>D.ar.filter(r=>r.overdue>=lo&&r.overdue<=hi).reduce((a,r)=>a+num(r.balance),0);
   const line=ar?`<b>${money(sum)}</b> owed on ${rows.length} invoices <span class="note">· current ${money(bucket(0,0))} · 1–30 ${money(bucket(1,30))} · 31–60 ${money(bucket(31,60))} · 61–90 ${money(bucket(61,90))} · 90+ ${money(bucket(91,1e6))}</span>`
     :`<b>${money(sum)}</b> in ${rows.length} ${tab==="acc"?"accepted estimates not yet invoiced":"pending estimates"}${tab==="pen"?` <span class="note">· ${rows.filter(r=>(daysSince(r.date)||0)>30).length} waiting over 30 days</span>`:""}`;
-  const head=ar?["Customer","Balance","Due","QuickBooks","Latest note","Follow up",""]:["Customer","Amount","Age","Progress","Latest note","Follow up",""];
+  const head=ar?["Customer","Balance","Due","QuickBooks","Latest note","Follow up",""]:["Customer","Amount","Created / sent","Age","Progress","Latest note","Follow up",""];
   return `<div class="panel"><div class="hd"><div>${line}</div><div class="row"><span class="note">From QuickBooks at ${fmtTime(SOPS.at)} · rows changed in the last 7 days are highlighted</span><button class="btn small" data-act="sop-reload">Refresh</button><button class="btn small" data-act="sop-summary">${SOPS.busy==="summary"?"Sending…":"Email a summary"}</button></div></div>
     <div class="tablewrap"><table class="list"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div></div>`}
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="st")return;el.disabled=true;
   try{const n=await sopsSetStatus(el.dataset.k,el.value);toast(`Status: ${el.value==="Rejected"?"Declined":el.value}${el.value==="Accepted"&&el.dataset.k.startsWith("sale:")?" (sent to Orders)":""}${n.length?". "+n.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
-document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="oprog")return;const k=el.dataset.k;const v=el.value;if(!v)return;el.disabled=true;
+document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="oprog")return;const k=el.dataset.k;const v=el.value;
+  if(!v||v==="Waiting for approval"){try{await sopsSave(k,it=>{it.progress=v});toast(v?"Progress: Waiting for approval":"Progress cleared")}catch(x){toast("Couldn't save: "+x.message)}render();return}
+  el.disabled=true;
   try{let rec;if(k.startsWith("sale:"))rec=REQ.list.find(x=>"sale:"+x.id===k);else{const q=SOPS.qe.find(x=>"qe:"+x.id===k);if(!q)throw new Error("estimate not found");rec=await sopsQeToSale(q)}
     const was=!!(rec.order&&!rec.order.cancelled);const notes=await sopsOrderTo(rec,ordStepFor(v,rec));
     if(k.startsWith("qe:")){const id=k.slice(3);SOPS.qe=SOPS.qe.map(x=>String(x.id)===id?{...x,status:"Accepted"}:x)}

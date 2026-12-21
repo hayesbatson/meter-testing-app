@@ -166,7 +166,7 @@ function mapCustomer(c) {
 function summarizeEstimate(e) {
   return {
     id: e.Id, docNumber: e.DocNumber || "", syncToken: e.SyncToken, total: e.TotalAmt, status: e.TxnStatus || "", txnDate: e.TxnDate || "",
-    created: e.MetaData && e.MetaData.CreateTime, emailStatus: e.EmailStatus || "", email: (e.BillEmail && e.BillEmail.Address) || "",
+    created: e.MetaData && e.MetaData.CreateTime, emailStatus: e.EmailStatus || "", sentAt: (e.DeliveryInfo && e.DeliveryInfo.DeliveryTime) || "", email: (e.BillEmail && e.BillEmail.Address) || "",
     updated: e.MetaData && e.MetaData.LastUpdatedTime, customer: e.CustomerRef && e.CustomerRef.name,
     memo: e.PrivateNote || "", custom: Object.fromEntries((e.CustomField || []).filter(f => f.Name).map(f => [f.Name, f.StringValue || ""])),
     lines: (e.Line || []).filter(l => l.DetailType === "SalesItemLineDetail").map(l => ({ item: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.name, itemId: l.SalesItemLineDetail.ItemRef && l.SalesItemLineDetail.ItemRef.value, qty: l.SalesItemLineDetail.Qty, price: l.SalesItemLineDetail.UnitPrice, desc: l.Description || "", amount: l.Amount })),
