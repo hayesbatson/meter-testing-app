@@ -590,7 +590,7 @@ function viewJob(id){
     <td class="accs">${accList(normalize(clone(m)))}</td>
     <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
-  return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}
+  return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}${saPromptHtml(o)}${(()=>{const q=saReqFor(o);return q&&q.status!=="converted"?`<div class="note">Service Authorization ${esc(reqRef(q))} sent for this job: <a href="#req-${q.id}">${q.status==="submitted"?"<b>signed, add it to the job</b>":"waiting on the customer"}</a></div>`:""})()}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
     <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${rushChip(o)} ${jsChip(o)}</h1>
       <div class="row">${rushOf(o)||["Complete","Shipped"].includes(jobStatus(o))?"":`<button class="btn danger" data-act="rush-open" data-kind="job" data-id="${id}">Mark as rush</button>`}<button class="btn primary" data-act="add-meter" data-id="${id}">Add meter</button></div></div></div>
@@ -1509,7 +1509,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.57";
+const APP_VERSION="1.58";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2523,7 +2523,7 @@ function viewReq(id){
   if(reqMail&&reqMail.id!==r.id)reqMail=null;
   return `<div class="stack"><div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></div>
     <div class="row spread"><h1>${esc(KIND_LABEL[reqKind(r)])} ${reqRef(r)} ${reqChip(r)}</h1>
-      <div class="row">${r.status==="submitted"&&reqKind(r)==="service"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${reqKind(r)==="setup"&&r.custApproval&&r.purpose==="sale"&&qboFor(r.customer)?`<button class="btn primary" data-act="cust-sale" data-c="${esc(r.customer)}">Start the product estimate</button>`:""}${reqKind(r)==="setup"&&r.jobId&&S.orders.get(r.jobId)?`<a class="btn" href="#job-${r.jobId}">Open the field job</a>`:""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
+      <div class="row">${r.status==="submitted"&&reqKind(r)==="service"?(reqNeedsApproval(r)?`<span class="jstat warn">Approve the new customer first</span>`:r.forJobId&&S.orders.get(String(r.forJobId))?`<button class="btn primary" data-act="sa-tojob" data-id="${r.id}">Add it to the job</button>`:`<button class="btn primary" data-act="req-job" data-id="${r.id}">Create job</button>`):""}${r.forJobId&&S.orders.get(String(r.forJobId))&&r.status!=="converted"?`<a class="btn" href="#job-${r.forJobId}">Open the job</a>`:""}${reqKind(r)==="setup"&&r.custApproval&&r.purpose==="sale"&&qboFor(r.customer)?`<button class="btn primary" data-act="cust-sale" data-c="${esc(r.customer)}">Start the product estimate</button>`:""}${reqKind(r)==="setup"&&r.jobId&&S.orders.get(r.jobId)?`<a class="btn" href="#job-${r.jobId}">Open the field job</a>`:""}${job?`<a class="btn" href="#job-${job.id}">Open the job</a>`:""}</div></div></div>
     ${r.sourceEmail&&r.sourceEmail.vm?vmSourceHtml(r.sourceEmail,false):""}
     ${["sent","submitted"].includes(r.status)?`<div class="panel"><div class="hd"><h2>Link for ${esc(r.contact||r.customer)}</h2><span class="note">${expired?"Expired":"Works until"} ${r.expires?fmtDay(r.expires):""}</span></div><div class="bd stack">
       <div class="row" style="flex-wrap:nowrap"><input id="rq-link" readonly value="${esc(link)}" class="mono" style="flex:1;min-width:0" aria-label="Link for the customer"><button class="btn" data-act="req-copy">Copy link</button></div>
@@ -2623,7 +2623,7 @@ async function saSave(r){const blob=saPdf(r);if(!blob)throw new Error("the PDF t
 function docsPanel(o){const r=o.requestId&&REQ.state==="ready"?REQ.list.find(x=>String(x.id)===String(o.requestId)):null;const sa=o.saFile;const po=o.poFiles||[];
   const link=f=>f.url&&f.url!=="#"?`<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`:`<a href="#" data-act="jdoc-open" data-id="${o.id}" data-path="${esc(f.path)}">${esc(f.name)}</a>`;
   return `<div class="panel"><div class="hd"><h2>Documents</h2></div><div class="bd stack">
-    <div><div class="note">Service authorization</div>${sa?link(sa):r&&r.submission?`<button class="btn small" data-act="jdoc-sa" data-id="${o.id}">Save the authorization PDF to this job</button> <span class="note">from ${esc(reqRef(r))}</span>`:o.requestId?'<span class="muted">Loading…</span>':'<span class="muted">None (job not made from an online authorization)</span>'}</div>
+    <div><div class="note">Service authorization</div>${sa?link(sa):r&&r.submission?`<button class="btn small" data-act="jdoc-sa" data-id="${o.id}">Save the authorization PDF to this job</button> <span class="note">from ${esc(reqRef(r))}</span>`:o.requestId?'<span class="muted">Loading…</span>':o.saReq?`<a href="#req-${esc(o.saReq)}">Sent; see its status</a>`:`<span class="muted">None yet.</span> ${o.fieldJob||o.batch?"":`<button class="btn small" data-act="sa-forjob" data-id="${esc(o.id)}">Send a Service Authorization</button>`}`}</div>
     <div><div class="note">Customer's PO <span class="note">(PDF, JPG or PNG; attached to the QuickBooks invoice)</span></div>${po.length?po.map(f=>`<div class="row" style="gap:6px">${link(f)} <button class="btn small" data-act="jdoc-po-del" data-id="${o.id}" data-path="${esc(f.path)}" title="Remove from this job">Remove</button></div>`).join(""):'<span class="muted">No PO file yet</span>'}
       <label class="f" style="margin-top:6px">Attach the customer's PO<input type="file" data-jobpo="${o.id}" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" multiple></label></div></div></div>`}
 document.addEventListener("change",async e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.jobpo)return;const o=S.orders.get(t.dataset.jobpo);if(!o)return;
@@ -2745,6 +2745,35 @@ async function reqCreateJob(r,btn){
     toast(made?`Job created with ${made} meter${made===1?"":"s"}`:"Job created");go("job-"+oid);
   }catch(e){btn.disabled=false;btn.textContent="Create job";toast("Couldn't create the job: "+e.message)}
 }
+/* Service Authorization after the estimate: a shop job that wasn't made from an online authorization gets a prompt once its estimate is accepted */
+const saEstAccepted=o=>!!(o&&((o.est&&["Accepted","Closed"].includes(o.est.status))||(o.qbo&&/accepted|closed/i.test(o.qbo.status||""))));
+const saReqFor=o=>o&&o.saReq&&REQ.state==="ready"?REQ.list.find(x=>String(x.id)===String(o.saReq)):null;
+const saNeeded=o=>!!o&&!o.batch&&!o.fieldJob&&!o.requestId&&!o.saFile&&!o.saSkip&&!o.saReq&&saEstAccepted(o)&&!["Complete","Shipped"].includes(jobStatus(o));
+function saPromptHtml(o,compact){if(!saNeeded(o))return "";
+  return `<div class="callout info"><div class="row spread" style="align-items:center;gap:8px"><div><b>${esc(o.client)}: send the Service Authorization?</b><div class="note">The estimate is accepted and they haven't filled one out. The form is filled in with this job's contact, PO and meters for them to check and sign.</div></div>
+    <div class="row">${compact?`<a class="btn small" href="#job-${esc(o.id)}">Open the job</a>`:""}<button class="btn small primary" data-act="sa-forjob" data-id="${esc(o.id)}">Send the Service Authorization</button><button class="btn small" data-act="sa-skip" data-id="${esc(o.id)}">Not needed</button></div></div></div>`}
+function saJobMeters(o){const back=Object.fromEntries(Object.entries(REQ_TYPE).map(([k,v])=>[v,k]));const g=new Map();
+  metersOf(o.id).forEach(m=>{const k=[m.size,m.type,m.mfr,m.model].join("|");const x=g.get(k)||{qty:0,size:m.size||"",type:back[m.type]||m.type||"",brand:m.mfr||"",model:m.model||"",serials:[],service:/clean|repair/i.test(m.instructions||"")?"clean":"test"};x.qty++;if(m.serial)x.serials.push(m.serial);g.set(k,x)});
+  return [...g.values()].map(x=>({...x,serials:x.serials.join(", ")}))}
+async function saForJob(o){const by=S.myTech||(account&&account.name)||userName();const ad=reqAddresses(o.client);const em=String(o.emails||"").split(/[,;]/)[0].trim();
+  const rec={kind:"service",token:reqToken(),status:"sent",createdAt:Date.now(),createdByName:by,expires:Date.now()+REQ_DAYS*864e5,customer:o.client,contact:o.contact||"",email:em,phone:formatPhone(o.phone||""),po:o.po||"",
+    messageToCustomer:"",message:"",sourceEmail:null,newCustomer:QBO.state==="ready"&&!qboFor(o.client),billTo:ad.billTo,shipTo:ad.shipTo?{...ad.shipTo,attn:ad.shipTo.attn||o.contact||""}:null,prefillMeters:saJobMeters(o),forJobId:o.id};
+  stamp(rec);const id=await Store.create("requests",rec);const r={...rec,id:String(id)};REQ.list.push(r);await put("orders",o.id,{...S.orders.get(o.id),saReq:r.id});return r}
+document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-act='sa-forjob'],[data-act='sa-skip'],[data-act='sa-tojob']");if(!a)return;e.preventDefault();e.stopPropagation();
+  if(a.dataset.act==="sa-tojob"){const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(r)await saAttachToJob(r,a);return}
+  const o=S.orders.get(a.dataset.id);if(!o)return;a.disabled=true;
+  if(a.dataset.act==="sa-skip"){try{await put("orders",o.id,{...o,saSkip:{at:Date.now(),by:userName()}});toast("OK, no Service Authorization for this job.")}catch(x){toast("Couldn't save: "+x.message)}render();return}
+  if(!String(o.emails||"").includes("@")){toast("Add the contact's email on the job first (Contact & shipping).");a.disabled=false;return}
+  try{const r=await saForJob(o);reqMail=reqMailDraft(r);go("req-"+r.id);toast("Service Authorization made for this job. Check the email below and send it.")}catch(x){toast("Couldn't make it: "+x.message);a.disabled=false}},true);
+/* a submitted authorization that was sent for an existing job: put it on that job instead of making a new one */
+async function saAttachToJob(r,btn){const s=r.submission;const o=S.orders.get(String(r.forJobId));if(!s||!o){toast("Job not found.");return}btn.disabled=true;btn.textContent="Adding…";const by=userName();
+  try{const n={...o,requestId:r.id};if(!n.po&&s.po)n.po=s.po;const pf=(s.poFiles||[]).map(f=>({name:f.name,type:f.type,path:f.path,url:f.url}));if(pf.length)n.poFiles=[...(n.poFiles||[]),...pf.filter(f=>!(n.poFiles||[]).some(x=>x.path===f.path))];
+    if(!n.approval&&(n.po||pf.length))n.approval="po";if(!n.contact&&s.contact)n.contact=s.contact;if(!n.emails&&s.email)n.emails=s.email;if(!n.phone&&s.phone)n.phone=formatPhone(s.phone);
+    const lines=[`Service authorization ${reqRef(r)} signed by ${s.contact||"the customer"}.`];if(s.instructions)lines.push("Customer's instructions: "+s.instructions);if(s.po&&o.po&&s.po!==o.po)lines.push(`PO on the authorization: ${s.po} (job had ${o.po}).`);
+    n.notes=[...(n.notes||[]),{id:uid("n"),text:lines.join("\n"),by,at:Date.now()}];
+    try{n.saFile=await saSave(r)}catch(x){toast("The authorization PDF didn't save: "+x.message)}
+    await put("orders",o.id,n);await saveReq(r,{status:"converted",jobId:o.id,convertedAt:Date.now(),convertedBy:by});toast("Authorization added to the job");go("job-"+o.id)}
+  catch(x){btn.disabled=false;btn.textContent="Add it to the job";toast("Couldn't add it: "+x.message)}}
 function requestFormPanel(){
   const api=reqApi(),cid=S.settings.requestAppId||"";
   return `<div class="panel"><div class="hd"><h2>Customer forms (Service Authorization and Customer Setup)</h2><button class="btn primary small" data-act="req-save-settings">Save</button></div><div class="bd stack">
@@ -2975,6 +3004,7 @@ function viewDesk(){
     ${estOnlinePanel()}
     ${isAdmin()?buyTodoHtml():""}
     ${isAdmin()?sopsDeskHtml():""}
+    ${(()=>{const sj=[...S.orders.values()].filter(saNeeded);return sj.length?`<div class="panel"><div class="hd"><h2>Send the Service Authorization <span class="count">${sj.length}</span></h2><span class="note">Estimate accepted, no authorization on file</span></div><div class="bd stack" style="gap:8px">${sj.map(o=>saPromptHtml(o,true)).join("")}</div></div>`:""})()}
     ${(()=>{const fj=[...S.orders.values()].filter(fieldNextDue);return fj.length?`<div class="panel"><div class="hd"><h2>Field jobs finished: book next year <span class="count">${fj.length}</span></h2><span class="note">Internal: sets the reminder to call the customer</span></div><div class="bd stack" style="gap:8px">${fj.map(o=>fieldNextHtml(o,true)).join("")}</div></div>`:""})()}
     ${(()=>{const sd=svcDue();return sd.length?`<div class="panel"><div class="hd"><h2>Call to schedule <span class="count">${sd.length}</span></h2><span class="note">Scheduled and repeat services coming due</span></div><div class="bd stack" style="gap:8px">${sd.map(svcCallRow).join("")}</div></div>`:""})()}
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
