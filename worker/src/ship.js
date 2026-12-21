@@ -112,11 +112,23 @@ async function upsRates(env, to, pkgs) {
 }
 
 /* ---------- labels ---------- */
+/* bill the label to the receiver's or a third party's carrier account instead of ours:
+   b.bill = { type: "receiver" | "third", account, zip, country } */
+function billOf(b, to) {
+  const x = b && b.bill;
+  if (!x || !["receiver", "third"].includes(x.type)) return null;
+  const account = s(String(x.account || "").replace(/\s+/g, ""), 20);
+  if (!account) throw new Error("Enter their carrier account number to bill their account.");
+  const zip = s(x.zip || (x.type === "receiver" ? to.zip : ""), 10);
+  if (x.type === "third" && !zip) throw new Error("Enter the ZIP code on the third party's account.");
+  return { type: x.type, account, zip, country: s(x.country || "US", 2) };
+}
 async function fedexLabel(env, b, to, pkgs) {
+  const bill = billOf(b, to);
   if (fxGroundOff(env) && FX_GROUND.includes(String(b.service))) throw new Error("FedEx Ground isn't approved for our labels yet. Use UPS Ground or a FedEx Express service.");
   const j = await fx(env, "/ship/v1/shipments", { labelResponseOptions: "LABEL", accountNumber: { value: fxAcct(env) }, requestedShipment: {
     shipper: fxParty(FROM), recipients: [fxParty(to)], shipDatestamp: b.date || new Date().toISOString().slice(0, 10), serviceType: s(b.service, 40), packagingType: "YOUR_PACKAGING",
-    pickupType: "USE_SCHEDULED_PICKUP", blockInsightVisibility: false, shippingChargesPayment: { paymentType: "SENDER" },
+    pickupType: "USE_SCHEDULED_PICKUP", blockInsightVisibility: false, shippingChargesPayment: bill ? { paymentType: bill.type === "receiver" ? "RECIPIENT" : "THIRD_PARTY", payor: { responsibleParty: { accountNumber: { value: bill.account }, address: { postalCode: bill.zip, countryCode: bill.country } } } } : { paymentType: "SENDER" },
     labelSpecification: { imageType: b.zpl ? "ZPLII" : "PNG", labelStockType: b.zpl ? "STOCK_4X6" : "PAPER_4X6", labelFormatType: "COMMON2D" },
     rateRequestType: ["ACCOUNT"], requestedPackageLineItems: pkgs.map(p => fxPkg(p, b.ref)) } });
   const t = arr(j.output && j.output.transactionShipments)[0] || {};
@@ -124,19 +136,21 @@ async function fedexLabel(env, b, to, pkgs) {
   const rate = t.completedShipmentDetail && t.completedShipmentDetail.shipmentRating && arr(t.completedShipmentDetail.shipmentRating.shipmentRateDetails)[0];
   const charge = rate ? (rate.totalNetCharge != null ? rate.totalNetCharge : rate.totalNetFedExCharge) : pieces.reduce((a, p) => a + (Number(p.netRateAmount) || 0), 0);
   return { carrier: "FedEx", service: b.service, tracking: t.masterTrackingNumber || (pieces[0] && pieces[0].trackingNumber) || "", trackings: pieces.map(p => p.trackingNumber),
-    charge: money(charge), labels: pieces.flatMap(p => arr(p.packageDocuments).filter(d => d.encodedLabel).map(d => ({ format: b.zpl ? "zpl" : "png", data: d.encodedLabel }))) };
+    charge: bill ? 0 : money(charge), billed: bill ? { type: bill.type, account: bill.account } : null, labels: pieces.flatMap(p => arr(p.packageDocuments).filter(d => d.encodedLabel).map(d => ({ format: b.zpl ? "zpl" : "png", data: d.encodedLabel }))) };
 }
 async function upsLabel(env, b, to, pkgs) {
+  const bill = billOf(b, to);
+  const charge = bill ? (bill.type === "receiver" ? { Type: "01", BillReceiver: { AccountNumber: bill.account, Address: { PostalCode: bill.zip } } } : { Type: "01", BillThirdParty: { AccountNumber: bill.account, Address: { PostalCode: bill.zip, CountryCode: bill.country } } }) : { Type: "01", BillShipper: { AccountNumber: env.UPS_ACCOUNT } };
   const j = await ups(env, "/api/shipments/v2409/ship", { ShipmentRequest: { Request: { RequestOption: "nonvalidate" }, Shipment: {
     Description: s(b.ref || "Meters and parts", 35), Shipper: upsParty(FROM, { ShipperNumber: env.UPS_ACCOUNT }), ShipFrom: upsParty(FROM), ShipTo: upsParty(to),
-    PaymentInformation: { ShipmentCharge: [{ Type: "01", BillShipper: { AccountNumber: env.UPS_ACCOUNT } }] }, ShipmentRatingOptions: { NegotiatedRatesIndicator: "" },
+    PaymentInformation: { ShipmentCharge: [charge] }, ...(bill ? {} : { ShipmentRatingOptions: { NegotiatedRatesIndicator: "" } }),
     Service: { Code: s(b.service, 3) }, Package: pkgs.map(p => upsPkg(p, b.ref, true)) },
     LabelSpecification: { LabelImageFormat: { Code: b.zpl ? "ZPL" : "GIF" }, LabelStockSize: { Height: "6", Width: "4" } } } });
   const r = j.ShipmentResponse && j.ShipmentResponse.ShipmentResults || {};
   const neg = r.NegotiatedRateCharges && r.NegotiatedRateCharges.TotalCharge && r.NegotiatedRateCharges.TotalCharge.MonetaryValue;
   const pk = arr(r.PackageResults);
   return { carrier: "UPS", service: b.service, tracking: r.ShipmentIdentificationNumber || (pk[0] && pk[0].TrackingNumber) || "", trackings: pk.map(p => p.TrackingNumber),
-    charge: money(neg != null ? neg : r.ShipmentCharges && r.ShipmentCharges.TotalCharges && r.ShipmentCharges.TotalCharges.MonetaryValue),
+    charge: bill ? 0 : money(neg != null ? neg : r.ShipmentCharges && r.ShipmentCharges.TotalCharges && r.ShipmentCharges.TotalCharges.MonetaryValue), billed: bill ? { type: bill.type, account: bill.account } : null,
     labels: pk.map(p => ({ format: b.zpl ? "zpl" : "gif", data: p.ShippingLabel && p.ShippingLabel.GraphicImage })).filter(l => l.data) };
 }
 
