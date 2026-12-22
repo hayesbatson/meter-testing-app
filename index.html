@@ -1513,7 +1513,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.63";
+const APP_VERSION="1.64";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3181,7 +3181,7 @@ function viewSale(id){
       <div class="grid g2"><label class="f">Customer's PO # <span class="note">goes in the invoice's PO Number field</span><input id="sale-po" data-sale="po" value="${esc(d.po||"")}" ${dis}></label>
         <label class="f">Attach the PO <span class="note">PDF, JPG or PNG; kept with the estimate and attached to the invoice in QuickBooks</span><input type="file" id="sale-file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" multiple ${dis}></label></div>
       ${mattHtml(rec,d,locked)}
-      ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(fileLink).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map((f,i)=>`<a href="#" data-openpend="${i}" data-name="${esc(f.name)}">${esc(f.name)}</a>`).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
+      ${[...(rec&&rec.files||[]),...(d.pending||[])].length?`<div class="note">PO: ${(rec&&rec.files||[]).map(f=>fileLink(f)+(locked?"":poRmBtn("sale",rec.id,f.path))).join(" · ")}${(d.pending||[]).length?`${(rec&&rec.files||[]).length?" · ":""}${(d.pending||[]).map((f,i)=>`<a href="#" data-openpend="${i}" data-name="${esc(f.name)}">${esc(f.name)}</a> <button type="button" class="btn small" data-pendrm="${i}" title="Remove" aria-label="Remove ${esc(f.name)}">✕</button>`).join(", ")} <b>(saved when you save the estimate)</b>`:""}</div>`:""}
       ${(()=>{const has=[...(rec&&rec.files||[]),...(d.pending||[])].length;const pr=d.poRead||(rec&&rec.poRead);return has?`<div class="row" style="margin-top:4px">${poReadBtn("sale",d.id||"",has)}</div>${poReadHtml("sale",d.id||"",pr,!locked)}`:""})()}
       <div class="grid g2"><label class="f">How it gets to the customer<select id="sale-delivery" data-ef="sale|delivery" ${dis}>${Object.entries(DELIVERY).map(([k,t])=>`<option value="${k}" ${d.delivery===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
         ${d.delivery==="pickup"?`<div class="f"><span class="note">The customer picks it up at our shop: no ship-to or label. A shipping charge (freight we paid) can still go on the invoice below. The shop marks it <b>Picked up</b> on the Shipping tab.</span></div>`:`<label class="f">Ship to <span class="note">${d.delivery==="ship"?"leave blank for the customer's address":"the jobsite or end customer, from the PO"}</span><textarea id="sale-shipto" data-ef="sale|shipTo" rows="3" placeholder="${esc(defShip)}" ${dis}>${esc(d.shipTo||"")}</textarea></label>`}
@@ -3322,6 +3322,15 @@ document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.c
   if(a.dataset.estdocOpen){try{const r=await Store.getFile(a.dataset.estdocOpen);openPdf(await r.blob(),a.textContent)}catch(err){toast("Couldn't open it: "+err.message)}return}
   if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to remove";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Remove"}},4000);return}
   const pre=a.dataset.pre,id=a.dataset.id;const rec=estRec(pre,id);try{await estDocsSave(pre,id,estDocs(rec&&rec.est).filter(d=>d.path!==a.dataset.estdocDel));toast("Removed from the estimate (the file stays in SharePoint)")}catch(err){toast("Couldn't save: "+err.message)}render()},true);
+/* remove a customer's PO file from a product estimate (rec.files) or a job (o.poFiles); the file stays in SharePoint */
+const poRmBtn=(pre,id,path)=>path?` <button type="button" class="btn small" data-porm="${esc(path)}" data-pre="${pre}" data-id="${esc(id)}" title="Remove this PO file" aria-label="Remove this PO file">✕</button>`:"";
+document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-porm],[data-pendrm]");if(!a)return;e.preventDefault();e.stopPropagation();
+  if(a.dataset.pendrm!=null){if(saleDraft&&saleDraft.pending){saleDraft.pending.splice(+a.dataset.pendrm,1);toast("Removed")}render();return}
+  if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to remove";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
+  const pre=a.dataset.pre,id=String(a.dataset.id),path=a.dataset.porm;
+  try{if(pre==="job"){const o=S.orders.get(id);await put("orders",o.id,{...o,poFiles:(o.poFiles||[]).filter(f=>f.path!==path)})}
+    else{const r=REQ.list.find(x=>String(x.id)===id);await saveReq(r,{files:(r.files||[]).filter(f=>f.path!==path)})}
+    toast("PO file removed (it stays in SharePoint, and won't go on the invoice)")}catch(err){toast("Couldn't save: "+err.message)}render()},true);
 /* estimate docs for an email box: {list, on(path)} */
 function fuEstDocs(b,i){let est=null;if(b.estRef){const r=estRec(b.estRef.pre,b.estRef.id);est=r&&r.est}else if(i&&i.est&&i.est.app&&i.rec)est=i.rec.est;return estDocs(est)}
 async function estDocAttachments(docs,skip){const out=[];let total=0;for(const d of docs){if((skip||[]).includes(d.path))continue;const r=await Store.getFile(d.path);const blob=await r.blob();total+=blob.size;if(total>EST_DOC_MAX)throw new Error("the attachments are over 3 MB together; untick one");
@@ -3354,7 +3363,7 @@ function estJobPanel(o,ms){const e=o.est;
     ${!e?`<div class="note">Filled in from Work needed at QuickBooks prices. Change anything, then save it.</div>`:""}
     ${missing.length&&!locked?`<div class="callout warn">Not linked to a QuickBooks item yet: ${esc(missing.join(", "))}. Link them on the <a href="#qbo">QuickBooks page</a>, or add the line by hand.</div>`:""}
     ${workChanged?`<div class="callout warn">Work needed changed since the estimate was saved. Use <b>Refill from Work needed</b> to update the lines.</div>`:""}
-    ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(fileLink).join(", ")} (attached to the invoice)</div>`:""}
+    ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(f=>fileLink(f)+(e&&e.inv?"":poRmBtn("job",o.id,f.path))).join(", ")} (attached to the invoice)</div>`:""}
     ${estLinesHtml(d,"job",locked)}${estShipHtml(d,"job",locked)}${estLeadHtml("job",o,d,e,locked)}
     ${estActionsHtml("job",o,e,locked)}${e?estDocsHtml("job",o,e):""}${e?poBlockHtml("job",o.id):""}
     ${fuBox&&fuBox.key===`est:job:${o.id}`?fuBoxHtml({}):""}</div></div>`}
