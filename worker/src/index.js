@@ -157,7 +157,7 @@ function estView(d, itemId, expired) {
     lines: c.lines, items: c.items, shipping: c.ship, total: c.total, taxNote: e.tax ? "Sales tax will be added to the invoice." : "Prices do not include sales tax.",
     shipTo: e.shipTo || "", delivery: e.delivery || "ship", message: e.note || "", status: e.status === "Accepted" ? "accepted" : e.status === "Pending" ? (expired ? "expired" : "open") : "closed",
     expires: (e.accept && e.accept.expires) || null, accepted: o ? { at: o.at, name: o.name, po: o.po } : (e.status === "Accepted" ? { at: e.statusAt || null, name: "", po: d.po || "" } : null),
-    schedule: Array.isArray(e.schedule) ? e.schedule.map(x => ({ date: x.date, qtys: x.qtys })) : [], shipOn: e.shipOn || "", leadTime: e.leadTime || "", eta: e.eta || "",
+    schedule: Array.isArray(e.schedule) ? e.schedule.map(x => ({ date: x.date, qtys: x.qtys })) : [], shipOn: e.shipOn || "", leadTime: e.leadTime || "", eta: e.eta || "", note: String(e.note || "").slice(0, 2000),
     files: (d.files || []).filter(f => f.at >= ((e.accept && e.accept.issuedAt) || 0)).map(f => ({ name: f.name })) };
 }
 function confirmText(d, name) {

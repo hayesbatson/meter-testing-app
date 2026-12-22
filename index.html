@@ -1513,7 +1513,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.62";
+const APP_VERSION="1.63";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3189,7 +3189,7 @@ function viewSale(id){
       ${d.delivery==="vendor"?`<div class="note">The vendor ships it, so there's no packing slip or shipping charge from us.</div>`:estShipHtml(d,"sale",locked)}
       ${rec&&rec.parentId?`<div class="callout info">Shipment ${esc(rec.release.n)} of ${esc(rec.release.of)} of <a href="#sale-${esc(rec.parentId)}">the scheduled order</a>, ships ${esc(fmtDay((rec.order&&rec.order.due||"")+"T12:00"))}.</div>`:schedHtml(d,locked||!!(rec&&rec.order))}
       ${d.delivery==="vendor"?`<label class="toggle"><input type="checkbox" id="sale-tax" data-ef="sale|tax" ${d.tax?"checked":""} ${dis}> Add sales tax on the invoice</label>`:""}
-      <label class="f">Note printed on the estimate <span class="note">optional</span><textarea id="sale-memo" data-sale="memo" rows="2" ${dis}>${esc(d.memo)}</textarea></label>
+      <label class="f">Notes <span class="note">printed near the bottom of the estimate PDF</span><textarea id="sale-memo" data-sale="memo" rows="3" ${dis}>${esc(d.memo)}</textarea></label>
       ${rec&&rec.order?`<div class="callout info">Order: <b>${esc(rec.order.status)}</b>. <a href="#orders">Open Orders</a></div>`:""}
       ${estLeadHtml("sale",rec,d,e,locked)}
       ${estActionsHtml("sale",rec,e,locked)}${e?estDocsHtml("sale",rec,e):""}
@@ -3295,7 +3295,8 @@ const estChip=e=>e?`<span class="jstat ${EST_CLS[e.status]||"info"}">Estimate ${
 /* lead time: always printed on the estimate ("To be confirmed" until filled); the ETA is added once known and saves at once, even on an accepted or invoiced estimate */
 const LEAD_TBC="To be confirmed";
 function estLeadHtml(pre,rec,d,e,locked){const id=rec&&rec.id;
-  return `<div class="grid g2" style="margin-top:8px"><label class="f">Lead time <span class="note">printed on the estimate; "${LEAD_TBC}" when blank</span><input data-ef="${pre}|leadTime" value="${esc(d.leadTime||"")}" placeholder="e.g. 3-4 weeks after order" ${locked?"disabled":""}></label>
+  return `${pre==="job"?`<label class="f" style="margin-top:8px">Notes <span class="note">printed near the bottom of the estimate PDF</span><textarea data-ef="job|note" rows="3" ${locked?"disabled":""}>${esc(d.note||"")}</textarea></label>`:""}
+  <div class="grid g2" style="margin-top:8px"><label class="f">Lead time <span class="note">printed on the estimate; "${LEAD_TBC}" when blank</span><input data-ef="${pre}|leadTime" value="${esc(d.leadTime||"")}" placeholder="e.g. 3-4 weeks after order" ${locked?"disabled":""}></label>
     ${e?`<label class="f">ETA <span class="note">once known; saves right away (techs can set it too)</span><input type="date" data-esteta-pre="${pre}" data-esteta-id="${esc(id)}" value="${esc(e.eta||"")}" style="width:auto"></label>`:`<div class="note" style="align-self:end">Save the estimate, then add the ETA once you know it.</div>`}</div>`}
 async function estEtaSave(pre,id,eta){const rec=estRec(pre,id);if(!rec||!rec.est)throw new Error("estimate not found");const est={...rec.est,eta,etaAt:Date.now(),etaBy:userBy()};
   if(pre==="job"){const o=S.orders.get(String(id));await put("orders",o.id,{...o,est})}else await saveReq(rec,{est})}
@@ -3450,7 +3451,8 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
     tot.forEach(([k,v],i)=>{if(i===tot.length-1)doc.setFont("helvetica","bold");doc.text(k,W-M-90,y,{align:"right"});doc.text(money(v),W-M,y,{align:"right"});y+=14});doc.setFont("helvetica","normal");
     doc.setFontSize(8.5);doc.text(info.tax?"Sales tax, if any, is added on the invoice.":"Prices do not include sales tax.",M,y);y+=14;doc.setFontSize(9.5)}
   if(info.lead){y+=6;doc.setFont("helvetica","bold");doc.text(info.lead,M,y);doc.setFont("helvetica","normal");y+=16}
-  if(info.note){y+=6;doc.setFont("helvetica","bold");doc.text("Note",M,y);doc.setFont("helvetica","normal");doc.text(doc.splitTextToSize(info.note,W-2*M),M,y+13)}
+  if(String(info.note||"").trim()){const nl=doc.splitTextToSize(String(info.note).trim(),W-2*M);y+=8;if(y+13+nl.length*12>H-50){doc.addPage();y=56}
+    doc.setFont("helvetica","bold");doc.text("Notes",M,y);doc.setFont("helvetica","normal");doc.text(nl,M,y+13);y+=13+nl.length*12}
   if(info.prices){doc.setFontSize(8.5);doc.setTextColor(110);doc.text(`${CO.name} · ${CO.street}, ${CO.city} · ${CO.phone}`,W/2,H-30,{align:"center"});doc.setTextColor(0)}
   return doc.output("blob")}
 /* a saved file (PO etc.) opens in its own browser tab: fetched from SharePoint and shown as the PDF/picture itself */
