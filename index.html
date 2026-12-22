@@ -259,6 +259,9 @@ tr.rowhi>td{background:var(--rowhi)}tr.rowhi>td:first-child{box-shadow:inset 3px
 #ob-banner{position:fixed;left:8px;right:8px;bottom:8px;z-index:50;background:#fff7e0;border:1px solid #e0b84a;border-radius:10px;padding:10px 12px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.15)}
 #ob-banner .btn{margin-left:6px}
 .vm-text{font-style:italic;white-space:pre-wrap;line-height:1.4}
+.estlines .dragh{padding:0 2px;width:26px;text-align:center}.estlines .grip{cursor:grab;touch-action:none;user-select:none;color:var(--muted);font-weight:700;letter-spacing:-2px;padding:6px 4px;border-radius:4px;display:inline-block}
+.estlines .grip:hover,.estlines .grip:focus{color:var(--ink,inherit);background:var(--info-bg)}.estlines tr.dragging{opacity:.45}.estlines tr.dragging .grip{cursor:grabbing}
+.estlines tr.dropbefore td{box-shadow:inset 0 3px 0 var(--info)}.estlines tr.dropafter td{box-shadow:inset 0 -3px 0 var(--info)}
 </style>
 
 <style>
@@ -1513,7 +1516,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.64";
+const APP_VERSION="1.65";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3255,15 +3258,32 @@ function jobEstDraft(o){if(jobEst&&jobEst.id===o.id&&(jobEst.dirty||o.est||jobEs
 const estDraft=pre=>pre==="sale"?saleDraft:jobEst;
 
 function estLinesHtml(d,pre,locked){const items=qbCfg().items||[];const dis=locked?"disabled":"";const it=estItemsTotal(d.lines),sh=estShipAmt(d.ship);
-  return `<div class="tablewrap"><table class="list"><thead><tr><th style="min-width:260px">QuickBooks item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-  ${d.lines.map((l,i)=>`<tr><td><input id="${pre}l-${i}-name" data-el="${pre}|${i}|name" list="dl-qbitems" value="${esc(l.name)}" placeholder="Type to search items" style="width:100%" ${dis}>${l.name&&!l.itemId?'<div class="note" style="color:var(--fail)">Pick an item from the list</div>':""}${l.poText&&!locked?`<div class="note">PO says: ${esc(l.poText)}${l.itemId&&l.how?` · ${l.how==="remembered"?"matched like last time":"matched by the app: check it"}`:""}${l.poPrice&&l.itemId&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)!==l.poPrice?` · PO price ${money(l.poPrice)} (QuickBooks ${money(num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price))})`:""}</div>${!l.itemId&&(l.sugg||[]).length?`<div class="row" style="gap:4px">${l.sugg.map(id=>{const it=(qbCfg().items||[]).find(x=>String(x.id)===id);return it?`<button class="btn small" data-act="est-pick" data-pre="${pre}" data-i="${i}" data-id="${esc(id)}">${esc(it.name)}</button>`:""}).join("")}</div>`:""}`:""}</td>
+  return `<div class="tablewrap"><table class="list estlines" data-estlines="${pre}"><thead><tr><th style="width:26px"></th><th style="min-width:260px">QuickBooks item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+  ${d.lines.map((l,i)=>`<tr data-elrow="${i}"><td class="dragh">${locked||d.lines.length<2?"":`<span class="grip" data-elgrip="${pre}|${i}" tabindex="0" role="button" title="Drag to move this line (or use the arrow keys)" aria-label="Move line ${i+1}">⋮⋮</span>`}</td><td><input id="${pre}l-${i}-name" data-el="${pre}|${i}|name" list="dl-qbitems" value="${esc(l.name)}" placeholder="Type to search items" style="width:100%" ${dis}>${l.name&&!l.itemId?'<div class="note" style="color:var(--fail)">Pick an item from the list</div>':""}${l.poText&&!locked?`<div class="note">PO says: ${esc(l.poText)}${l.itemId&&l.how?` · ${l.how==="remembered"?"matched like last time":"matched by the app: check it"}`:""}${l.poPrice&&l.itemId&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)&&num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price)!==l.poPrice?` · PO price ${money(l.poPrice)} (QuickBooks ${money(num(((qbCfg().items||[]).find(x=>String(x.id)===String(l.itemId))||{}).price))})`:""}</div>${!l.itemId&&(l.sugg||[]).length?`<div class="row" style="gap:4px">${l.sugg.map(id=>{const it=(qbCfg().items||[]).find(x=>String(x.id)===id);return it?`<button class="btn small" data-act="est-pick" data-pre="${pre}" data-i="${i}" data-id="${esc(id)}">${esc(it.name)}</button>`:""}).join("")}</div>`:""}`:""}</td>
     <td><input id="${pre}l-${i}-desc" data-el="${pre}|${i}|desc" value="${esc(l.desc)}" ${dis}></td><td><input id="${pre}l-${i}-qty" data-el="${pre}|${i}|qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal" ${dis}></td>
     <td><input id="${pre}l-${i}-price" data-el="${pre}|${i}|price" value="${esc(l.price)}" class="num" style="width:100px" inputmode="decimal" ${dis}></td><td class="num" id="${pre}l-${i}-amt">${money((num(l.qty)||0)*(num(l.price)||0))}</td><td>${locked?"":`<button class="btn small" data-act="est-rm" data-pre="${pre}" data-i="${i}" aria-label="Remove line">✕</button>`}</td></tr>`).join("")}
-  </tbody><tfoot><tr><td colspan="4" class="num">Items</td><td class="num" id="${pre}-items">${money(it)}</td><td></td></tr>
-    <tr><td colspan="4" class="num">${esc(shipItemName())}</td><td class="num" id="${pre}-ship">${money(sh)}</td><td></td></tr>
-    <tr><td colspan="4" class="num"><b>Total</b> <span class="note">(no sales tax${d.tax?" yet: QuickBooks adds it on the invoice":""})</span></td><td class="num"><b id="${pre}-total">${money(it+sh)}</b></td><td></td></tr></tfoot></table></div>
+  </tbody><tfoot><tr><td colspan="5" class="num">Items</td><td class="num" id="${pre}-items">${money(it)}</td><td></td></tr>
+    <tr><td colspan="5" class="num">${esc(shipItemName())}</td><td class="num" id="${pre}-ship">${money(sh)}</td><td></td></tr>
+    <tr><td colspan="5" class="num"><b>Total</b> <span class="note">(no sales tax${d.tax?" yet: QuickBooks adds it on the invoice":""})</span></td><td class="num"><b id="${pre}-total">${money(it+sh)}</b></td><td></td></tr></tfoot></table></div>
   <datalist id="dl-qbitems">${items.map(x=>`<option value="${esc(x.name)}">`).join("")}</datalist>
   ${locked?"":`<div class="row"><button class="btn small" data-act="est-add" data-pre="${pre}">Add a line</button>${pre==="job"?`<button class="btn small" data-act="est-refill" data-pre="job" title="Replace the lines with the job's Work needed and parts, at QuickBooks prices">Refill from Work needed</button>`:""}</div>`}`}
+/* reorder estimate lines: drag the ⋮⋮ grip (mouse or touch), or focus it and press arrow up/down */
+function estMoveLine(pre,from,to){const d=estDraft(pre);if(!d||from===to||to<0||to>=d.lines.length)return;
+  const filled=ls=>ls.filter(l=>l.name||l.itemId);const before=filled(d.lines);
+  const [l]=d.lines.splice(from,1);d.lines.splice(to,0,l);d.dirty=true;
+  if(Array.isArray(d.schedule)&&d.schedule.length){const after=filled(d.lines);d.schedule.forEach(r=>{const q=r.qtys||[];r.qtys=after.map(x=>q[before.indexOf(x)])})}
+  render();setTimeout(()=>{const g=document.querySelector(`[data-elgrip="${pre}|${to}"]`);if(g)g.focus({preventScroll:true})},0)}
+(()=>{let drag=null;
+  const rowAt=(tb,y)=>{const rows=[...tb.querySelectorAll("tr[data-elrow]")];for(const r of rows){const b=r.getBoundingClientRect();if(y<b.top+b.height/2)return +r.dataset.elrow}return rows.length};
+  const mark=(tb,at)=>{tb.querySelectorAll("tr[data-elrow]").forEach(r=>{const i=+r.dataset.elrow;r.classList.toggle("dropbefore",i===at&&at!==drag.from&&at!==drag.from+1);r.classList.toggle("dropafter",at===tb.querySelectorAll("tr[data-elrow]").length&&i===at-1&&at!==drag.from+1)})};
+  document.addEventListener("pointerdown",e=>{const g=e.target.closest&&e.target.closest("[data-elgrip]");if(!g)return;e.preventDefault();const [pre,i]=g.dataset.elgrip.split("|");const tr=g.closest("tr");
+    drag={pre,from:+i,tb:tr.parentElement,tr,at:+i};tr.classList.add("dragging");try{g.setPointerCapture(e.pointerId)}catch(_){}});
+  document.addEventListener("pointermove",e=>{if(!drag)return;e.preventDefault();drag.at=rowAt(drag.tb,e.clientY);mark(drag.tb,drag.at)});
+  const end=e=>{if(!drag)return;const d=drag;drag=null;d.tr.classList.remove("dragging");d.tb.querySelectorAll(".dropbefore,.dropafter").forEach(r=>r.classList.remove("dropbefore","dropafter"));
+    if(e.type==="pointerup"){let to=d.at>d.from?d.at-1:d.at;estMoveLine(d.pre,d.from,to)}};
+  document.addEventListener("pointerup",end);document.addEventListener("pointercancel",end);
+  document.addEventListener("keydown",e=>{const g=e.target.closest&&e.target.closest("[data-elgrip]");if(!g||!/^Arrow(Up|Down)$/.test(e.key))return;e.preventDefault();const [pre,i]=g.dataset.elgrip.split("|");estMoveLine(pre,+i,+i+(e.key==="ArrowUp"?-1:1))});
+})();
 /* who pays the carrier: our account (default), the receiver's account (collect) or a third party. Stored on ship: bill, acctCarrier, acctNo, acctParty */
 const SHIP_BILL={ours:"Bill our account",receiver:"Bill receiver",third:"Bill third party"};
 const shipBillOf=sh=>(sh&&SHIP_BILL[sh.bill]&&sh.bill)||"ours";
