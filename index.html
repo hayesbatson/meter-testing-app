@@ -1520,7 +1520,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.67";
+const APP_VERSION="1.68";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3208,7 +3208,7 @@ async function inqAction(act,a){
 function viewSale(id){
   if(id!=="new"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r)return REQ.state==="ready"?notFound("estimate"):viewDesk();
     if(!saleDraft||saleDraft.id!==r.id){const e=r.est;saleDraft={id:r.id,customer:r.customer,contact:r.contact,email:r.email,phone:r.phone,lines:clone((e&&e.lines)||r.lines||[]),memo:(e&&e.note)||r.memo||"",po:r.po||"",pending:[],
-      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),shipOn:(e&&e.shipOn)||"",leadTime:(e&&e.leadTime)||"",poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
+      ship:clone((e&&e.ship)||r.ship||{}),tax:!!(e&&e.tax),shipTo:(e&&e.shipTo)||"",delivery:(e&&e.delivery)||"ship",schedule:clone((e&&e.schedule)||[]).map(x=>({date:x.date,qtys:[...(x.qtys||[])]})),shipOn:(e&&e.shipOn)||"",leadTime:(e&&e.leadTime)||"",expires:(e&&e.expires)||"",poRead:r.poRead||null};if(!saleDraft.lines.length)saleDraft.lines.push(blankLine())}}
   const d=saleDraft;if(!d)return viewDesk();d.ship=d.ship||{};d.delivery=d.delivery||"ship";
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const e=rec&&rec.est;const q=rec&&rec.qbo;
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
@@ -3298,7 +3298,7 @@ async function estNextNum(){const path="estimate-number.json";let seed=0;
 let jobEst=null;
 function jobEstFromWork(o){const {lines}=qbLines(o,metersOf(o.id));return lines.map(l=>{const it=qbItem(l.itemId);return {itemId:String(l.itemId),name:it?it.name:"",desc:l.desc,qty:l.qty,price:it&&it.price!=null?String(it.price):""}})}
 function jobEstDraft(o){if(jobEst&&jobEst.id===o.id&&(jobEst.dirty||o.est||jobEst.manual))return jobEst;const e=o.est;
-  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstFromWork(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||"",leadTime:(e&&e.leadTime)||""};
+  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstFromWork(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||"",leadTime:(e&&e.leadTime)||"",expires:(e&&e.expires)||""};
   if(!jobEst.lines.length)jobEst.lines.push(blankLine());return jobEst}
 const estDraft=pre=>pre==="sale"?saleDraft:jobEst;
 
@@ -3361,6 +3361,7 @@ const estChip=e=>e?`<span class="jstat ${EST_CLS[e.status]||"info"}">Estimate ${
 const LEAD_TBC="To be confirmed";
 function estLeadHtml(pre,rec,d,e,locked){const id=rec&&rec.id;
   return `${pre==="job"?`<label class="f" style="margin-top:8px">Notes <span class="note">printed near the bottom of the estimate PDF</span><textarea data-ef="job|note" rows="3" ${locked?"disabled":""}>${esc(d.note||"")}</textarea></label>`:""}
+  <div class="grid g2" style="margin-top:8px"><label class="f">Quote expires on <span class="note">printed on the estimate; ${EST_EXPIRE_DAYS} days from the estimate date unless you change it</span><input type="date" data-ef="${pre}|expires" value="${esc(d.expires||estExpiresDefault(e))}" style="width:auto" ${locked?"disabled":""}></label>${e&&!locked&&estExpired(e)?`<div class="callout warn" style="align-self:end">This quote expired ${fmtDay(new Date(estExpiresOf(e)+"T12:00").getTime())}. Set a new date and save to extend it.</div>`:"<div></div>"}</div>
   <div class="grid g2" style="margin-top:8px"><label class="f">Lead time <span class="note">printed on the estimate; "${LEAD_TBC}" when blank</span><input data-ef="${pre}|leadTime" value="${esc(d.leadTime||"")}" placeholder="e.g. 3-4 weeks after order" ${locked?"disabled":""}></label>
     ${e?`<label class="f">ETA <span class="note">once known; saves right away (techs can set it too)</span><input type="date" data-esteta-pre="${pre}" data-esteta-id="${esc(id)}" value="${esc(e.eta||"")}" style="width:auto"></label>`:`<div class="note" style="align-self:end">Save the estimate, then add the ETA once you know it.</div>`}</div>`}
 async function estEtaSave(pre,id,eta){const rec=estRec(pre,id);if(!rec||!rec.est)throw new Error("estimate not found");const est={...rec.est,eta,etaAt:Date.now(),etaBy:userBy()};
@@ -3442,11 +3443,11 @@ async function estSave(pre,a){const d=estDraft(pre);if(!d)return;const lines=d.l
   try{
     if(pre==="job"){const o=S.orders.get(d.id);const prev=o.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:d.note||"",leadTime:String(d.leadTime||"").trim(),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by,workSig:qbSig(qbLines(o,metersOf(o.id)).lines)};
+      const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:d.note||"",leadTime:String(d.leadTime||"").trim(),expires:estExpiresVal(d.expires,prev),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by,workSig:qbSig(qbLines(o,metersOf(o.id)).lines)};
       const n={...S.orders.get(o.id),est};if(!String(n.estimate||"").trim())n.estimate=no;await put("orders",o.id,n);jobEst=null;toast(`Estimate ${no} ${prev?"saved":"created"}`)}
     else{const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));const prev=rec&&rec.est;if(estLocked(prev)){toast("This estimate is invoiced, so it can't be changed.");return}
       const no=(prev&&prev.num)||await estNextNum();const now=Date.now();
-      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),leadTime:String(d.leadTime||"").trim(),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
+      const sched=schedClean(d);const est={...(prev||{}),num:no,status:(prev&&prev.status)||"Pending",lines:clean,ship,tax:!!d.tax,note:String(d.memo||""),shipTo:String(d.shipTo||"").trim(),delivery:d.delivery||"ship",schedule:sched.length?sched:undefined,shipOn:sched.length?"":String(d.shipOn||""),leadTime:String(d.leadTime||"").trim(),expires:estExpiresVal(d.expires,prev),createdAt:(prev&&prev.createdAt)||now,by:(prev&&prev.by)||by,updatedAt:now,updatedBy:by};
       const common={lines:clean,memo:String(d.memo||""),po:String(d.po||"").trim(),est};let saved;
       if(rec)saved=await saveReq(rec,common);
       else{const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:d.customer,contact:d.contact,email:d.email,phone:d.phone,files:[],sourceEmail:d.source||null,...(d.poRead?{poRead:d.poRead}:{}),...(d.inqFollow?{follow:d.inqFollow}:{}),...common};stamp(nr);const id=await Store.create("requests",nr);saved={...nr,id:String(id)};REQ.list.push(saved);d.id=String(id);
@@ -3499,7 +3500,14 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
   const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
-    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),terms:slip?"":pre==="sale"?"product":"service",prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),terms:slip?"":pre==="sale"?"product":"service",expires:slip?"":fmtDay(new Date(estExpiresOf(e)+"T12:00").getTime()),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+/* Quote expiry: est.expires (YYYY-MM-DD). Default = estimate date + 30 days; the tech can type another date. Older estimates without it count from createdAt. */
+const EST_EXPIRE_DAYS=30;
+const ymd=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const estExpiresDefault=e=>ymd(((e&&e.createdAt)||Date.now())+EST_EXPIRE_DAYS*864e5);
+const estExpiresOf=e=>(e&&e.expires)||estExpiresDefault(e);
+const estExpiresVal=(v,prev)=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||""))?v:estExpiresDefault(prev);
+const estExpired=e=>!!e&&e.status==="Pending"&&estExpiresOf(e)<today();
 /* Fixed terms printed on customer estimate PDFs (not shown in the app). Product estimates get all of it; testing/field (job) estimates only the credit card line. */
 const EST_PRICE_NOTE="Pricing is subject to change based on manufacturer price increases prior to order acceptance.";
 const EST_TERMS=[["Standard Stocked Meters:","Orders may be canceled prior to shipment, subject to approval by Mid America Meter."],
@@ -3524,7 +3532,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   doc.setFont("helvetica","bold");doc.setFontSize(15);doc.text(info.drop?info.customer:CO.name,M,y);doc.setFontSize(20);doc.text(info.title,W-M,y,{align:"right"});
   doc.setFont("helvetica","normal");doc.setFontSize(9.5);y+=15;
   if(!info.drop)doc.text([CO.street,CO.city,CO.phone],M,y);
-  doc.text([`${info.title} #: ${info.num||""}`,`Date: ${info.date}`,...(info.po?[`PO #: ${info.po}`]:[])],W-M,y,{align:"right"});
+  doc.text([`${info.title} #: ${info.num||""}`,`Date: ${info.date}`,...(info.expires?[`Expires: ${info.expires}`]:[]),...(info.po?[`PO #: ${info.po}`]:[])],W-M,y,{align:"right"});
   y+=50;const colW=(W-2*M-20)/2;
   const block=(x,title,lines)=>{doc.setFont("helvetica","bold");doc.text(title,x,y);doc.setFont("helvetica","normal");const t=doc.splitTextToSize(lines.filter(Boolean).join("\n"),colW);doc.text(t,x,y+13);return t.length};
   const n1=info.drop?0:block(M,"Bill to",[info.customer,info.bill.replace(/\n/g,"\n"),info.contact?"Attn: "+info.contact:""]);
