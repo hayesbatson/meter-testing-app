@@ -1520,7 +1520,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.66";
+const APP_VERSION="1.67";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3499,7 +3499,26 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
   const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
-    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),terms:slip?"":pre==="sale"?"product":"service",prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+/* Fixed terms printed on customer estimate PDFs (not shown in the app). Product estimates get all of it; testing/field (job) estimates only the credit card line. */
+const EST_PRICE_NOTE="Pricing is subject to change based on manufacturer price increases prior to order acceptance.";
+const EST_TERMS=[["Standard Stocked Meters:","Orders may be canceled prior to shipment, subject to approval by Mid America Meter."],
+  ["Special-Order or Configured Meters:","Orders are noncancelable and nonrefundable once placed with the manufacturer."],
+  ["Shipped Orders:","Returns require prior authorization and may be subject to return freight charges and restocking fees."],
+  ["General:","All cancellations and returns are subject to review and approval by Mid America Meter."]];
+const EST_CC_TERM=["Credit Card Payments:","A 3% credit card processing recovery fee applies to all credit card transactions, where permitted by applicable law. This fee does not apply to payments made by check or ACH."];
+function estTermsPdf(doc,kind,y,W,H,M){if(!kind)return y;const fs=8.5,lh=11;
+  const items=kind==="product"?[...EST_TERMS,EST_CC_TERM]:[EST_CC_TERM];const head=kind==="product"?"Order Cancellation, Return & Payment Terms":"Payment Terms";
+  const bw=W-2*M-12;doc.setFontSize(fs);
+  const lay=items.map(([b,t])=>{doc.setFont("helvetica","bold");const lw=doc.getTextWidth(b+" ");doc.setFont("helvetica","normal");
+    const words=t.split(" ");const lines=[];let cur="",first=true;for(const w of words){const test=cur?cur+" "+w:w;const max=first?bw-lw:bw;if(doc.getTextWidth(test)>max&&cur){lines.push(cur);cur=w;first=false}else cur=test}lines.push(cur);return {b,lw,lines}});
+  const need=(kind==="product"?lh*2:0)+lh+8+lay.reduce((a,x)=>a+x.lines.length*lh+2,0);
+  y+=10;if(y+need>H-50){doc.addPage();y=56}
+  if(kind==="product"){doc.setFont("helvetica","italic");doc.text(doc.splitTextToSize(EST_PRICE_NOTE,W-2*M),M,y);y+=lh*2}
+  doc.setFont("helvetica","bold");doc.setFontSize(fs+1);doc.text(head,M,y);y+=lh+3;doc.setFontSize(fs);
+  lay.forEach(x=>{doc.setFont("helvetica","normal");doc.text("\u2022",M+2,y);doc.setFont("helvetica","bold");doc.text(x.b,M+12,y);doc.setFont("helvetica","normal");
+    x.lines.forEach((l,i)=>{doc.text(l,i?M+12:M+12+x.lw,y);y+=lh});y+=2});
+  doc.setFontSize(9.5);doc.setFont("helvetica","normal");return y}
 function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check your connection and reload.");return null}
   const doc=new window.jspdf.jsPDF({unit:"pt",format:"letter"});const W=612,H=792,M=48;let y=56;
   doc.setFont("helvetica","bold");doc.setFontSize(15);doc.text(info.drop?info.customer:CO.name,M,y);doc.setFontSize(20);doc.text(info.title,W-M,y,{align:"right"});
@@ -3527,6 +3546,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   if(info.lead){y+=6;doc.setFont("helvetica","bold");doc.text(info.lead,M,y);doc.setFont("helvetica","normal");y+=16}
   if(String(info.note||"").trim()){const nl=doc.splitTextToSize(String(info.note).trim(),W-2*M);y+=8;if(y+13+nl.length*12>H-50){doc.addPage();y=56}
     doc.setFont("helvetica","bold");doc.text("Notes",M,y);doc.setFont("helvetica","normal");doc.text(nl,M,y+13);y+=13+nl.length*12}
+  if(info.terms)y=estTermsPdf(doc,info.terms,y,W,H,M);
   if(info.prices){doc.setFontSize(8.5);doc.setTextColor(110);doc.text(`${CO.name} · ${CO.street}, ${CO.city} · ${CO.phone}`,W/2,H-30,{align:"center"});doc.setTextColor(0)}
   return doc.output("blob")}
 /* a saved file (PO etc.) opens in its own browser tab: fetched from SharePoint and shown as the PDF/picture itself */
