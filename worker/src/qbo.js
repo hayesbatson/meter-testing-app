@@ -475,10 +475,32 @@ async function createCustomer(env, g, user, b) {
   if (b.customerType) { // e.g. "Distributors"
     try { const t = await qb(env, g, "/query?query=" + encodeURIComponent(`select Id, Name from CustomerType where Name = '${qstr(cut(b.customerType, 100))}'`)); const ct = ((t.QueryResponse || {}).CustomerType || [])[0]; if (ct) c.CustomerTypeRef = { value: ct.Id }; } catch (e) {}
   }
-  const j = await qb(env, g, "/customer", { method: "POST", json: c });
-  console.log(JSON.stringify({ qbo: "customer-created", id: j.Customer.Id, by: user.email }));
+  const copied = [];
+  if (b.copyFromId) { // a new branch: copy the parent company's billing setup
+    try {
+      const p = (await qb(env, g, `/customer/${encodeURIComponent(String(b.copyFromId).replace(/\D/g, ""))}`)).Customer;
+      if (p) {
+        if (p.SalesTermRef && !c.SalesTermRef) { c.SalesTermRef = p.SalesTermRef; copied.push("terms"); }
+        if (p.CustomerTypeRef && !c.CustomerTypeRef) { c.CustomerTypeRef = p.CustomerTypeRef; copied.push("customer type"); }
+        if (p.Taxable === false) { c.Taxable = false; if (p.TaxExemptionReasonId) c.TaxExemptionReasonId = p.TaxExemptionReasonId; copied.push("tax exempt"); }
+        if (p.ResaleNum && !c.ResaleNum) { c.ResaleNum = p.ResaleNum; copied.push("resale #"); }
+        if (p.PaymentMethodRef) c.PaymentMethodRef = p.PaymentMethodRef;
+        if (p.PreferredDeliveryMethod) c.PreferredDeliveryMethod = p.PreferredDeliveryMethod;
+        if (!b.company && p.CompanyName) c.CompanyName = p.CompanyName;
+      }
+    } catch (e) { termNote = "Couldn't read the parent company, so its terms and tax setup weren't copied: check them in QuickBooks."; }
+  }
+  let j;
+  try { j = await qb(env, g, "/customer", { method: "POST", json: c }); }
+  catch (e) { // QuickBooks can refuse a copied tax setting; add the branch without it rather than not at all
+    if (!copied.length || !("Taxable" in c)) throw e;
+    delete c.Taxable; delete c.TaxExemptionReasonId; copied.splice(copied.indexOf("tax exempt"), 1);
+    j = await qb(env, g, "/customer", { method: "POST", json: c });
+    termNote = (termNote ? termNote + " " : "") + "QuickBooks wouldn't take the copied tax exemption: set the branch tax exempt in QuickBooks.";
+  }
+  console.log(JSON.stringify({ qbo: "customer-created", id: j.Customer.Id, by: user.email, branchOf: b.copyFromId || undefined }));
   const att = await attachDocs(env, g, j.Customer.Id, b);
-  return [{ ok: true, customer: mapCustomer(j.Customer), termNote, ...att }, 200];
+  return [{ ok: true, customer: mapCustomer(j.Customer), termNote, copied, ...att }, 200];
 }
 const isApprover = (env, user) => String(env.CUSTOMER_APPROVERS || APPROVERS_DEFAULT).toLowerCase().split(",").map(x => x.trim()).includes(user.email);
 async function attachToExisting(env, g, user, b) {

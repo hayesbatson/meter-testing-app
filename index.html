@@ -1410,6 +1410,10 @@ document.addEventListener("input",e=>{
   if(t.dataset&&t.dataset.fu&&fuBox){fuBox[t.dataset.fu]=t.type==="checkbox"?t.checked:t.value;return}
   if(t.dataset&&t.dataset.inq&&inqDraft){if(t.type==="radio"){inqDraft.choice=t.value;render();return}inqDraft[t.dataset.inq]=t.value;
     if(t.dataset.inq==="customer"){const was=inqDraft._pf;if(qboFor(t.value)&&was!==t.value){inqDraft._pf=t.value;inqPrefill(true);["contact","email","phone"].forEach(k=>{const el=$("#inq-"+k);if(el)el.value=inqDraft[k]})}const box=$("#inq-info");if(box)box.innerHTML=inqCustomerInfo(t.value)}return}
+  if(t.dataset&&t.dataset.inqb&&inqDraft&&inqDraft.branch){const B=inqDraft.branch,k=t.dataset.inqb;B[k]=t.value;
+    if(k==="name")B.nameEdited=true;else if(["parent","st","num"].includes(k)&&!B.nameEdited){B.name=inqBranchName(B);const el=$("#inqb-name");if(el)el.value=B.name}
+    if(k==="st"&&(!B.state||B.stAuto)){B.state=String(t.value).toUpperCase();B.stAuto=true;const el=$("#inqb-state");if(el)el.value=B.state}if(k==="state")B.stAuto=false;
+    if(k==="parent"){const h=$("#inqb-ph");if(h)h.innerHTML=inqBranchParentHint(B)}return}
   if(t.dataset&&t.dataset.inqm&&inqDraft){const [i,k]=t.dataset.inqm.split("|");inqDraft.meters[+i][k]=t.value;return}
   if(t.dataset&&t.dataset.sale&&saleDraft){saleDraft[t.dataset.sale]=t.value;return}
   if(t.dataset&&t.dataset.el){const [pre,i,k]=t.dataset.el.split("|");const d=estDraft(pre);if(!d||!d.lines[+i])return;const l=d.lines[+i];l[k]=t.value;d.dirty=true;
@@ -1516,7 +1520,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.65";
+const APP_VERSION="1.66";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3054,8 +3058,46 @@ async function leadAction(act,a){const r=REQ.list.find(x=>String(x.id)===String(
 function inqCustomerInfo(name){const n=String(name||"").trim();if(!n)return "";const c=qboFor(n);const m=c?[]:qboMatches(n);
   const reqs=REQ.list.filter(r=>ckey(r.customer)===ckey(n)&&["sent","submitted","estimate","open"].includes(r.status)&&String(r.id)!==String((inqDraft||{}).leadId||""));
   const jobs=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(n)&&jobStatus(o)!=="Complete");
-  return `<div class="callout ${c?"info":"warn"}">${c?`<b>Existing customer</b> (in QuickBooks).`:QBO.state==="ready"?`<b>New customer</b>: not in QuickBooks. They'll set up their account on the same link, and Connor or Hayes approves them.${m.length?` Did you mean ${m.map(x=>`<a href="#" data-act="inq-pick" data-n="${esc(x.name)}">${esc(x.name)}</a>`).join(", ")}?`:""}`:"QuickBooks customer list isn't loaded."}
+  return `<div class="callout ${c?"info":"warn"}">${c?`<b>Existing customer</b> (in QuickBooks).`:QBO.state==="ready"?`<b>New customer</b>: not in QuickBooks. They'll set up their account on the same link, and Connor or Hayes approves them.${m.length?` Did you mean ${m.map(x=>`<a href="#" data-act="inq-pick" data-n="${esc(x.name)}">${esc(x.name)}</a>`).join(", ")}?`:""}
+      <div style="margin-top:6px"><b>A new branch of a customer we already have?</b> ${isAdmin()?(inqDraft&&inqDraft.branch?`Fill in the branch below.`:`<button class="btn small" data-act="inq-branch">Add the branch to QuickBooks</button> <span class="note">no setup form; terms and tax exemption copied from the company</span>`):`Ask Connor or Hayes to add the branch to QuickBooks first.`}</div>`:"QuickBooks customer list isn't loaded."}
     ${reqs.length||jobs.length?`<div style="margin-top:6px"><b>Already open:</b> ${[...reqs.map(r=>`<a href="#req-${r.id}">${reqRef(r)} ${esc(KIND_LABEL[reqKind(r)])} (${esc(REQ_STATUS[r.status]||r.status)})</a>`),...jobs.map(o=>`<a href="#job-${o.id}">${esc(jobName(o))} (${esc(jsLabel(jobStatus(o)))})</a>`)].join(" · ")}</div>`:""}</div>`}
+/* New branch of an existing QuickBooks customer, added straight from the inquiry (Connor/Hayes). Name "Company (ST) branch#", like "Core & Main (WI) 227".
+   The Worker copies terms, customer type and tax exemption from the parent company; no setup form is sent. */
+const inqBranchBase=n=>String(n||"").replace(/\s*\(.*$/,"").trim();
+const inqBranchName=B=>{const base=inqBranchBase(B.parent);if(!base)return B.name||"";return [base,B.st?`(${String(B.st).trim().toUpperCase()})`:"",String(B.num||"").trim()].filter(Boolean).join(" ")};
+function inqBranchStart(){const d=inqDraft;const typed=String(d.customer||"").trim();const m=typed?qboMatches(typed):[];
+  const st=(typed.match(/\(([A-Za-z]{2})\)/)||[])[1]||"",num=(typed.match(/(\d{2,6})\s*\)?\s*$/)||[])[1]||"";
+  const base=typed.replace(/\(.*?\)/g," ").replace(/[#\d\s-]+$/,"").replace(/\s+/g," ").trim().toLowerCase();
+  const same=base?(QBO.list||[]).filter(c=>inqBranchBase(c.name).toLowerCase()===base):[];const m2=same.length?same:base?qboMatches(base):[];
+  const pa=qboFor(typed)?typed:(m2[0]&&m2[0].name)||(m[0]&&m[0].name)||"";
+  d.branch={parent:pa,st:st.toUpperCase(),num,name:"",street1:"",street2:"",city:"",state:st.toUpperCase(),zip:"",contact:d.contact||"",email:d.email||"",phone:d.phone||""};
+  const pc=qboFor(pa);if(pc){const ap=(pc.emails||[]).filter(e=>/^(ap|accounts|invoice|billing|apinv|payable)/i.test(e));if(ap.length)d.branch.email=[d.email,...ap].filter(Boolean).join(", ")}
+  d.branch.name=inqBranchName(d.branch)||typed}
+function inqBranchParentHint(B){const c=qboFor(B.parent);return !B.parent?"":c?`<span class="note">Copies terms, customer type and tax exemption from ${esc(c.name)}.${(c.emails||[]).length?` Its emails: ${esc(c.emails.join(", "))}`:""}</span>`:`<span class="note" style="color:var(--fail)">Pick the company from the QuickBooks list.</span>`}
+function inqBranchHtml(d){const B=d.branch;if(!B||!isAdmin())return "";const f=(k,l,x="")=>`<label class="f">${l}<input id="inqb-${k}" data-inqb="${k}" value="${esc(B[k]||"")}" ${x}></label>`;
+  return `<div class="qbox" style="margin-top:8px"><div class="stack" style="gap:8px"><b>Add a new branch to QuickBooks</b>
+    <div class="grid g3"><label class="f">Company it's a branch of<input id="inqb-parent" data-inqb="parent" data-ac="custs" autocomplete="off" value="${esc(B.parent)}" placeholder="e.g. Core & Main"></label>${f("st","Branch state","maxlength=\"2\" placeholder=\"WI\" style=\"text-transform:uppercase\"")}${f("num","Branch #","placeholder=\"227\"")}</div>
+    <div id="inqb-ph">${inqBranchParentHint(B)}</div>
+    ${f("name","Name in QuickBooks <span class=\"note\">filled in as Company (ST) branch#; change it if needed</span>")}
+    <div class="grid g2">${f("street1","Street")}${f("street2","Street line 2 <span class=\"note\">optional</span>")}</div>
+    <div class="grid g3">${f("city","City")}${f("state","State","maxlength=\"2\"")}${f("zip","ZIP")}</div>
+    <div class="note">Used as both the bill-to and ship-to address.</div>
+    <div class="grid g3">${f("contact","Contact")}${f("email","Invoice emails <span class=\"note\">comma between several</span>")}${f("phone","Phone")}</div>
+    <div class="row"><button class="btn primary small" data-act="inq-branch-add">Add the branch to QuickBooks</button><button class="btn small" data-act="inq-branch-cancel">Cancel</button></div></div></div>`}
+async function inqBranchAdd(btn){const d=inqDraft,B=d&&d.branch;if(!B)return;const pc=qboFor(B.parent);
+  if(!pc){toast("Pick the company it's a branch of from the QuickBooks list.");const f=$("#inqb-parent");if(f)f.focus();return}
+  const name=String(B.name||"").trim();if(!name){toast("Enter the branch's name.");return}
+  if(qboFor(name)){toast(`“${name}” is already in QuickBooks.`);d.customer=qboFor(name).name;d.branch=null;inqPrefill(true);render();return}
+  if(!B.street1.trim()||!B.city.trim()||!B.zip.trim()){toast("Enter the branch's street, city and ZIP.");return}
+  const by=S.myTech||(account&&account.name)||userName();const addr={street1:B.street1.trim(),street2:B.street2.trim(),city:B.city.trim(),state:String(B.state||B.st||"").trim().toUpperCase(),zip:B.zip.trim()};
+  btn.disabled=true;btn.textContent="Adding…";
+  try{const j=await qbCall("/customer",{method:"POST",json:{name,company:inqBranchBase(pc.name)||pc.name,contact:B.contact.trim(),email:B.email.split(/[,;\s]+/).filter(x=>/@/.test(x)).join(", "),phone:B.phone.trim(),bill:addr,ship:addr,copyFromId:pc.id,
+      notes:`Branch of ${pc.name}. Added from the Meter Testing App inquiry on ${fmtDay(Date.now())} by ${by}.`}});
+    const cn=(j.customer&&j.customer.name)||name;if(j.customer&&!qboFor(cn)){QBO.list.push(j.customer);QBO.map.set(cn.trim().toLowerCase(),j.customer)}
+    d.customer=cn;d.branch=null;if(!d.contact&&B.contact)d.contact=B.contact.trim();if(!d.email&&B.email)d.email=B.email.split(/[,;\s]+/).find(x=>/@/.test(x))||"";if(!d.phone&&B.phone)d.phone=B.phone.trim();
+    toast(`${cn} added to QuickBooks${j.copied&&j.copied.length?` (copied from ${pc.name}: ${j.copied.join(", ")})`:""}${j.termNote?". "+j.termNote:""}`);
+    syncQbCustomers(false).then(softRender).catch(()=>{});render()}
+  catch(e){btn.disabled=false;btn.textContent="Add the branch to QuickBooks";toast("Couldn't add the branch: "+e.message)}}
 function viewInq(){
   if(REQ.state!=="ready")return viewDesk();
   if(!inqDraft)inqDraft={customer:"",contact:"",email:"",phone:"",po:"",message:"",choice:"",meters:[]};const d=inqDraft;const isNew=d.customer.trim()&&!qboFor(d.customer);
@@ -3070,7 +3112,7 @@ function viewInq(){
         <label class="f">Contact name<input id="inq-contact" data-inq="contact" value="${esc(d.contact)}"></label>
         <label class="f">Contact email<input id="inq-email" data-inq="email" type="email" value="${esc(d.email)}"></label>
         <label class="f">Phone<input id="inq-phone" data-inq="phone" value="${esc(d.phone)}"></label></div>
-      <div id="inq-info">${inqCustomerInfo(d.customer)}</div></div></div>
+      <div id="inq-info">${inqCustomerInfo(d.customer)}</div>${inqBranchHtml(d)}</div></div>
     <div class="panel"><div class="hd"><h2>2. What do they need?</h2></div><div class="bd stack">
       <div class="grid g3">${ch("service","Send meters in","Testing or repair in the shop. Sends a Service Authorization"+(isNew?" with their account setup":"")+", or make the job and estimate right away.")}${ch("field","Field testing","We test at their site. Creates a field job"+(isNew?" and sends their account setup":"")+".")}${ch("sale","Buying meters or parts",isNew?"Sends their account setup. After approval, make the estimate here.":"Make a product estimate in QuickBooks from here.")}</div>
       ${d.choice==="service"?`<div class="grid g2"><label class="f">PO # <span class="note">if they gave one</span><input id="inq-po" data-inq="po" value="${esc(d.po)}"></label></div>
@@ -3151,6 +3193,9 @@ async function inqJob(a){const d=inqDraft;const customer=d.customer.trim();
 async function inqAction(act,a){
   if(act==="inq-start"){inqStart();return true}
   if(!inqDraft)return false;
+  if(act==="inq-branch"){inqBranchStart();render();setTimeout(()=>{const f=$("#inqb-parent");if(f&&!f.value)f.focus();else{const g=$("#inqb-st");if(g)g.focus()}},0);return true}
+  if(act==="inq-branch-cancel"){inqDraft.branch=null;render();return true}
+  if(act==="inq-branch-add"){await inqBranchAdd(a);return true}
   if(act==="inq-pick"){inqDraft.customer=a.dataset.n;inqPrefill(true);render();return true}
   if(act==="inq-madd"){inqDraft.meters.push({qty:1,size:"",type:"",brand:"",service:"test"});render();return true}
   if(act==="inq-mrm"){inqDraft.meters.splice(+a.dataset.i,1);render();return true}
