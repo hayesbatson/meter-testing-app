@@ -1513,7 +1513,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.61";
+const APP_VERSION="1.62";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3966,8 +3966,11 @@ async function fxtAction(act,a){
     catch(e){FXT.log.unshift({at:Date.now(),svc:svc[1],boxes:n,err:e.message})}
     FXT.busy=false;render();return true}
   return false}
+const LABEL_SCALE=0.96;
 async function shipLabelPdf(labels){if(!window.jspdf)throw new Error("PDF tool didn't load. Reload the page.");const doc=new window.jspdf.jsPDF({unit:"in",format:[4,6]});
-  for(let i=0;i<labels.length;i++){if(i)doc.addPage([4,6]);const im=await shipImg(labels[i]);const r=Math.min(4/im.w,6/im.h);doc.addImage(im.data,"PNG",(4-im.w*r)/2,0,im.w*r,im.h*r,undefined,"FAST")}
+  for(let i=0;i<labels.length;i++){if(i)doc.addPage([4,6]);const im=await shipImg(labels[i]);
+    /* v1.62: 96% and centered, so a thermal printer's edge never clips the label at Actual size (Dec 21: the "T" of "TO" was cut off) */
+    const r=Math.min(4/im.w,6/im.h)*LABEL_SCALE;const w=im.w*r,h=im.h*r;doc.addImage(im.data,"PNG",(4-w)/2,(6-h)/2,w,h,undefined,"FAST")}
   return doc.output("blob")}
 function shipListHtml(t){const list=t.holder.shipments||[];if(!list.length)return "";
   return `<div class="stack" style="gap:4px">${list.map((s,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
