@@ -445,7 +445,7 @@ function route(){
   if(h.startsWith("fieldrep-"))return{v:"fieldrep",id:h.slice(9)};
   if(h.startsWith("bphone-"))return{v:"bphone",id:h.slice(7)};
   if(h.startsWith("batch-")){const [id,tab,n]=h.slice(6).split(".");return{v:"batch",id,tab:tab||"job",n}}
-  if(h==="reports"||h==="shoptime"||h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders")return{v:h};
+  if(h==="reports"||h==="fxtest"||h==="shoptime"||h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders")return{v:h};
   return{v:String(userName()).toLowerCase().startsWith("mid@")?"jobs":"desk"}; // the shop terminal opens on jobs; everyone else on the Sales desk
 }
 function go(h){if(location.hash==="#"+h)render();else location.hash=h}
@@ -490,6 +490,7 @@ function render(){
   else if(r.v==="find")app.innerHTML=viewFind(r.id||"");
   else if(r.v==="reports")app.innerHTML=viewReports();
   else if(r.v==="shoptime")app.innerHTML=viewShopTime();
+  else if(r.v==="fxtest")app.innerHTML=viewFxTest();
   else if(r.v==="inq")app.innerHTML=viewInq();
   else if(r.v==="sale")app.innerHTML=viewSale(r.id);
   else if(r.v==="req")app.innerHTML=viewReq(r.id);
@@ -1231,6 +1232,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("sop-")&&await sopsAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("lead-")){e.preventDefault();if(await leadAction(act,a))return}
+    if(act&&act.startsWith("fxt-")){e.preventDefault();if(await fxtAction(act,a))return}
     if(act==="buy-card"){buyOpenCard=buyOpenCard===String(a.dataset.id)?"":String(a.dataset.id);if(!buyOpenCard&&POD&&POD.buy)POD=null;render();return}
     if(act&&act.startsWith("buy-")){e.preventDefault();if(await buyAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
@@ -1482,6 +1484,7 @@ document.addEventListener("change",async e=>{
     const h=$("#rq-hint");if(h){const c=qboFor(t.value);const ad=reqAddresses(t.value);h.innerHTML=t.value.trim()?`<div class="note">${c?"QuickBooks customer.":QBO.state==="ready"?"<b>New customer</b> (not in QuickBooks). The form will also ask for their billing contact, tax-exempt certificate and, if they want it, a net 30 application. Connor or Hayes approves them before the job is created and they're added to QuickBooks.":"Not in QuickBooks."} ${ad.shipTo?"Their default return address will be filled in on the form.":"No return address on file; they'll type it."}</div>`:""}return}
   if(t.id==="jfilter"){jobFilter=t.value;render();return}
   if(t.id==="jtype"){jobType=t.value;render();return}
+  if(t.dataset&&t.dataset.fxt){const k=t.dataset.fxt;const v=t.type==="checkbox"?t.checked:t.value;if(k.startsWith("to."))FXT.to[k.slice(3)]=v;else FXT[k]=v;return}
   if(t.dataset.ret){const m=S.meters.get(t.dataset.ret);const o=m&&S.orders.get(m.orderId);if(!m)return;const want=t.checked?"return":"scrap";
     const n={...m,disposition:want===((o&&o.disposition)||"return")?"":want};S.meters.set(m.id,n);try{await put("meters",m.id,n)}catch(err){toast("Couldn't save: "+err.message)}render();return}
   if(t.id==="nj-client"){const h=$("#nj-hint");if(h)h.innerHTML=clientHint(t.value);return}
@@ -1510,7 +1513,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.60";
+const APP_VERSION="1.61";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3847,7 +3850,7 @@ function viewOrders(){
     body=(tab==="now"&&!q?pickupPanelHtml():"")+G.map(grp).join("")+future
       +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");const n=l.length+jobsPicked.length;return n?ordGroup("s-Picked up","Picked up",n,(l.length?cards(l):"")+jobsPicked.map(jobOutCard).join(""),"Gone out the door; product orders still need their invoice"):""})():"");
     if(q&&!list.length&&!pl.length&&!jobsOut.length&&!jobsPicked.length)body='<div class="empty">Nothing matches.</div>'}
-  return `<div class="stack"><div class="row spread"><h1>Shipping</h1><div class="row"><input id="osearch" type="search" placeholder="Customer, PO, estimate, item, job or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
+  return `<div class="stack"><div class="row spread"><h1>Shipping</h1><div class="row">${isAdmin()?'<a class="btn small" href="#fxtest" title="FedEx test-system labels for certification (not billed)">FedEx test labels</a>':""}<input id="osearch" type="search" placeholder="Customer, PO, estimate, item, job or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
     <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching everything going out":tab==="now"?"Everything going out: product orders due in the next 2 weeks and meters going back":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
       <button class="btn small" data-act="ord-grp-all" style="margin-left:auto">${ordGrpOpen.size?"Collapse all":"Expand all"}</button></div>
     ${body}</div>`}
@@ -3937,6 +3940,32 @@ async function shipImg(l){const im=new Image();im.src=`data:${l.format==="gif"?"
   /* UPS's GIF is taller than 4x6 (a blank strip below the label): keep the 4x6 part so it prints full size */
   if(c.height>c.width*1.55){const k=document.createElement("canvas");k.width=c.width;k.height=Math.round(c.width*1.5);const kg=k.getContext("2d");kg.fillStyle="#fff";kg.fillRect(0,0,k.width,k.height);kg.drawImage(c,0,0);return {data:k.toDataURL("image/png"),w:k.width,h:k.height}}
   return {data:c.toDataURL("image/png"),w:c.width,h:c.height}}
+/* v1.61: FedEx TEST-system labels for certification samples (Connor/Hayes). Uses the Worker's fedexTest switch; nothing is billed or saved on a job. */
+const FXT_SVC=[["FEDEX_GROUND","FedEx Ground"],["GROUND_HOME_DELIVERY","FedEx Home Delivery (residential)"],["FEDEX_2_DAY","FedEx 2Day"],["FEDEX_EXPRESS_SAVER","FedEx Express Saver"],["STANDARD_OVERNIGHT","FedEx Standard Overnight"],["PRIORITY_OVERNIGHT","FedEx Priority Overnight"]];
+let FXT={to:{company:"Test Customer Co",attn:"Receiving",phone:"3165550100",street1:"200 E 1st St",street2:"",city:"Wichita",state:"KS",zip:"67202",residential:false},service:"FEDEX_GROUND",boxes:1,weight:"12",length:"12",width:"10",height:"8",busy:false,log:[]};
+function viewFxTest(){if(!isAdmin())return '<div class="empty">Only Connor and Hayes can make FedEx test labels.</div>';const t=FXT.to;
+  const f=(k,l)=>`<label class="f">${l}<input data-fxt="to.${k}" value="${esc(t[k]||"")}"></label>`;const g=(k,l)=>`<label class="f">${l}<input data-fxt="${k}" value="${esc(FXT[k])}" inputmode="decimal"></label>`;
+  return `<div class="stack" style="max-width:900px"><div><div class="crumb"><a href="#orders">Shipping</a></div><h1>FedEx test labels</h1>
+    <p class="note">Sample labels from FedEx's <b>test system</b>, for label certification. Not billed, can't be shipped, and not saved on any job. Print each one on the Arkscan at actual size (100%), then scan at 600 DPI.</p></div>
+    <div class="panel"><div class="bd stack"><div class="grid g3">${f("company","Company")}${f("attn","Attention")}${f("phone","Phone")}${f("street1","Street")}${f("street2","Line 2")}${f("city","City")}${f("state","State")}${f("zip","ZIP")}
+      <label class="toggle" style="align-self:end"><input type="checkbox" data-fxt="to.residential" ${t.residential?"checked":""}> Residential</label></div>
+      <div class="grid g3"><label class="f">Service<select data-fxt="service">${FXT_SVC.map(([v,l])=>`<option value="${v}" ${FXT.service===v?"selected":""}>${l}</option>`).join("")}</select></label>${g("boxes","Number of boxes")}${g("weight","Weight per box (lb)")}${g("length","Length (in)")}${g("width","Width (in)")}${g("height","Height (in)")}</div>
+      <div class="row"><button class="btn primary" data-act="fxt-make" ${FXT.busy?"disabled":""}>${FXT.busy?"Asking FedEx…":"Make the test label"}</button><span class="note">Home Delivery needs Residential ticked.</span></div></div></div>
+    ${FXT.log.length?`<div class="panel"><div class="hd"><h2>This session</h2></div><div class="bd stack" style="gap:6px">${FXT.log.map(x=>`<div class="${x.err?"callout warn":""}">${fmtTime?fmtTime(x.at):""} <b>${esc(x.svc)}</b>, ${x.boxes} box${x.boxes>1?"es":""}: ${x.err?esc(x.err):`tracking ${esc(x.tracking)} · <button class="btn small" data-act="fxt-open" data-i="${x.i}">Open the label again</button>`}</div>`).join("")}</div></div>`:""}</div>`}
+const FXT_PDF=[];
+async function fxtAction(act,a){
+  if(act==="fxt-open"){const b=FXT_PDF[+a.dataset.i];if(b)openPdf(b.blob,b.name);return true}
+  if(act==="fxt-make"){if(FXT.busy)return true;const n=Math.max(1,Math.min(5,Math.round(num(FXT.boxes)||1)));const svc=FXT_SVC.find(x=>x[0]===FXT.service)||FXT_SVC[0];
+    if(FXT.service==="GROUND_HOME_DELIVERY"&&!FXT.to.residential){toast("Tick Residential for Home Delivery.");return true}
+    FXT.busy=true;render();const pk={weight:FXT.weight,length:FXT.length,width:FXT.width,height:FXT.height};
+    try{const res=await shipCall("/ship/label",{carrier:"FedEx",service:FXT.service,to:FXT.to,packages:Array.from({length:n},()=>({...pk})),ref:"CERT TEST",date:today(),fedexTest:true});
+      if(!res.test)throw new Error("FedEx answered from the live system, so this label wasn't made as a test. Don't ship it; tell Claude.");
+      const blob=await shipLabelPdf(res.labels||[]);const name=`FedEx TEST ${svc[1]} ${res.tracking}.pdf`;FXT_PDF.push({blob,name});openPdf(blob,name);
+      try{await Store.putFile(`labels/fedex-certification/${name}`,blob)}catch(e){}
+      FXT.log.unshift({at:Date.now(),svc:svc[1],boxes:n,tracking:res.tracking,i:FXT_PDF.length-1})}
+    catch(e){FXT.log.unshift({at:Date.now(),svc:svc[1],boxes:n,err:e.message})}
+    FXT.busy=false;render();return true}
+  return false}
 async function shipLabelPdf(labels){if(!window.jspdf)throw new Error("PDF tool didn't load. Reload the page.");const doc=new window.jspdf.jsPDF({unit:"in",format:[4,6]});
   for(let i=0;i<labels.length;i++){if(i)doc.addPage([4,6]);const im=await shipImg(labels[i]);const r=Math.min(4/im.w,6/im.h);doc.addImage(im.data,"PNG",(4-im.w*r)/2,0,im.w*r,im.h*r,undefined,"FAST")}
   return doc.output("blob")}
