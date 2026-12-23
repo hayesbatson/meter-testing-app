@@ -636,6 +636,12 @@ function benchCandidates(size){const inRun=benchOpenIds();
   return [...S.meters.values()].filter(m=>{const o=S.orders.get(m.orderId);if(!o||o.batch||o.fieldJob||o.resale)return false;
     if(["Complete","Shipped","Ready to ship"].includes(jobStatus(o)))return false;if(m.setting==="Field"||isDual(m)||m.custom||m.pctDirect)return false;
     if(inRun.has(String(m.id)))return false;if(size&&benchSize(m.size)!==benchSize(size))return false;return meterUntested(m)})}
+/* suggested flows for the run (M6FLOW via flowSug) from its meters; fills blank GPM boxes. Returns {sug, mixed} */
+function benchFlows(run){const ms=(run.meters||[]).map(x=>S.meters.get(String(x.id))).filter(Boolean);const sugs=ms.map(m=>({m,f:flowSug(m)})).filter(x=>x.f);
+  if(!sugs.length)return {sug:null,mixed:[]};const key=f=>f.join("/");const by={};sugs.forEach(x=>{const k=key(x.f);(by[k]=by[k]||{f:x.f,types:new Set(),n:0});by[k].types.add(tl(x.m.type));by[k].n++});
+  const groups=Object.values(by).sort((a,b)=>b.n-a.n);return {sug:groups[0].f,mixed:groups.length>1?groups:[]}}
+function benchAutoFlow(run){const {sug}=benchFlows(run);if(!sug)return false;let ch=false;run.tests=run.tests||[];
+  sug.forEach((g,i)=>{const t=run.tests[i]||{};if(String(t.gpm??"").trim()===""){run.tests[i]={...t,gpm:String(g),gpmAuto:true};ch=true}});return ch}
 async function benchSaveRun(run){await updateJson("bench/runs.json",j=>{j.runs=j.runs||{};j.runs[run.id]=run;return j},{runs:{}});BENCH.data.runs[run.id]=run}
 function viewBenchList(){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">${BENCH.state==="error"?"Couldn't load bench runs: "+esc(BENCH.err):"Loading bench runs…"}</div>`}
   const runs=benchRuns();const sizes={},kinds={};benchCandidates("").forEach(m=>{const k=benchSize(m.size)||"(no size)";sizes[k]=(sizes[k]||0)+1;(kinds[k]=kinds[k]||new Set()).add(String(m.size||"").trim())});
@@ -654,6 +660,8 @@ function benchPickHtml(run){const c=benchCandidates(run.size).filter(m=>!(run.me
       <div class="row" style="flex-wrap:wrap;gap:4px 16px;padding-left:26px">${ms.map(m=>`<label class="toggle" style="font-size:14px"><input type="checkbox" data-benchpick="${esc(m.id)}" ${BENCH.pick.has(String(m.id))?"checked":""}><span class="wo">${esc(m.wo||"")}</span> <span class="mono">${esc(m.serial||"no serial")}</span> <span class="note">${esc(m.size||"")} · ${esc(m.mfr||"")} ${esc(tl(m.type)||"")}</span></label>`).join("")}</div></div>`}).join(""):'<div class="note">No other untested '+esc(run.size||"")+' shop meters.</div>'}</div></div>`}
 function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">Loading the run…</div>`}
   const run=BENCH.data.runs[id];if(!run)return `<div class="empty">That bench run isn't here. <a href="#bench">Bench runs</a></div>`;
+  if(run.status!=="done"&&benchAutoFlow(run)){BENCH.dirty.add("run");setTimeout(benchQueue,0)}
+  const fl=benchFlows(run);
   const ms=(run.meters||[]).map(x=>({x,m:S.meters.get(String(x.id))})).filter(r=>r.m).sort((a,b)=>(num(a.x.pos)||999)-(num(b.x.pos)||999));
   const pts=ms.length?points(ms[0].m):STD.map(r=>({label:r.label,lim:null}));const lock=run.status==="done";
   const tin=(i,k,ph)=>`<input class="num mono" style="width:16ch;min-width:140px" data-benchtest="${i}.${k}" value="${esc(((run.tests||[])[i]||{})[k]??"")}" inputmode="decimal" placeholder="${ph||""}" ${lock?"disabled":""}>`;
@@ -670,7 +678,8 @@ function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0
       ${lock?`<button class="btn small" data-act="bench-reopen">Reopen</button>`:`<button class="btn" data-act="bench-pick">Add meters</button><button class="btn primary" data-act="bench-done">Run finished</button>`}</div></div></div>
     <div class="panel"><div class="bd grid g3"><label class="f">Test date<input type="date" data-benchf="date" value="${esc(run.date||"")}" ${lock?"disabled":""}></label><label class="f">Tested by<input data-benchf="tech" list="dl-techs" value="${esc(run.tech||"")}" ${lock?"disabled":""}></label><div class="note" style="align-self:end">${ms.length} meters from ${new Set(ms.map(r=>r.m.orderId)).size} jobs. Results save into each meter automatically.</div></div></div>
     ${BENCH.adding&&!lock?benchPickHtml(run):""}
-    <div class="panel"><div class="hd"><h2>Bench tests <span class="note">same for every meter in the run</span></h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Test</th><th>GPM</th><th>Rig start</th><th>Rig end</th><th>Test volume (gal)</th></tr></thead><tbody>${shared}</tbody></table></div></div>
+    <div class="panel"><div class="hd"><h2>Bench tests <span class="note">same for every meter in the run${fl.sug?" · GPM filled from our suggested flows for this size and type; type over to change":""}</span></h2></div>
+    ${fl.mixed.length?`<div class="callout warn" style="margin:0 16px 10px">These meter types have different suggested flows: ${fl.mixed.map(g=>`${esc([...g.types].join(", "))} ${g.f.join(" / ")} GPM`).join(" · ")}. The run uses the first; consider separate runs.</div>`:""}<div class="tablewrap"><table class="list"><thead><tr><th>Test</th><th>GPM</th><th>Rig start</th><th>Rig end</th><th>Test volume (gal)</th></tr></thead><tbody>${shared}</tbody></table></div></div>
     <div class="panel"><div class="hd"><h2>Meters <span class="muted" style="font-weight:600">(${ms.length})</span></h2></div><div class="tablewrap"><table class="list benchgrid"><thead><tr><th>Pos.</th><th>WO / serial</th><th>Customer</th>${pts.map(pt=>`<th>${esc(pt.label)}<div class="note">meter start / end</div></th><th>%</th>`).join("")}<th>Result</th><th></th></tr></thead>
     <tbody>${ms.map(mrow).join("")||`<tr><td colspan="${5+pts.length*2}"><div class="empty">No meters yet. Choose <b>Add meters</b>.</div></td></tr>`}</tbody></table></div></div>
     <div class="row"><button class="btn small danger" data-act="bench-del">${lock?"Delete this run":"Delete this run"}</button><span class="note">Deleting a run keeps every meter's results.</span></div></div>`}
@@ -695,8 +704,10 @@ async function benchFlush(){const id=route().id;const run=BENCH.data.runs[id];if
   catch(e){todo.forEach(k=>BENCH.dirty.add(k));toast("Couldn't save the run: "+e.message)}
   BENCH.saving=false;benchStatus();if(BENCH.dirty.size)benchQueue()}
 document.addEventListener("input",e=>{const t=e.target;if(!t||!t.dataset)return;const id=route().v==="bench"&&route().id;if(!id)return;const run=BENCH.data.runs[id];if(!run)return;
-  if(t.dataset.benchtest){const [i,k]=t.dataset.benchtest.split(".");run.tests=run.tests||[];run.tests[+i]={...(run.tests[+i]||{}),[k]:t.value.trim()};BENCH.dirty.add("run");benchRefresh(run);benchQueue()}
-  else if(t.dataset.benchread){const [mid,i,k]=t.dataset.benchread.split(".");const m=S.meters.get(mid);if(!m)return;const b=[...(m.before||[])];b[+i]={...(b[+i]||{}),[k]:t.value.trim()};S.meters.set(mid,{...m,before:b});BENCH.dirty.add(mid);benchRefresh(run);benchQueue()}
+  if(t.dataset.benchtest){const [i,k]=t.dataset.benchtest.split(".");run.tests=run.tests||[];const old=(run.tests[+i]||{})[k];run.tests[+i]={...(run.tests[+i]||{}),[k]:t.value.trim(),...(k==="gpm"?{gpmAuto:false}:{})};
+    if(k==="re"){const nx=run.tests[+i+1]||{};if(document.querySelector(`[data-benchtest="${+i+1}.rs"]`)&&(String(nx.rs??"")===""||String(nx.rs)===String(old??""))){run.tests[+i+1]={...nx,rs:t.value.trim()};const el=document.querySelector(`[data-benchtest="${+i+1}.rs"]`);if(el)el.value=t.value.trim()}}BENCH.dirty.add("run");benchRefresh(run);benchQueue()}
+  else if(t.dataset.benchread){const [mid,i,k]=t.dataset.benchread.split(".");const m=S.meters.get(mid);if(!m)return;const b=[...(m.before||[])];const old=(b[+i]||{})[k];b[+i]={...(b[+i]||{}),[k]:t.value.trim()};
+    if(k==="end"){const nel=document.querySelector(`[data-benchread="${CSS.escape(mid)}.${+i+1}.start"]`);const nx=b[+i+1]||{};if(nel&&(String(nx.start??"")===""||String(nx.start)===String(old??""))){b[+i+1]={...nx,start:t.value.trim()};nel.value=t.value.trim()}}S.meters.set(mid,{...m,before:b});BENCH.dirty.add(mid);benchRefresh(run);benchQueue()}
   else if(t.dataset.benchpos){const x=(run.meters||[]).find(z=>String(z.id)===t.dataset.benchpos);if(x){x.pos=t.value.trim();BENCH.dirty.add("run");benchQueue()}}
   else if(t.dataset.benchf){run[t.dataset.benchf]=t.value.trim();BENCH.dirty.add("run");benchQueue()}});
 document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset)return;
@@ -710,7 +721,7 @@ document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.c
   if(act==="bench-pick"){BENCH.adding=true;BENCH.pick.clear();render();return}
   if(act==="bench-pickclose"){BENCH.adding=false;BENCH.pick.clear();render();return}
   if(act==="bench-add"){const ids=[...BENCH.pick];let pos=(run.meters||[]).reduce((x,z)=>Math.max(x,num(z.pos)||0),0);
-    run.meters=[...(run.meters||[]),...ids.map(i=>({id:i,pos:String(++pos)}))];BENCH.pick.clear();BENCH.adding=false;await benchSaveRun(run);
+    run.meters=[...(run.meters||[]),...ids.map(i=>({id:i,pos:String(++pos)}))];BENCH.pick.clear();BENCH.adding=false;benchAutoFlow(run);await benchSaveRun(run);
     for(const i of ids){const m=S.meters.get(i);if(m)await put("meters",i,benchApply(run,m))}toast(`${ids.length} meter${ids.length>1?"s":""} added to run ${run.n}`);render();return}
   if(act==="bench-rm"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Remove?";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
     run.meters=(run.meters||[]).filter(z=>String(z.id)!==a.dataset.id);await benchSaveRun(run);const m=S.meters.get(a.dataset.id);if(m&&m.benchRun===run.id){const {benchRun,benchPos,...rest}=m;await put("meters",m.id,rest)}
@@ -1666,7 +1677,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74.2";
+const APP_VERSION="1.74.3";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
