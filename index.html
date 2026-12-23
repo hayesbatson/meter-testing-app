@@ -75,8 +75,6 @@ table.list th{text-align:left;font-size:12px;text-transform:uppercase;letter-spa
 table.list td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
 table.list tr.click{cursor:pointer}
 table.list tr.click:hover td{background:var(--surface-2)}
-table.list tr.areahd td{background:var(--ink);color:var(--surface);font-family:var(--f-display);font-size:19px;padding:9px 12px}
-table.list tr.areahd .muted,table.list tr.areahd .note{color:inherit;opacity:.8}table.list tr.areahd .note{font-family:var(--f-body);margin-left:8px}
 table.list tr.rungrp td{background:var(--accent-soft);border-top:2px solid var(--accent);white-space:normal}
 .runmeters{display:flex;flex-direction:column;gap:3px;margin-top:5px;font-size:13px}.runmeters a{color:inherit;text-decoration:none}.runmeters a:hover{text-decoration:underline}
 table.list td.num,table.list th.num{text-align:right}
@@ -550,33 +548,28 @@ function viewJobs(){benchFresh();
     const appr=ms.filter(m=>m.status==="approved").length;
     const wos=ms.map(m=>num(m.wo)).filter(n=>n!==null).sort((a,b)=>a-b);
     const nn=(o.notes||[]).length;const last=nn?[...o.notes].sort((a,b)=>b.at-a.at)[0]:null;
-    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><span class="jstat ${o.fieldJob?"warn":"none"}">${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</span></td><td><b>${esc(o.client)}</b> ${rushChip(o)}${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}${run?benchJobMeters(run,o.id):benchRunsOfJob(o.id).map(r=>" "+benchChip(r)).join("")+jobSizesNote(o,area)}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
+    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><span class="jstat ${o.fieldJob?"warn":"none"}">${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</span></td><td><b>${esc(o.client)}</b> ${rushChip(o)}${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}${run?benchJobMeters(run,o.id):(area==="large"?[]:benchRunsOfJob(o.id)).map(r=>" "+benchChip(r)).join("")+jobSizesNote(o,area)}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`};
-  const shipped=o=>["Shipped","Complete"].includes(jobStatus(o));const areaOf=new Map(jobs.map(o=>[o.id,jobAreas(o)]));
-  const inArea=k=>jobs.filter(o=>areaOf.get(o.id).includes(k));const doneRuns=benchDoneRuns().map(run=>({run,rm:benchRunMeters(run)}));
-  const sections=BENCH_AREAS.map(([k,name,what])=>{const list=inArea(k);if((jobBench!=="all"&&jobBench!==k)||(!list.length&&k!=="small"&&k!=="large"))return "";
-    const grouped=new Set();
-    const groups=doneRuns.map(({run,rm})=>{if(sizeArea(run.size)!==k)return "";const ids=new Set(rm.map(x=>String(x.m.orderId)));const js=list.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)));
-      if(!js.length)return "";js.forEach(o=>grouped.add(o.id));const appr=rm.filter(x=>x.m.status==="approved").length;const hid=ids.size-js.length;
-      return `<tr class="rungrp"><td colspan="12"><div class="row spread"><div><b>Bench run ${esc(run.n)}</b> <span class="note">${esc(run.size||"")} inlet · tested ${fmtDate(run.date)}${run.tech?" by "+esc(run.tech):""} · ${rm.length} meter${rm.length===1?"":"s"} from ${ids.size} job${ids.size===1?"":"s"} · ${appr} of ${rm.length} approved${hid?` · ${hid} job${hid===1?"":"s"} shipped or not in this view`:""}</span> <button class="btn small" style="margin-left:8px" data-go="bench-${esc(run.id)}">Open run</button></div></div></td></tr>`+js.map(o=>rowHtml(o,run,k)).join("")}).join("");
-    const rest=list.filter(o=>!grouped.has(o.id));
-    return `<tr class="areahd"><td colspan="12"><b>${esc(name)}</b> <span class="muted">(${list.length})</span> <span class="note">${esc(what)}</span></td></tr>`+groups+(groups&&rest.length?`<tr class="rungrp"><td colspan="12"><b>Not in a finished run</b></td></tr>`:"")+rest.map(o=>rowHtml(o,null,k)).join("")
-      +(list.length?"":`<tr><td colspan="12" class="muted">No ${k} bench jobs in this view.</td></tr>`)});
-  const rows=jobs.length?sections.join(""):"";
+  const shipped=o=>["Shipped","Complete"].includes(jobStatus(o));const inArea=k=>jobs.filter(o=>jobAreas(o).includes(k));
+  const runGroups=benchDoneRuns().map(run=>{const rm=benchRunMeters(run);const ids=new Set(rm.map(x=>String(x.m.orderId)));return {run,rm,ids,js:jobs.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)))}}).filter(g=>g.js.length&&benchSizeOk(g.run.size));
+  const runRows=()=>runGroups.map(({run,rm,ids,js})=>{const appr=rm.filter(x=>x.m.status==="approved").length;const hid=ids.size-js.length;
+    return `<tr class="rungrp"><td colspan="12"><b>Bench run ${esc(run.n)}</b> <span class="note">${esc(run.size||"")} inlet · tested ${fmtDate(run.date)}${run.tech?" by "+esc(run.tech):""} · ${rm.length} meter${rm.length===1?"":"s"} from ${ids.size} job${ids.size===1?"":"s"} · ${appr} of ${rm.length} approved${hid?` · ${hid} job${hid===1?"":"s"} shipped or not in this view`:""}</span> <button class="btn small" style="margin-left:8px" data-go="bench-${esc(run.id)}">Open run</button></td></tr>`+js.map(o=>rowHtml(o,run)).join("")}).join("");
+  const shown=jobBench==="all"?jobs:jobBench==="runs"?[...new Set(runGroups.flatMap(g=>g.js))]:inArea(jobBench);
+  const rows=jobBench==="runs"?runRows():shown.map(o=>rowHtml(o,null,jobBench==="all"?"":jobBench)).join("");
   return `<div class="stack">
     <div class="row spread"><h1>Jobs</h1><div class="row"><a class="btn" href="#bench">Bench runs</a><a class="btn" href="#resale">Resale certificates</a><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
     <div id="newjob" hidden></div>
     ${meterHits}
     ${histHits(q)}
-    <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${jobs.length})</span></h2>
+    <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${shown.length})</span></h2>
       <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values(),...prodJobs].filter(o=>!o.resale&&(jobType==="batch"||!o.batch)&&jobStatus(o)!=="Complete"&&(jobType==="all"||jtype(o)===jobType));const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
         return [["now",`Now (${open.length-lat})`],["later",`Later (${lat})`],["open","All open"],["all","All"]].map(([v,t])=>`<button class="btn small ${jobFilter===v?"primary":""}" data-act="jf" data-v="${v}">${t}</button>`).join("")})()}</div>
       <label class="row" style="gap:8px;font-size:13px">Type<select id="jtype" style="width:auto">${[["all","All types"],["shop","Shop"],["field","Field"],["batch","Batch"],["product","Product orders"]].map(([v,t])=>`<option value="${v}" ${jobType===v?"selected":""}>${t}</option>`).join("")}</select></label>
       <label class="row" style="gap:8px;font-size:13px">Show<select id="jfilter" style="width:auto">${[["now","Now (open, not scheduled past 2 weeks)"],["later","Later (scheduled more than 2 weeks out)"],["open","All open jobs"],["all","All jobs"],...JOB_STATUSES.map(x=>[x,jsLabel(x)+(JS_LABEL_PROD[x]?" / "+JS_LABEL_PROD[x]:"")])].map(([v,t])=>`<option value="${esc(v)}" ${jobFilter===v?"selected":""}>${esc(t)}</option>`).join("")}</select></label></div>
-    <div class="bd row" style="gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)" role="group" aria-label="Bench">${[["all","All areas"],...BENCH_AREAS].map(([k,name])=>{const n=k==="all"?jobs.length:inArea(k).length;return n||["all","small","large"].includes(k)||jobBench===k?`<button class="btn small ${jobBench===k?"primary":""}" data-act="jbench" data-v="${k}" aria-pressed="${jobBench===k}">${esc(name)} (${n})</button>`:""}).join("")}</div>
+    <div class="bd row" style="gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)" role="group" aria-label="View">${[["all","All jobs",jobs.length],...BENCH_AREAS.map(([k,name])=>[k,name,inArea(k).length]),["runs","Finished bench runs",runGroups.length]].map(([k,name,n])=>`<button class="btn small ${jobBench===k?"primary":""}" ${k==="runs"?'style="margin-left:12px"':""} data-act="jbench" data-v="${k}" aria-pressed="${jobBench===k}">${esc(name)} (${n})</button>`).join("")}</div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Type</th>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
-    <tbody>${rows||`<tr><td colspan="12"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
+    <tbody>${rows||`<tr><td colspan="12"><div class="empty">${jobBench==="runs"?"No finished bench runs waiting to ship. A run shows here when the tech clicks <b>Run finished</b>.":jobBench!=="all"&&jobs.length?"No jobs in this view.":q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
   </div>`;
 }
 /* the meters one job had in one run, for its row in that run's group (+ how many of the job's meters weren't in it) */
@@ -649,20 +642,23 @@ async function benchLoad(force){if(BENCH.state==="loading"||(!force&&BENCH.state
 const benchRuns=()=>Object.values(BENCH.data.runs||{}).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 /* runs group meters by inlet size: AWWA test flows follow the inlet, so 5/8" and 5/8"x3/4" go in the same run */
 const benchSize=v=>{let t=String(v||"").trim().split(/\s*[x×X]\s*/)[0].replace(/["”″]|in(ch(es)?)?\.?$/gi,"").trim();return t?t+'"':""};
-/* v1.75 (Connor): the Jobs page is split by bench, going by each meter's inlet size. A job with meters for both benches shows in both. */
-const BENCH_AREAS=[["small","Small bench jobs",'5/8" to 1" meters, and batch jobs'],["large","Large bench jobs",'3" to 12" meters tested in the shop'],["mid",'1-1/2" and 2" jobs',"Bench not decided yet"],["none","No meter size yet","Add the meters or their sizes and the job moves to its bench"],["other","Field jobs and product orders","Not tested on a shop bench"]];
+/* v1.75 (Connor): view buttons on the Jobs page. All jobs is the plain list; the bench views go by each meter's inlet size (a job with
+   meters for both benches is in both); Finished bench runs groups jobs by run for paperwork and shipping. */
+const BENCH_AREAS=[["small","Small bench"],["mid",'1-1/2" and 2"'],["large","Large bench"],["none","No meter size yet"]];
 let jobBench="all";
 function inletNum(v){const t=benchSize(v).replace(/"/g,"").trim();let k=t.match(/^(\d+)[\s-]+(\d+)\/(\d+)$/);if(k)return +k[1]+k[2]/k[3];k=t.match(/^(\d+)\/(\d+)$/);if(k)return k[1]/k[2];return /^\d*\.?\d+$/.test(t)?+t:null}
 const sizeArea=v=>{const n=inletNum(v);return !n?"none":n<=1?"small":n>=3?"large":"mid"};
+/* 3" and up can't be tested in series, so they never go in a bench run */
+const benchSizeOk=v=>sizeArea(v)!=="large";
 const benchMeters=o=>o.pj||o.fieldJob?[]:metersOf(o.id).filter(m=>m.setting!=="Field");
 function jobAreas(o){if(o.pj||o.fieldJob)return ["other"];if(o.batch)return ["small"];const all=metersOf(o.id),ms=benchMeters(o);if(all.length&&!ms.length)return ["other"];
   const a=new Set(ms.map(m=>sizeArea(m.size)));if(a.size>1)a.delete("none");return a.size?[...a]:["none"]}
 /* "2 × 5/8", 1 × 4"" under the client name; in a bench area only that bench's meters, then what is on the other bench */
-function jobSizesNote(o,area){if(o.batch||area==="other")return "";const ms=benchMeters(o);if(!ms.length)return "";
+function jobSizesNote(o,area){if(o.batch||!area)return "";const ms=benchMeters(o);if(!ms.length)return "";
   const list=x=>{const c={};x.forEach(m=>{const k=benchSize(m.size)||"no size";c[k]=(c[k]||0)+1});return Object.entries(c).map(([k,n])=>`${n} × ${esc(k)}`).join(", ")};
   const here=ms.filter(m=>sizeArea(m.size)===area),also=ms.filter(m=>sizeArea(m.size)!==area);
   return `<div class="note">${list(here)}${also.length?`${here.length?" · ":""}<b>also on this job:</b> ${list(also)}`:""}</div>`}
-/* v1.75 (Connor): finished runs on the Jobs page. Each finished run is a group of the jobs that had meters in it, with those meters'
+/* v1.75 (Connor): finished runs on the Jobs page (Finished bench runs view). Each run is a group of the jobs that had meters in it, with those meters'
    WOs and serials, until the jobs ship; a job with meters in two runs shows under both. Nothing extra is stored: it all comes from runs.json. */
 function benchFresh(){if(!BENCH.dirty.size&&!BENCH.saving&&Date.now()-BENCH.at>55000)setTimeout(()=>benchLoad(true),0)}
 const benchDoneRuns=()=>benchRuns().filter(r=>r.status==="done").sort((a,b)=>(num(b.n)||0)-(num(a.n)||0));
@@ -674,7 +670,7 @@ const benchOpenIds=()=>{const set=new Set();benchRuns().filter(r=>r.status!=="do
 const meterUntested=m=>!isStrap(m)&&evalTests(normalize(clone(m)),"before").every(t=>t.pct===null);
 function benchCandidates(size){const inRun=benchOpenIds();
   return [...S.meters.values()].filter(m=>{const o=S.orders.get(m.orderId);if(!o||o.batch||o.fieldJob||o.resale)return false;
-    if(["Complete","Shipped","Ready to ship"].includes(jobStatus(o)))return false;if(m.setting==="Field"||isDual(m)||m.custom||m.pctDirect)return false;
+    if(["Complete","Shipped","Ready to ship"].includes(jobStatus(o)))return false;if(m.setting==="Field"||isDual(m)||m.custom||m.pctDirect||!benchSizeOk(m.size))return false;
     if(inRun.has(String(m.id)))return false;if(size&&benchSize(m.size)!==benchSize(size))return false;return meterUntested(m)})}
 /* suggested flows for the run (M6FLOW via flowSug) from its meters; fills blank GPM boxes. Returns {sug, mixed} */
 function benchFlows(run){const ms=(run.meters||[]).map(x=>S.meters.get(String(x.id))).filter(Boolean);const sugs=ms.map(m=>({m,f:flowSug(m)})).filter(x=>x.f);
@@ -766,7 +762,7 @@ document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.c
   if(act==="bench-rm"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Remove?";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
     run.meters=(run.meters||[]).filter(z=>String(z.id)!==a.dataset.id);await benchSaveRun(run);const m=S.meters.get(a.dataset.id);if(m&&m.benchRun===run.id){const {benchRun,benchPos,...rest}=m;await put("meters",m.id,rest)}
     toast("Taken out of the run (any results stay on the meter)");render();return}
-  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} is complete. Its jobs are grouped under Run ${run.n} on the Jobs page.`);render();return}
+  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} is complete. Its jobs are under Finished bench runs on the Jobs page.`);render();return}
   if(act==="bench-reopen"){run.status="open";await benchSaveRun(run);render();return}
   if(act==="bench-del"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to delete the run";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Delete this run"}},4000);return}
     await updateJson("bench/runs.json",j=>{if(j.runs)delete j.runs[run.id];return j},{runs:{}});delete BENCH.data.runs[run.id];toast("Run deleted; meter results kept");go("bench");return}
