@@ -165,7 +165,7 @@ async function fedexPickupTimes(env, b) {
   if (!opt || opt.available === false) throw new Error(`FedEx has no ${b.express ? "Express" : "Ground"} pickup at the shop on ${b.date}. Try the next business day.`);
   const nowCT = new Date(Date.now() - 6 * 3600e3), nowMin = nowCT.getUTCHours() * 60 + nowCT.getUTCMinutes();
   const today = nowCT.toISOString().slice(0, 10);
-  if (opt.cutOffTime && b.date === today && nowMin > hm(opt.cutOffTime)) throw new Error(`Today's FedEx ${b.express ? "Express" : "Ground"} pickup had to be booked by ${hhmm(hm(opt.cutOffTime))}. Book it for the next business day.`);
+  if (opt.cutOffTime && b.date === today && nowMin > hm(opt.cutOffTime)) throw new Error(`Today's FedEx ${b.express ? "Express" : "Ground"} pickup had to be booked by ${(h => `${h % 12 || 12}:${String(hm(opt.cutOffTime) % 60).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`)(Math.floor(hm(opt.cutOffTime) / 60))}. Book it for the next business day.`);
   const readyOpts = (opt.readyTimeOptions || []).map(hm), lateOpts = (opt.latestTimeOptions || []).map(hm);
   const want = hm(b.ready || "13:00");
   // earliest ready time FedEx offers (not before now): the labels are already printed, and it gives the earliest "reachable until" time
