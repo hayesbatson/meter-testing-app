@@ -552,7 +552,7 @@ function viewJobs(){benchFresh();
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`};
   const shipped=o=>["Shipped","Complete"].includes(jobStatus(o));const inArea=k=>jobs.filter(o=>jobAreas(o).includes(k));
-  const runGroups=benchDoneRuns().map(run=>{const rm=benchRunMeters(run);const ids=new Set(rm.map(x=>String(x.m.orderId)));return {run,rm,ids,js:jobs.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)))}}).filter(g=>g.js.length&&benchSizeOk(g.run.size));
+  const runGroups=benchDoneRuns().map(run=>{const rm=benchRunMeters(run);const ids=new Set(rm.map(x=>String(x.m.orderId)));return {run,rm,ids,js:jobs.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)))}}).filter(g=>g.js.length);
   const runRows=()=>runGroups.map(({run,rm,ids,js})=>{const appr=rm.filter(x=>x.m.status==="approved").length;const hid=ids.size-js.length;
     return `<tr class="rungrp"><td colspan="12"><b>Bench run ${esc(run.n)}</b> <span class="note">${esc(run.size||"")} inlet · tested ${fmtDate(run.date)}${run.tech?" by "+esc(run.tech):""} · ${rm.length} meter${rm.length===1?"":"s"} from ${ids.size} job${ids.size===1?"":"s"} · ${appr} of ${rm.length} approved${hid?` · ${hid} job${hid===1?"":"s"} shipped or not in this view`:""}</span> <button class="btn small" style="margin-left:8px" data-go="bench-${esc(run.id)}">Open run</button></td></tr>`+js.map(o=>rowHtml(o,run)).join("")}).join("");
   const shown=jobBench==="all"?jobs:jobBench==="runs"?[...new Set(runGroups.flatMap(g=>g.js))]:inArea(jobBench);
@@ -648,8 +648,8 @@ const BENCH_AREAS=[["small","Small bench"],["mid",'1-1/2" and 2"'],["large","Lar
 let jobBench="all";
 function inletNum(v){const t=benchSize(v).replace(/"/g,"").trim();let k=t.match(/^(\d+)[\s-]+(\d+)\/(\d+)$/);if(k)return +k[1]+k[2]/k[3];k=t.match(/^(\d+)\/(\d+)$/);if(k)return k[1]/k[2];return /^\d*\.?\d+$/.test(t)?+t:null}
 const sizeArea=v=>{const n=inletNum(v);return !n?"none":n<=1?"small":n>=3?"large":"mid"};
-/* 3" and up can't be tested in series, so they never go in a bench run */
-const benchSizeOk=v=>sizeArea(v)!=="large";
+/* only 5/8" to 1" meters go in bench runs: 3" and up can't be tested in series, and we can't run 1-1/2" and 2" that way either */
+const benchSizeOk=v=>["small","none"].includes(sizeArea(v));
 const benchMeters=o=>o.pj||o.fieldJob?[]:metersOf(o.id).filter(m=>m.setting!=="Field");
 function jobAreas(o){if(o.pj||o.fieldJob)return ["other"];if(o.batch)return ["small"];const all=metersOf(o.id),ms=benchMeters(o);if(all.length&&!ms.length)return ["other"];
   const a=new Set(ms.map(m=>sizeArea(m.size)));if(a.size>1)a.delete("none");return a.size?[...a]:["none"]}
