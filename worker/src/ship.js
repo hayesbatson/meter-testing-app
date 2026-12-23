@@ -163,6 +163,12 @@ async function fedexPickup(env, b) {
     carrierCode: b.express ? "FDXE" : "FDXG", totalWeight: { units: "LB", value: Math.max(1, Number(b.weight) || 1) }, packageCount: Math.max(1, Number(b.count) || 1) });
   return { carrier: "FedEx", confirmation: j.output && j.output.pickupConfirmationCode || "", location: j.output && j.output.location || "" };
 }
+/* what FedEx offers at the shop for a carrier and day (no booking) */
+async function fedexPickupAvail(env, b) {
+  const j = await fx(env, "/pickup/v1/pickups/availabilities", { pickupAddress: fxAddr(FROM), pickupRequestType: ["SAME_DAY", "FUTURE_DAY"],
+    carriers: [b.express ? "FDXE" : "FDXG"], countryRelationship: "DOMESTIC", dispatchDate: b.date, customerCloseTime: `${b.close || "16:30"}:00`, packageReadyTime: `${b.ready || "13:00"}:00` });
+  return j.output || j;
+}
 async function upsPickup(env, b) {
   const j = await ups(env, "/api/pickupcreation/v2409/pickup", { PickupCreationRequest: { RatePickupIndicator: "Y", Shipper: { Account: { AccountNumber: env.UPS_ACCOUNT, AccountCountryCode: "US" } },
     PickupDateInfo: { CloseTime: (b.close || "16:30").replace(":", ""), ReadyTime: (b.ready || "13:00").replace(":", ""), PickupDate: String(b.date).replace(/-/g, "") },
@@ -216,6 +222,7 @@ export async function handleShip(req, env, url, json, verifyUser) {
       console.log(JSON.stringify({ ship: "label", carrier: out.carrier, tracking: out.tracking, charge: out.charge, by: user.email, test: b.carrier === "FedEx" ? !fedexLive(env) : !upsLive(env) }));
       return json({ ...out, test: b.carrier === "FedEx" ? !fedexLive(env) : !upsLive(env) });
     }
+    if (path === "/ship/pickupavail") return json(await fedexPickupAvail(env, b));
     if (path === "/ship/pickup") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ""))) return json({ error: "Pick the pickup date." }, 400);
       const out = b.carrier === "FedEx" ? await fedexPickup(env, b) : b.carrier === "UPS" ? await upsPickup(env, b) : null;
