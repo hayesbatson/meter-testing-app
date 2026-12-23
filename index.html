@@ -656,13 +656,13 @@ function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0
   const run=BENCH.data.runs[id];if(!run)return `<div class="empty">That bench run isn't here. <a href="#bench">Bench runs</a></div>`;
   const ms=(run.meters||[]).map(x=>({x,m:S.meters.get(String(x.id))})).filter(r=>r.m).sort((a,b)=>(num(a.x.pos)||999)-(num(b.x.pos)||999));
   const pts=ms.length?points(ms[0].m):STD.map(r=>({label:r.label,lim:null}));const lock=run.status==="done";
-  const tin=(i,k,ph)=>`<input class="num mono" style="width:90px" data-benchtest="${i}.${k}" value="${esc(((run.tests||[])[i]||{})[k]??"")}" inputmode="decimal" placeholder="${ph||""}" ${lock?"disabled":""}>`;
+  const tin=(i,k,ph)=>`<input class="num mono" style="width:16ch;min-width:140px" data-benchtest="${i}.${k}" value="${esc(((run.tests||[])[i]||{})[k]??"")}" inputmode="decimal" placeholder="${ph||""}" ${lock?"disabled":""}>`;
   const shared=pts.map((pt,i)=>{const t=(run.tests||[])[i]||{};const v=num(t.re)!=null&&num(t.rs)!=null?num(t.re)-num(t.rs):null;
     return `<tr><td><b>${esc(pt.label)}</b><div class="note">${rangeTxt(pt.lim)}</div></td><td>${tin(i,"gpm")}</td><td>${tin(i,"rs")}</td><td>${tin(i,"re")}</td><td class="num mono" data-benchvol="${i}">${v==null?"—":v.toFixed(3)}</td></tr>`}).join("");
   const mrow=({x,m})=>{const o=S.orders.get(m.orderId)||{};const r=meterResult(normalize(clone(m)));
     return `<tr data-benchrow="${esc(m.id)}"><td><input class="num" style="width:50px" data-benchpos="${esc(m.id)}" value="${esc(x.pos??"")}" ${lock?"disabled":""} aria-label="Bench position"></td>
       <td><a href="#meter-${esc(m.id)}"><span class="wo">${esc(m.wo||"")}</span></a><div class="mono"><b>${esc(m.serial||"")}</b></div><div class="note">${esc(m.size||"")}</div></td><td><a href="#job-${esc(o.id)}">${esc(o.client||"")}</a><div class="note">${esc(jobName(o))}${rushOf(o)?' <span class="jstat rush">RUSH</span>':""}</div></td>
-      ${pts.map((pt,i)=>{const t=(m.before||[])[i]||{};return `<td><input class="num mono" style="width:86px" data-benchread="${esc(m.id)}.${i}.start" value="${esc(t.start??"")}" inputmode="decimal" placeholder="start" ${lock?"disabled":""}><br><input class="num mono" style="width:86px;margin-top:2px" data-benchread="${esc(m.id)}.${i}.end" value="${esc(t.end??"")}" inputmode="decimal" placeholder="end" ${lock?"disabled":""}></td><td class="num mono" data-benchpct="${esc(m.id)}.${i}">${benchPctCell(m,i)}</td>`}).join("")}
+      ${pts.map((pt,i)=>{const t=(m.before||[])[i]||{};return `<td><input class="num mono" style="width:16ch;min-width:140px" data-benchread="${esc(m.id)}.${i}.start" value="${esc(t.start??"")}" inputmode="decimal" placeholder="start" ${lock?"disabled":""}><br><input class="num mono" style="width:16ch;min-width:140px;margin-top:2px" data-benchread="${esc(m.id)}.${i}.end" value="${esc(t.end??"")}" inputmode="decimal" placeholder="end" ${lock?"disabled":""}></td><td class="num mono" data-benchpct="${esc(m.id)}.${i}">${benchPctCell(m,i)}</td>`}).join("")}
       <td data-benchres="${esc(m.id)}">${chip(r.overall)}</td><td>${lock?"":`<button class="btn small" data-act="bench-rm" data-id="${esc(m.id)}" title="Take this meter out of the run">✕</button>`}</td></tr>`};
   return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a> › <a href="#bench">Bench runs</a></div>
     <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} inlet ${lock?'<span class="jstat approved">Done</span>':""}</h1><div class="row">
@@ -1666,7 +1666,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74.1";
+const APP_VERSION="1.74.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
