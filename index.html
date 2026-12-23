@@ -1304,7 +1304,10 @@ function viewPerf(){
   const jobsDone=[...S.orders.values()].map(o=>{const ms=all.filter(m=>m.orderId===o.id);if(!ms.length||ms.some(m=>!m.dateOut))return null;
     const last=Math.max(...ms.map(m=>parseDay(m.dateOut)));const startD=parseDay(o.received)??Math.min(...ms.map(m=>parseDay(m.dateIn)??Infinity));
     return inR(last)&&isFinite(startD)?(last-startD)/864e5:null}).filter(v=>v!==null&&v>=0);
-  const open=all.filter(m=>m.dateIn&&!m.dateOut).map(m=>({m,days:Math.floor((Date.now()-parseDay(m.dateIn))/864e5)})).sort((a,b)=>b.days-a.days);
+  /* in the shop = date in, no date out, a shop meter (not field/strap-on, not a field or resale job) on a job not yet Shipped/Complete */
+  const inShop=m=>{if(!m.dateIn||m.dateOut)return false;const o=S.orders.get(m.orderId);if(!o)return false;if(o.fieldJob||o.resale||m.setting==="Field"||isStrap(m))return false;
+    return !["Complete","Shipped"].includes(jobStatus(o))};
+  const open=all.filter(inShop).map(m=>({m,days:Math.floor((Date.now()-parseDay(m.dateIn))/864e5)})).sort((a,b)=>b.days-a.days);
   const techs=[...new Set([...tested.map(m=>m.tech),...entries.map(e=>e.t.tech)].filter(Boolean))].sort();
   const techRows=techs.map(t=>{
     const tm=tested.filter(m=>m.tech===t);const res=tm.map(m=>meterResult(m).overall);const p=res.filter(r=>r==="pass").length,f=res.filter(r=>r==="fail").length;
@@ -1331,7 +1334,7 @@ function viewPerf(){
     <div class="panel"><div class="hd"><h2>By technician</h2><span class="note">Meters counted by test date. Min per meter = the tech's time on a job ÷ meters on that job.</span></div><div class="tablewrap"><table class="list"><thead><tr><th>Technician</th><th class="num">Meters tested</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Pass rate</th><th class="num">Hours logged</th><th class="num">Jobs worked</th><th class="num">Min / meter</th><th class="num">Avg turnaround (d)</th><th class="num">Questions sent</th></tr></thead>
       <tbody>${techRows||'<tr><td colspan="10"><div class="empty">No meters tested or time logged in this date range.</div></td></tr>'}</tbody></table></div></div>
     ${run.length?`<div class="panel"><div class="hd"><h2>Timers running now</h2></div><div class="tablewrap"><table class="list"><tbody>${run.map(({o,t})=>`<tr class="click" data-go="job-${o.id}"><td><b>${esc(t.tech)}</b></td><td>${esc(o.client)} · ${esc(jobName(o))}</td><td>${esc(t.activity)}</td><td class="mono" data-since="${t.start}">${fmtClock(Date.now()-t.start)}</td><td data-stop><button class="btn small" data-act="time-stop" data-oid="${o.id}" data-t="${t.id}">Stop</button></td></tr>`).join("")}</tbody></table></div></div>`:""}
-    <div class="panel"><div class="hd"><h2>In the shop now</h2><span class="note">Meters with a date in and no date out, oldest first</span></div><div class="tablewrap"><table class="list"><thead><tr><th>WO</th><th>Serial</th><th>Client</th><th>Tech</th><th class="num">Days in shop</th><th>Status</th></tr></thead><tbody>
+    <div class="panel"><div class="hd"><h2>In the shop now</h2><span class="note">Shop meters with a date in and no date out, on jobs not yet shipped or complete, oldest first</span></div><div class="tablewrap"><table class="list"><thead><tr><th>WO</th><th>Serial</th><th>Client</th><th>Tech</th><th class="num">Days in shop</th><th>Status</th></tr></thead><tbody>
       ${open.slice(0,25).map(({m,days})=>{const o=S.orders.get(m.orderId)||{};return `<tr class="click" data-go="meter-${m.id}"><td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono">${esc(m.serial)}</td><td>${esc(o.client)}</td><td>${esc(m.tech)}</td><td class="num"><b style="color:${days>14?"var(--fail)":days>7?"var(--warn)":"inherit"}">${days}</b></td><td><span class="st ${m.status}">${STATUS[m.status]}</span></td></tr>`}).join("")||'<tr><td colspan="6"><div class="empty">No meters waiting.</div></td></tr>'}
     </tbody></table></div></div>
   </div>`;
@@ -1677,7 +1680,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74.4";
+const APP_VERSION="1.74.5";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
