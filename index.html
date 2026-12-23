@@ -646,7 +646,7 @@ async function benchSaveRun(run){await updateJson("bench/runs.json",j=>{j.runs=j
 function viewBenchList(){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">${BENCH.state==="error"?"Couldn't load bench runs: "+esc(BENCH.err):"Loading bench runs…"}</div>`}
   const runs=benchRuns();const sizes={},kinds={};benchCandidates("").forEach(m=>{const k=benchSize(m.size)||"(no size)";sizes[k]=(sizes[k]||0)+1;(kinds[k]=kinds[k]||new Set()).add(String(m.size||"").trim())});
   const row=r=>{const ms=(r.meters||[]).map(x=>S.meters.get(String(x.id))).filter(Boolean);const jobs=new Set(ms.map(m=>m.orderId));const done=ms.filter(m=>!meterUntested(m)).length;
-    return `<tr class="click" data-go="bench-${r.id}"><td><b>Run ${esc(r.n)}</b></td><td>${esc(r.size)}</td><td>${fmtDate(r.date)}</td><td>${esc(r.tech||"")}</td><td class="num">${ms.length}</td><td class="num">${jobs.size}</td><td>${done} of ${ms.length} with results</td><td>${r.status==="done"?'<span class="jstat approved">Done</span>':'<span class="jstat info">Open</span>'}</td></tr>`};
+    return `<tr class="click" data-go="bench-${r.id}"><td><b>Run ${esc(r.n)}</b></td><td>${esc(r.size)}</td><td>${fmtDate(r.date)}</td><td>${esc(r.tech||"")}</td><td class="num">${ms.length}</td><td class="num">${jobs.size}</td><td>${done} of ${ms.length} with results</td><td>${r.status==="done"?'<span class="jstat approved">Complete</span>':'<span class="jstat info">Active</span>'}</td></tr>`};
   return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a></div><div class="row spread"><h1>Bench runs</h1></div>
     <div class="note">Test meters from different jobs together on the small bench and enter all their results on one page. Pick a size to start a run.</div></div>
     <div class="panel"><div class="hd"><h2>Start a run</h2></div><div class="bd">${Object.keys(sizes).length?`<div class="row" style="flex-wrap:wrap;gap:8px">${Object.entries(sizes).sort().map(([k,n])=>`<button class="btn" data-act="bench-new" data-size="${esc(k==="(no size)"?"":k)}">${esc(k)} inlet <span class="muted">· ${n} untested${kinds[k]&&kinds[k].size>1?` (${esc([...kinds[k]].join(", "))})`:""}</span></button>`).join("")}</div>`:'<div class="note">No untested shop meters right now.</div>'}</div></div>
@@ -673,7 +673,7 @@ function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0
       ${pts.map((pt,i)=>{const t=(m.before||[])[i]||{};return `<td><input class="num mono" style="width:16ch;min-width:140px" data-benchread="${esc(m.id)}.${i}.start" value="${esc(t.start??"")}" inputmode="decimal" placeholder="start" ${lock?"disabled":""}><br><input class="num mono" style="width:16ch;min-width:140px;margin-top:2px" data-benchread="${esc(m.id)}.${i}.end" value="${esc(t.end??"")}" inputmode="decimal" placeholder="end" ${lock?"disabled":""}></td><td class="num mono" data-benchpct="${esc(m.id)}.${i}">${benchPctCell(m,i)}</td>`}).join("")}
       <td data-benchres="${esc(m.id)}">${chip(r.overall)}</td><td>${lock?"":`<button class="btn small" data-act="bench-rm" data-id="${esc(m.id)}" title="Take this meter out of the run">✕</button>`}</td></tr>`};
   return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a> › <a href="#bench">Bench runs</a></div>
-    <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} inlet ${lock?'<span class="jstat approved">Done</span>':""}</h1><div class="row">
+    <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} inlet ${lock?'<span class="jstat approved">Complete</span>':'<span class="jstat info">Active</span>'}</h1><div class="row">
       <span class="note" id="bench-status">${BENCH.saving?"Saving…":BENCH.dirty.size?"Unsaved changes":"All changes saved"}</span>
       ${lock?`<button class="btn small" data-act="bench-reopen">Reopen</button>`:`<button class="btn" data-act="bench-pick">Add meters</button><button class="btn primary" data-act="bench-done">Run finished</button>`}</div></div></div>
     <div class="panel"><div class="bd grid g3"><label class="f">Test date<input type="date" data-benchf="date" value="${esc(run.date||"")}" ${lock?"disabled":""}></label><label class="f">Tested by<input data-benchf="tech" list="dl-techs" value="${esc(run.tech||"")}" ${lock?"disabled":""}></label><div class="note" style="align-self:end">${ms.length} meters from ${new Set(ms.map(r=>r.m.orderId)).size} jobs. Results save into each meter automatically.</div></div></div>
@@ -726,7 +726,7 @@ document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.c
   if(act==="bench-rm"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Remove?";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
     run.meters=(run.meters||[]).filter(z=>String(z.id)!==a.dataset.id);await benchSaveRun(run);const m=S.meters.get(a.dataset.id);if(m&&m.benchRun===run.id){const {benchRun,benchPos,...rest}=m;await put("meters",m.id,rest)}
     toast("Taken out of the run (any results stay on the meter)");render();return}
-  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} finished. Review and approve the meters on each job as usual.`);render();return}
+  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} is complete. Review and approve the meters on each job as usual.`);render();return}
   if(act==="bench-reopen"){run.status="open";await benchSaveRun(run);render();return}
   if(act==="bench-del"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to delete the run";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Delete this run"}},4000);return}
     await updateJson("bench/runs.json",j=>{if(j.runs)delete j.runs[run.id];return j},{runs:{}});delete BENCH.data.runs[run.id];toast("Run deleted; meter results kept");go("bench");return}
@@ -1677,7 +1677,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74.3";
+const APP_VERSION="1.74.4";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
