@@ -628,28 +628,30 @@ const BENCH={state:"idle",data:{runs:{}},pick:new Set(),adding:false,saveT:null,
 async function benchLoad(force){if(BENCH.state==="loading"||(!force&&BENCH.state==="ready"))return;BENCH.state="loading";
   try{const {data}=await Store.getJson("bench/runs.json");BENCH.data=data&&data.runs?data:{runs:{}};BENCH.state="ready"}catch(e){BENCH.state="error";BENCH.err=e.message}softRender()}
 const benchRuns=()=>Object.values(BENCH.data.runs||{}).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+/* runs group meters by inlet size: AWWA test flows follow the inlet, so 5/8" and 5/8"x3/4" go in the same run */
+const benchSize=v=>{let t=String(v||"").trim().split(/\s*[x×X]\s*/)[0].replace(/["”″]|in(ch(es)?)?\.?$/gi,"").trim();return t?t+'"':""};
 const benchOpenIds=()=>{const set=new Set();benchRuns().filter(r=>r.status!=="done").forEach(r=>(r.meters||[]).forEach(x=>set.add(String(x.id))));return set};
 const meterUntested=m=>!isStrap(m)&&evalTests(normalize(clone(m)),"before").every(t=>t.pct===null);
 function benchCandidates(size){const inRun=benchOpenIds();
   return [...S.meters.values()].filter(m=>{const o=S.orders.get(m.orderId);if(!o||o.batch||o.fieldJob||o.resale)return false;
     if(["Complete","Shipped","Ready to ship"].includes(jobStatus(o)))return false;if(m.setting==="Field"||isDual(m)||m.custom||m.pctDirect)return false;
-    if(inRun.has(String(m.id)))return false;if(size&&String(m.size||"").trim()!==size)return false;return meterUntested(m)})}
+    if(inRun.has(String(m.id)))return false;if(size&&benchSize(m.size)!==benchSize(size))return false;return meterUntested(m)})}
 async function benchSaveRun(run){await updateJson("bench/runs.json",j=>{j.runs=j.runs||{};j.runs[run.id]=run;return j},{runs:{}});BENCH.data.runs[run.id]=run}
 function viewBenchList(){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">${BENCH.state==="error"?"Couldn't load bench runs: "+esc(BENCH.err):"Loading bench runs…"}</div>`}
-  const runs=benchRuns();const sizes={};benchCandidates("").forEach(m=>{const k=String(m.size||"").trim()||"(no size)";sizes[k]=(sizes[k]||0)+1});
+  const runs=benchRuns();const sizes={},kinds={};benchCandidates("").forEach(m=>{const k=benchSize(m.size)||"(no size)";sizes[k]=(sizes[k]||0)+1;(kinds[k]=kinds[k]||new Set()).add(String(m.size||"").trim())});
   const row=r=>{const ms=(r.meters||[]).map(x=>S.meters.get(String(x.id))).filter(Boolean);const jobs=new Set(ms.map(m=>m.orderId));const done=ms.filter(m=>!meterUntested(m)).length;
     return `<tr class="click" data-go="bench-${r.id}"><td><b>Run ${esc(r.n)}</b></td><td>${esc(r.size)}</td><td>${fmtDate(r.date)}</td><td>${esc(r.tech||"")}</td><td class="num">${ms.length}</td><td class="num">${jobs.size}</td><td>${done} of ${ms.length} with results</td><td>${r.status==="done"?'<span class="jstat approved">Done</span>':'<span class="jstat info">Open</span>'}</td></tr>`};
   return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a></div><div class="row spread"><h1>Bench runs</h1></div>
     <div class="note">Test meters from different jobs together on the small bench and enter all their results on one page. Pick a size to start a run.</div></div>
-    <div class="panel"><div class="hd"><h2>Start a run</h2></div><div class="bd">${Object.keys(sizes).length?`<div class="row" style="flex-wrap:wrap;gap:8px">${Object.entries(sizes).sort().map(([k,n])=>`<button class="btn" data-act="bench-new" data-size="${esc(k==="(no size)"?"":k)}">${esc(k)} <span class="muted">· ${n} untested</span></button>`).join("")}</div>`:'<div class="note">No untested shop meters right now.</div>'}</div></div>
+    <div class="panel"><div class="hd"><h2>Start a run</h2></div><div class="bd">${Object.keys(sizes).length?`<div class="row" style="flex-wrap:wrap;gap:8px">${Object.entries(sizes).sort().map(([k,n])=>`<button class="btn" data-act="bench-new" data-size="${esc(k==="(no size)"?"":k)}">${esc(k)} inlet <span class="muted">· ${n} untested${kinds[k]&&kinds[k].size>1?` (${esc([...kinds[k]].join(", "))})`:""}</span></button>`).join("")}</div>`:'<div class="note">No untested shop meters right now.</div>'}</div></div>
     <div class="panel"><div class="hd"><h2>Runs <span class="muted" style="font-weight:600">(${runs.length})</span></h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Run</th><th>Size</th><th>Date</th><th>Tech</th><th>Meters</th><th>Jobs</th><th>Progress</th><th></th></tr></thead>
     <tbody>${runs.map(row).join("")||'<tr><td colspan="8"><div class="empty">No runs yet.</div></td></tr>'}</tbody></table></div></div></div>`}
 function benchPickHtml(run){const c=benchCandidates(run.size).filter(m=>!(run.meters||[]).some(x=>String(x.id)===String(m.id)));
   const byJob={};c.forEach(m=>{(byJob[m.orderId]=byJob[m.orderId]||[]).push(m)});
   const jobs=Object.entries(byJob).sort((a,b)=>String((S.orders.get(a[0])||{}).client).localeCompare(String((S.orders.get(b[0])||{}).client)));
-  return `<div class="panel"><div class="hd"><h2>Add ${esc(run.size||"")} meters to this run</h2><div class="row"><span class="note">${BENCH.pick.size} picked</span><button class="btn primary small" data-act="bench-add" ${BENCH.pick.size?"":"disabled"}>Add to the run</button><button class="btn small" data-act="bench-pickclose">Close</button></div></div>
+  return `<div class="panel"><div class="hd"><h2>Add ${esc(run.size||"")} inlet meters to this run</h2><div class="row"><span class="note">${BENCH.pick.size} picked</span><button class="btn primary small" data-act="bench-add" ${BENCH.pick.size?"":"disabled"}>Add to the run</button><button class="btn small" data-act="bench-pickclose">Close</button></div></div>
     <div class="bd stack">${jobs.length?jobs.map(([oid,ms])=>{const o=S.orders.get(oid)||{};return `<div><div class="row" style="gap:8px"><label class="toggle"><input type="checkbox" data-benchjob="${esc(oid)}" ${ms.every(m=>BENCH.pick.has(String(m.id)))?"checked":""}><b>${esc(o.client||"")}</b></label><span class="note">${esc(jobName(o))} · ${esc(jsLabel(jobStatus(o)))}${rushOf(o)?" · RUSH":""}</span></div>
-      <div class="row" style="flex-wrap:wrap;gap:4px 16px;padding-left:26px">${ms.map(m=>`<label class="toggle" style="font-size:14px"><input type="checkbox" data-benchpick="${esc(m.id)}" ${BENCH.pick.has(String(m.id))?"checked":""}><span class="wo">${esc(m.wo||"")}</span> <span class="mono">${esc(m.serial||"no serial")}</span> <span class="note">${esc(m.mfr||"")} ${esc(tl(m.type)||"")}</span></label>`).join("")}</div></div>`}).join(""):'<div class="note">No other untested '+esc(run.size||"")+' shop meters.</div>'}</div></div>`}
+      <div class="row" style="flex-wrap:wrap;gap:4px 16px;padding-left:26px">${ms.map(m=>`<label class="toggle" style="font-size:14px"><input type="checkbox" data-benchpick="${esc(m.id)}" ${BENCH.pick.has(String(m.id))?"checked":""}><span class="wo">${esc(m.wo||"")}</span> <span class="mono">${esc(m.serial||"no serial")}</span> <span class="note">${esc(m.size||"")} · ${esc(m.mfr||"")} ${esc(tl(m.type)||"")}</span></label>`).join("")}</div></div>`}).join(""):'<div class="note">No other untested '+esc(run.size||"")+' shop meters.</div>'}</div></div>`}
 function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">Loading the run…</div>`}
   const run=BENCH.data.runs[id];if(!run)return `<div class="empty">That bench run isn't here. <a href="#bench">Bench runs</a></div>`;
   const ms=(run.meters||[]).map(x=>({x,m:S.meters.get(String(x.id))})).filter(r=>r.m).sort((a,b)=>(num(a.x.pos)||999)-(num(b.x.pos)||999));
@@ -659,11 +661,11 @@ function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0
     return `<tr><td><b>${esc(pt.label)}</b><div class="note">${rangeTxt(pt.lim)}</div></td><td>${tin(i,"gpm")}</td><td>${tin(i,"rs")}</td><td>${tin(i,"re")}</td><td class="num mono" data-benchvol="${i}">${v==null?"—":v.toFixed(3)}</td></tr>`}).join("");
   const mrow=({x,m})=>{const o=S.orders.get(m.orderId)||{};const r=meterResult(normalize(clone(m)));
     return `<tr data-benchrow="${esc(m.id)}"><td><input class="num" style="width:50px" data-benchpos="${esc(m.id)}" value="${esc(x.pos??"")}" ${lock?"disabled":""} aria-label="Bench position"></td>
-      <td><a href="#meter-${esc(m.id)}"><span class="wo">${esc(m.wo||"")}</span></a><div class="mono"><b>${esc(m.serial||"")}</b></div></td><td><a href="#job-${esc(o.id)}">${esc(o.client||"")}</a><div class="note">${esc(jobName(o))}${rushOf(o)?' <span class="jstat rush">RUSH</span>':""}</div></td>
+      <td><a href="#meter-${esc(m.id)}"><span class="wo">${esc(m.wo||"")}</span></a><div class="mono"><b>${esc(m.serial||"")}</b></div><div class="note">${esc(m.size||"")}</div></td><td><a href="#job-${esc(o.id)}">${esc(o.client||"")}</a><div class="note">${esc(jobName(o))}${rushOf(o)?' <span class="jstat rush">RUSH</span>':""}</div></td>
       ${pts.map((pt,i)=>{const t=(m.before||[])[i]||{};return `<td><input class="num mono" style="width:86px" data-benchread="${esc(m.id)}.${i}.start" value="${esc(t.start??"")}" inputmode="decimal" placeholder="start" ${lock?"disabled":""}><br><input class="num mono" style="width:86px;margin-top:2px" data-benchread="${esc(m.id)}.${i}.end" value="${esc(t.end??"")}" inputmode="decimal" placeholder="end" ${lock?"disabled":""}></td><td class="num mono" data-benchpct="${esc(m.id)}.${i}">${benchPctCell(m,i)}</td>`}).join("")}
       <td data-benchres="${esc(m.id)}">${chip(r.overall)}</td><td>${lock?"":`<button class="btn small" data-act="bench-rm" data-id="${esc(m.id)}" title="Take this meter out of the run">✕</button>`}</td></tr>`};
   return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a> › <a href="#bench">Bench runs</a></div>
-    <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} ${lock?'<span class="jstat approved">Done</span>':""}</h1><div class="row">
+    <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} inlet ${lock?'<span class="jstat approved">Done</span>':""}</h1><div class="row">
       <span class="note" id="bench-status">${BENCH.saving?"Saving…":BENCH.dirty.size?"Unsaved changes":"All changes saved"}</span>
       ${lock?`<button class="btn small" data-act="bench-reopen">Reopen</button>`:`<button class="btn" data-act="bench-pick">Add meters</button><button class="btn primary" data-act="bench-done">Run finished</button>`}</div></div></div>
     <div class="panel"><div class="bd grid g3"><label class="f">Test date<input type="date" data-benchf="date" value="${esc(run.date||"")}" ${lock?"disabled":""}></label><label class="f">Tested by<input data-benchf="tech" list="dl-techs" value="${esc(run.tech||"")}" ${lock?"disabled":""}></label><div class="note" style="align-self:end">${ms.length} meters from ${new Set(ms.map(r=>r.m.orderId)).size} jobs. Results save into each meter automatically.</div></div></div>
@@ -703,7 +705,7 @@ document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset)return
 document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-act^='bench-']");if(!a)return;e.preventDefault();const act=a.dataset.act;const id=route().id;const run=id&&BENCH.data.runs[id];
   try{
   if(act==="bench-new"){a.disabled=true;const n=benchRuns().reduce((x,r)=>Math.max(x,num(r.n)||0),0)+1;const rid="b"+Date.now().toString(36);
-    const r={id:rid,n,size:a.dataset.size||"",date:today(),tech:S.myTech||"",status:"open",tests:[],meters:[],createdAt:Date.now(),by:userName()};await benchSaveRun(r);BENCH.adding=true;BENCH.pick.clear();go("bench-"+rid);return}
+    const r={id:rid,n,size:benchSize(a.dataset.size),date:today(),tech:S.myTech||"",status:"open",tests:[],meters:[],createdAt:Date.now(),by:userName()};await benchSaveRun(r);BENCH.adding=true;BENCH.pick.clear();go("bench-"+rid);return}
   if(!run)return;
   if(act==="bench-pick"){BENCH.adding=true;BENCH.pick.clear();render();return}
   if(act==="bench-pickclose"){BENCH.adding=false;BENCH.pick.clear();render();return}
@@ -1664,7 +1666,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74";
+const APP_VERSION="1.74.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
