@@ -1717,7 +1717,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.75.0";
+const APP_VERSION="1.76.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4124,6 +4124,8 @@ function ordGroup(key,title,n,body,note){const open=ordGrpForce||ordGrpOpen.has(
     <h2><span aria-hidden="true" style="display:inline-block;width:1em">${open?"▾":"▸"}</span>${esc(title)} (${n})</h2>${note?`<span class="note">${note}</span>`:""}</button>
     ${open?`<div class="bd stack" style="gap:8px">${body}</div>`:""}</div>`}
 const ORD_NOTES={"Filling":"Being picked and packed","Awaiting pick up":"Packed and labeled, waiting for the carrier or customer to collect it","Packed":"Boxed, not labeled yet","Ready to fill":"Ready to pick and pack","Waiting on parts":"Ordered from a vendor; waiting for it to arrive","Picked up":"Gone out the door; create the invoice","Scheduled":"Moves to Ready to fill 1 week before its ship date","Complete":"Done and invoiced"};
+/* v1.76 (Connor): anything the customer picks up here is on its own Will Call tab, not on Now or Later (All, Done and search still show everything) */
+const ordPickup=r=>jobPickup({pj:r});
 function viewOrders(){
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
   setTimeout(ordPromote,0);
@@ -4133,13 +4135,16 @@ function viewOrders(){
   const isLater=r=>r.order.status==="Scheduled"||(r.order.due&&r.order.due>end&&!["Picked up","Complete"].includes(r.order.status));
   const tab=q?"all":ordTab;
   let list=items.filter(r=>ordMatch(r,q));
-  if(tab==="now")list=list.filter(r=>r.order.status!=="Complete"&&!isLater(r));
-  if(tab==="later")list=list.filter(r=>r.order.status!=="Complete"&&isLater(r));
+  if(tab==="now")list=list.filter(r=>r.order.status!=="Complete"&&!isLater(r)&&!ordPickup(r));
+  if(tab==="willcall")list=list.filter(r=>r.order.status!=="Complete"&&ordPickup(r));
+  if(tab==="later")list=list.filter(r=>r.order.status!=="Complete"&&isLater(r)&&!ordPickup(r));
   if(tab==="done")list=list.filter(r=>r.order.status==="Complete").reverse();
   const pl=parents.filter(p=>ordMatch(p,q)||ordChildren(p).some(c=>ordMatch(c,q))).filter(p=>tab==="done"?p.order.status==="Complete":tab==="all"?true:p.order.status!=="Complete");
-  const jobsOut=shipJobsList().filter(o=>jobOutMatch(o,q));const jobsPicked=shipJobsPicked().filter(o=>jobOutMatch(o,q));
-  const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)).length+shipJobsList().length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)).length};
-  const tabs=[["now",`Now (${cnt.now})`],["later",`Later (${cnt.later})`],["all","All"],["done","Done"]];
+  const jobTab=o=>tab==="now"?!jobPickup(o):tab==="willcall"?jobPickup(o):true;
+  const jobsOut=shipJobsList().filter(o=>jobOutMatch(o,q)&&jobTab(o));const jobsPicked=shipJobsPicked().filter(o=>jobOutMatch(o,q)&&jobTab(o));
+  const cnt={now:items.filter(r=>r.order.status!=="Complete"&&!isLater(r)&&!ordPickup(r)).length+shipJobsList().filter(o=>!jobPickup(o)).length,later:items.filter(r=>r.order.status!=="Complete"&&isLater(r)&&!ordPickup(r)).length,
+    willcall:items.filter(r=>r.order.status!=="Complete"&&ordPickup(r)).length+shipJobsList().filter(jobPickup).length};
+  const tabs=[["now",`Now (${cnt.now})`],["willcall",`Will Call (${cnt.willcall})`],["later",`Later (${cnt.later})`],["all","All"],["done","Done"]];
   const cards=l=>l.map(ordCard).join("")||'<span class="muted">None.</span>';
   const future=pl.length?ordGroup("future","Future scheduled shipments",pl.length,pl.map(ordParentRow).join(""),"Orders that ship in parts on set dates"):"";
   let body="";
@@ -4148,15 +4153,16 @@ function viewOrders(){
   else if(tab==="done")body=ordGroup("done","Complete",list.length,cards(list.slice(0,100))+(list.length>100?`<div class="note">Showing the latest 100. Search to find older ones.</div>`:""))+future;
   else{/* closest to going out the door first */
     const G=[["Awaiting pick up",["Awaiting pick up"],"Awaiting pick up"],["Packed",["Packed"],"Packed"],["Ready to pack",["Filling","Ready to fill"],"Ready to pack"],["Waiting on parts",["Waiting on parts"],null],
-      ...(tab==="all"?[["Picked up",["Picked up"],null],["Scheduled",["Scheduled"],null],["Complete",["Complete"],null]]:[])];
-    const note={"Ready to pack":"Product orders to pick and pack (Filling = being packed now), and testing jobs whose meters are ready to go back","Waiting on parts":ORD_NOTES["Waiting on parts"]};
+      ...(tab==="all"?[["Picked up",["Picked up"],null],["Scheduled",["Scheduled"],null],["Complete",["Complete"],null]]:tab==="willcall"?[["Scheduled",["Scheduled"],null]]:[])];
+    const note={"Ready to pack":"Product orders to pick and pack (Filling = being packed now), and testing jobs whose meters are ready to go back","Waiting on parts":ORD_NOTES["Waiting on parts"],...(tab==="willcall"?{"Awaiting pick up":"Ready at the shop, waiting for the customer to come get it","Packed":"Boxed; mark it Awaiting pick up when the customer can come get it"}:{})};
     const grp=([title,sts,jstep])=>{const l=list.filter(r=>sts.includes(r.order.status));const js=jstep?jobsOut.filter(o=>jobOutStep(o)===jstep):[];const n=l.length+js.length;
       return (n||tab==="now")?ordGroup("s-"+title,title,n,(cards(title==="Complete"?l.slice(-50).reverse():l).replace('<span class="muted">None.</span>',js.length?"":'<span class="muted">None.</span>'))+js.map(jobOutCard).join(""),note[title]||ORD_NOTES[title]):""};
-    body=(tab==="now"&&!q?pickupPanelHtml():"")+G.map(grp).join("")+future
-      +(tab==="now"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");const n=l.length+jobsPicked.length;return n?ordGroup("s-Picked up","Picked up",n,(l.length?cards(l):"")+jobsPicked.map(jobOutCard).join(""),"Gone out the door; product orders still need their invoice"):""})():"");
+    body=(tab==="now"&&!q?pickupPanelHtml():"")+G.map(grp).join("")+(tab==="willcall"?"":future)
+      +(tab==="now"||tab==="willcall"?(()=>{const l=list.filter(r=>r.order.status==="Picked up");const n=l.length+jobsPicked.length;return n?ordGroup("s-Picked up","Picked up",n,(l.length?cards(l):"")+jobsPicked.map(jobOutCard).join(""),"Gone out the door; product orders still need their invoice"):""})():"");
+    if(tab==="willcall"&&!body)body='<div class="empty">Nothing for customers to pick up right now. To put something here, choose <b>Customer will pick it up</b> (or <b>them</b>, for meters) on its card.</div>';
     if(q&&!list.length&&!pl.length&&!jobsOut.length&&!jobsPicked.length)body='<div class="empty">Nothing matches.</div>'}
   return `<div class="stack"><div class="row spread"><h1>Shipping</h1><div class="row">${isAdmin()?'<a class="btn small" href="#fxtest" title="FedEx test-system labels for certification (not billed)">FedEx test labels</a>':""}<input id="osearch" type="search" placeholder="Customer, PO, estimate, item, job or tracking #" value="${esc(ordQ)}" style="width:320px"></div></div>
-    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching everything going out":tab==="now"?"Everything going out: product orders due in the next 2 weeks and meters going back":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
+    <div class="row" role="tablist">${tabs.map(([k,t])=>`<button class="btn small ${tab===k?"primary":""}" data-act="ord-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${t}</button>`).join("")}<span class="note">${q?"Searching everything going out":tab==="now"?"Everything we ship: product orders due in the next 2 weeks and meters going back. Customer pickups are on Will Call":tab==="willcall"?"Everything customers are picking up here: product orders and tested meters":tab==="later"?"Due more than 2 weeks from now":tab==="all"?"Every order":"Finished orders"}</span>
       <button class="btn small" data-act="ord-grp-all" style="margin-left:auto">${ordGrpOpen.size?"Collapse all":"Expand all"}</button></div>
     ${body}</div>`}
 async function ordSet(r,st,note){const by=S.myTech||(account&&account.name)||userName();const o={...(r.order||{})};
@@ -4166,7 +4172,7 @@ async function ordAction(act,a){
   if(act==="ord-out"){const o=S.orders.get(a.dataset.id);if(!o)return true;a.disabled=true;try{await jobOutSet(o,a.dataset.st);toast(`${o.client}: ${a.dataset.st}${a.dataset.st==="Picked up"?" (job marked Shipped)":""}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-outpickup"){const o=S.orders.get(a.dataset.id);if(!o)return true;const on=a.dataset.on==="1";const n=clone(o);const tgt=n.est?n.est:n;const sh={...(tgt.ship||{})};
     if(on)Object.assign(sh,{carrier:PICKUP,tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";tgt.ship=sh;a.disabled=true;
-    try{await put("orders",n.id,n);toast(on?`${o.client}: customer pickup (no label; any shipping charge stays on the invoice)`:`${o.client}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+    try{await put("orders",n.id,n);toast(on?`${o.client}: on Will Call for customer pickup (no label; any shipping charge stays on the invoice)`:`${o.client}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-done"){ordShowDone=!ordShowDone;render();return true}
   if(act==="ord-tab"){ordTab=a.dataset.tab;ordQ="";render();return true}
   if(act==="ord-grp"){const k=a.dataset.k;ordGrpOpen.has(k)?ordGrpOpen.delete(k):ordGrpOpen.add(k);try{localStorage.setItem("mam-ordgrp",JSON.stringify([...ordGrpOpen]))}catch(e){}render();return true}
@@ -4175,7 +4181,7 @@ async function ordAction(act,a){
   if(act==="ord-alert-close"){ordAlert=null;updateOrdAlert();if(a.tagName==="A")go("orders");return true}
   const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r)return true;
   if(act==="ord-pickup"){const on=a.dataset.on==="1";const sh={...((r.est?r.est.ship:r.ship)||{})};if(on)Object.assign(sh,{carrier:PICKUP,tracking:""});else if(sh.carrier===PICKUP)sh.carrier="";
-    a.disabled=true;try{await saveReq(r,r.est?{est:{...r.est,ship:sh,delivery:on?"pickup":(r.est.delivery==="pickup"?"ship":r.est.delivery)}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(on?`${r.customer}: customer pickup (no label; any shipping charge stays on the invoice)`:`${r.customer}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+    a.disabled=true;try{await saveReq(r,r.est?{est:{...r.est,ship:sh,delivery:on?"pickup":(r.est.delivery==="pickup"?"ship":r.est.delivery)}}:{ship:sh});if(saleDraft&&saleDraft.id===r.id)saleDraft=null;toast(on?`${r.customer}: on Will Call for customer pickup (no label; any shipping charge stays on the invoice)`:`${r.customer}: back to shipping`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-set"){try{await ordSet(r,a.dataset.st);toast(`${r.customer}: ${a.dataset.st}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="ord-ship"){const sh={...((r.est?r.est.ship:r.ship)||{}),carrier:($("#ordcar-"+r.id)||{}).value||"",charge:String(($("#ordchg-"+r.id)||{}).value||"").replace(/[$,\s]/g,""),tracking:String(($("#ordtrk-"+r.id)||{}).value||"").trim()};
     if(sh.charge&&!(num(sh.charge)>=0)){toast("Enter the carrier charge as a number.");return true}
