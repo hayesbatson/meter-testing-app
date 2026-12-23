@@ -83,7 +83,7 @@ const upsPkg = (p, ref, forShip) => ({ [forShip ? "Packaging" : "PackagingType"]
   PackageWeight: { UnitOfMeasurement: { Code: "LBS" }, Weight: String(p.weight) }, ...(ref && forShip ? { ReferenceNumber: [{ Value: s(ref, 35) }] } : {}) });
 
 /* ---------- rates ---------- */
-/* FedEx Ground isn't certified yet (Dec 8, 2026: Express approved, case 27826294). FEDEX_GROUND_OK = "1" turns it on once FedEx approves it. */
+/* FedEx Ground certified Dec 23, 2026 (case 27902873); Express Dec 8 (case 27826294). FEDEX_GROUND_OK = "1" allows it; "0" hides it again. */
 const FX_GROUND = ["FEDEX_GROUND", "GROUND_HOME_DELIVERY"];
 const fxGroundOff = env => fedexLive(env) && String(env.FEDEX_GROUND_OK || "") !== "1";
 async function fedexRates(env, to, pkgs) {
