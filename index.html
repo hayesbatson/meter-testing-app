@@ -75,6 +75,8 @@ table.list th{text-align:left;font-size:12px;text-transform:uppercase;letter-spa
 table.list td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
 table.list tr.click{cursor:pointer}
 table.list tr.click:hover td{background:var(--surface-2)}
+table.list tr.rungrp td{background:var(--accent-soft);border-top:2px solid var(--accent);white-space:normal}
+.runmeters{display:flex;flex-direction:column;gap:3px;margin-top:5px;font-size:13px}.runmeters a{color:inherit;text-decoration:none}.runmeters a:hover{text-decoration:underline}
 table.list td.num,table.list th.num{text-align:right}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
 .chip.pass{background:var(--pass-bg);color:var(--pass)}
@@ -523,7 +525,7 @@ function accList(m){const r=meterResult(m);return r.final.map(t=>t.pct===null?'<
 
 /* ----- jobs list + search ----- */
 let jobSearch="";
-function viewJobs(){
+function viewJobs(){benchFresh();
   const q=jobSearch.trim().toLowerCase();
   const prodJobs=ordersAll().filter(r=>!r.parentId).map(r=>{const st=prodJobStatus(r);const nx=r.order.scheduled?ordChildren(r).find(c=>c.order.status!=="Complete"):null;
     return {pj:r,id:"p"+r.id,client:r.customer,status:st,estimate:(r.est&&r.est.num)||(r.qbo&&r.qbo.docNumber)||"",po:r.po||"",createdAt:r.createdAt,received:"",scheduled:nx?nx.order.due:(r.order.due||"")}});
@@ -536,9 +538,9 @@ function viewJobs(){
       ${hits.map(m=>{const o=S.orders.get(m.orderId);return `<tr class="click" data-go="meter-${m.id}"><td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)}</b></td><td>${esc(o&&o.client)}</td><td>${esc(jobName(o))}${o&&o.resale?' <span class="jstat info">Resale</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${chip(meterResult(normalize(clone(m))).overall)}</td><td data-stop><button class="btn small" data-go="report-${m.id}">Report</button></td></tr>`}).join("")||'<tr><td colspan="7"><div class="empty">No meter has that work order or serial number.</div></td></tr>'}
       </tbody></table></div></div>`;
   }
-  const jobs=sortJobs(allJobs.filter(o=>!q||[o.client,o.estimate,o.po,o.workOrder,o.contact,...(o.pj?(o.pj.lines||[]).map(l=>l.name):[])].some(v=>String(v||"").toLowerCase().includes(q)))
+  const jobs=sortJobs(allJobs.filter(o=>!q||[o.client,o.estimate,o.po,o.workOrder,o.contact,...(o.pj?[]:benchRunsOfJob(o.id).map(r=>"run "+r.n)),...(o.pj?(o.pj.lines||[]).map(l=>l.name):[])].some(v=>String(v||"").toLowerCase().includes(q)))
     .filter(o=>q||jobFilter==="all"||(jobFilter==="now"?jobStatus(o)!=="Complete"&&!(o.scheduled&&o.scheduled>ordWindowEnd()):jobFilter==="later"?jobStatus(o)!=="Complete"&&o.scheduled&&o.scheduled>ordWindowEnd():jobFilter==="open"?jobStatus(o)!=="Complete":jobStatus(o)===jobFilter)));
-  const rows=jobs.map(o=>{
+  const rowHtml=(o,run)=>{
     if(o.pj){const r=o.pj;const nch=r.order.scheduled&&!r.parentId?ordChildren(r).length:0;
       return `<tr class="click" data-go="sale-${r.id}"><td><span class="jstat info">Product</span></td><td><b>${esc(o.client)}</b> ${rushChip(o)}${o.scheduled&&o.status!=="Complete"?` <span class="jstat info">Ships ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${nch?` <span class="jstat info">${nch} shipments</span>`:""}<div class="note">${(r.lines||[]).slice(0,3).map(l=>`${esc(l.qty)} × ${esc(l.name)}`).join(", ")}${(r.lines||[]).length>3?"…":""}</div></td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td colspan="7" class="note">Order ${reqRef(r)} · shipping step: ${esc(r.order.status)}${buyOpen(r).length?" · vendor parts to order":""}</td></tr>`}
     const ms=metersOf(o.id);const res=ms.map(m=>meterResult(normalize(clone(m))));
@@ -546,9 +548,15 @@ function viewJobs(){
     const appr=ms.filter(m=>m.status==="approved").length;
     const wos=ms.map(m=>num(m.wo)).filter(n=>n!==null).sort((a,b)=>a-b);
     const nn=(o.notes||[]).length;const last=nn?[...o.notes].sort((a,b)=>b.at-a.at)[0]:null;
-    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><span class="jstat ${o.fieldJob?"warn":"none"}">${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</span></td><td><b>${esc(o.client)}</b> ${rushChip(o)}${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
+    return `<tr class="click" data-go="${o.batch?"batch-"+o.id+".job":"job-"+o.id}"><td><span class="jstat ${o.fieldJob?"warn":"none"}">${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</span></td><td><b>${esc(o.client)}</b> ${rushChip(o)}${o.scheduled&&jobStatus(o)!=="Complete"?` <span class="jstat ${o.scheduled<today()?"bad":"info"}">Scheduled ${esc(fmtDay(o.scheduled+"T12:00"))}</span>`:""}${o.batch?` <span class="jstat info">Batch · ${esc(o.batch.name||"")}</span><div class="note">${(o.batch.entered||0).toLocaleString()}${o.batch.manifestN?" of "+o.batch.manifestN.toLocaleString():""} entered · ${o.batch.pass||0} pass · ${o.batch.fail||0} fail${o.batch.look?` · <b>${o.batch.look} need a look</b>`:""}${o.batch.finish&&!o.batch.approved?" · likely done "+esc(o.batch.finish):""}</div>`:""}${nn?` <span class="jstat info" title="${esc(last.text)}">${nn} note${nn>1?"s":""}</span>`:""}${run?benchJobMeters(run,o.id):benchRunsOfJob(o.id).map(r=>" "+benchChip(r)).join("")}</td><td>${jsChip(o)}</td><td class="mono">${esc(o.estimate)||'<span class="muted">—</span>'}</td><td class="mono">${esc(o.po)||'<span class="muted">—</span>'}</td><td>${APPROVAL[o.approval]||'<span class="muted">—</span>'}</td><td>${fmtDate(o.received)}</td>
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
-      <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`}).join("");
+      <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`};
+  const shipped=o=>["Shipped","Complete"].includes(jobStatus(o));const grouped=new Set();
+  const groups=benchDoneRuns().map(run=>{const rm=benchRunMeters(run);const ids=new Set(rm.map(x=>String(x.m.orderId)));const js=jobs.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)));
+    if(!js.length)return "";js.forEach(o=>grouped.add(o.id));const appr=rm.filter(x=>x.m.status==="approved").length;const hid=ids.size-js.length;
+    return `<tr class="rungrp"><td colspan="12"><div class="row spread"><div><b>Bench run ${esc(run.n)}</b> <span class="note">${esc(run.size||"")} inlet · tested ${fmtDate(run.date)}${run.tech?" by "+esc(run.tech):""} · ${rm.length} meter${rm.length===1?"":"s"} from ${ids.size} job${ids.size===1?"":"s"} · ${appr} of ${rm.length} approved${hid?` · ${hid} job${hid===1?"":"s"} shipped or not in this view`:""}</span></div><button class="btn small" data-go="bench-${esc(run.id)}">Open run</button></div></td></tr>`+js.map(o=>rowHtml(o,run)).join("")}).join("");
+  const rest=jobs.filter(o=>!grouped.has(o.id));
+  const rows=groups+(groups&&rest.length?`<tr class="rungrp"><td colspan="12"><b>Other jobs</b> <span class="note">not in a finished bench run, or already shipped</span></td></tr>`:"")+rest.map(o=>rowHtml(o)).join("");
   return `<div class="stack">
     <div class="row spread"><h1>Jobs</h1><div class="row"><a class="btn" href="#bench">Bench runs</a><a class="btn" href="#resale">Resale certificates</a><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
     <div id="newjob" hidden></div>
@@ -563,6 +571,9 @@ function viewJobs(){
     <tbody>${rows||`<tr><td colspan="12"><div class="empty">${q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
   </div>`;
 }
+/* the meters one job had in one run, for its row in that run's group (+ how many of the job's meters weren't in it) */
+function benchJobMeters(run,oid){const mine=benchRunMeters(run).filter(x=>String(x.m.orderId)===String(oid));const more=metersOf(oid).length-mine.length;
+  return `<div class="runmeters">${mine.map(({pos,m})=>`<a href="#meter-${esc(m.id)}" data-go="meter-${esc(m.id)}">${pos?`<span class="note">Pos. ${esc(pos)}</span> `:""}<span class="wo">${esc(m.wo||"—")}</span> <span class="mono">${esc(m.serial||"no serial")}</span></a>`).join("")}${more>0?`<span class="note">+ ${more} meter${more===1?"":"s"} on this job not in run ${esc(run.n)}</span>`:""}</div>`}
 function jobFields(o,pre,data){
   const a=o.approval||"";
   const pu=data&&jobPickup(o);const cur=jobStatus(o);
@@ -591,11 +602,11 @@ function newJobForm(){
 function viewJob(id){
   {const ro=S.orders.get(id);if(ro&&ro.resale)return viewResaleJob(ro)}
   {const bo=S.orders.get(id);if(bo&&bo.batch){setTimeout(()=>{location.replace("#batch-"+id+".job")},0);return `<div class="empty">Opening the batch job…</div>`}}
-  const o=S.orders.get(id);if(!o)return notFound("job");
+  const o=S.orders.get(id);if(!o)return notFound("job");benchFresh();
   const ms=metersOf(id);
-  const rows=ms.map(m=>{const r=meterResult(normalize(clone(m)));
+  const rows=ms.map(m=>{const br=benchRunOfMeter(m.id);const r=meterResult(normalize(clone(m)));
     return `<tr class="click" data-go="meter-${m.id}" data-mrow="${m.id}"><td data-stop class="draghandle" data-drag="${m.id}" title="Drag to change the order" aria-label="Drag to reorder">⋮⋮</td><td data-stop><input type="checkbox" id="sel-${m.id}" data-sel="${m.id}" ${S.sel.has(m.id)?"checked":""} aria-label="Select meter ${esc(m.serial)}"></td>
-    <td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)||'<span class="muted">no serial</span>'}</b></td><td>${esc(m.size)}</td><td>${esc(tl(m.type))}${m.custom?' <span class="note">custom</span>':""}</td>
+    <td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)||'<span class="muted">no serial</span>'}</b>${br?" "+benchChip(br):""}</td><td>${esc(m.size)}</td><td>${esc(tl(m.type))}${m.custom?' <span class="note">custom</span>':""}</td>
     <td class="accs">${accList(normalize(clone(m)))}</td>
     <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
@@ -624,12 +635,20 @@ function viewJob(id){
    {runs:{id:{id,n,size,date,tech,status:"open"|"done",tests:[{gpm,rs,re}],meters:[{id,pos}],createdAt,by,doneAt}}}; results are
    written straight into each meter (before[i] gpm/rs/re/start/end, volMode "rig", testDate, tech, benchRun, benchPos), so the
    meter page, certificates and approvals work as usual. */
-const BENCH={state:"idle",data:{runs:{}},pick:new Set(),adding:false,saveT:null,dirty:new Set(),saving:false,err:""};
-async function benchLoad(force){if(BENCH.state==="loading"||(!force&&BENCH.state==="ready"))return;BENCH.state="loading";
+const BENCH={state:"idle",at:0,data:{runs:{}},pick:new Set(),adding:false,saveT:null,dirty:new Set(),saving:false,err:""};
+async function benchLoad(force){if(BENCH.state==="loading"||(!force&&BENCH.state==="ready"))return;BENCH.state="loading";BENCH.at=Date.now();
   try{const {data}=await Store.getJson("bench/runs.json");BENCH.data=data&&data.runs?data:{runs:{}};BENCH.state="ready"}catch(e){BENCH.state="error";BENCH.err=e.message}softRender()}
 const benchRuns=()=>Object.values(BENCH.data.runs||{}).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 /* runs group meters by inlet size: AWWA test flows follow the inlet, so 5/8" and 5/8"x3/4" go in the same run */
 const benchSize=v=>{let t=String(v||"").trim().split(/\s*[x×X]\s*/)[0].replace(/["”″]|in(ch(es)?)?\.?$/gi,"").trim();return t?t+'"':""};
+/* v1.75 (Connor): finished runs on the Jobs page. Each finished run is a group of the jobs that had meters in it, with those meters'
+   WOs and serials, until the jobs ship; a job with meters in two runs shows under both. Nothing extra is stored: it all comes from runs.json. */
+function benchFresh(){if(!BENCH.dirty.size&&!BENCH.saving&&Date.now()-BENCH.at>55000)setTimeout(()=>benchLoad(true),0)}
+const benchDoneRuns=()=>benchRuns().filter(r=>r.status==="done").sort((a,b)=>(num(b.n)||0)-(num(a.n)||0));
+const benchRunMeters=run=>(run.meters||[]).map(x=>({pos:x.pos,m:S.meters.get(String(x.id))})).filter(x=>x.m).sort((a,b)=>(num(a.pos)||999)-(num(b.pos)||999));
+const benchRunsOfJob=oid=>benchDoneRuns().filter(r=>benchRunMeters(r).some(x=>String(x.m.orderId)===String(oid)));
+const benchRunOfMeter=id=>benchDoneRuns().find(r=>(r.meters||[]).some(x=>String(x.id)===String(id)));
+const benchChip=r=>`<a class="jstat info" href="#bench-${esc(r.id)}" data-go="bench-${esc(r.id)}" title="Open bench run ${esc(r.n)}">Run ${esc(r.n)}</a>`;
 const benchOpenIds=()=>{const set=new Set();benchRuns().filter(r=>r.status!=="done").forEach(r=>(r.meters||[]).forEach(x=>set.add(String(x.id))));return set};
 const meterUntested=m=>!isStrap(m)&&evalTests(normalize(clone(m)),"before").every(t=>t.pct===null);
 function benchCandidates(size){const inRun=benchOpenIds();
@@ -726,7 +745,7 @@ document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.c
   if(act==="bench-rm"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Remove?";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
     run.meters=(run.meters||[]).filter(z=>String(z.id)!==a.dataset.id);await benchSaveRun(run);const m=S.meters.get(a.dataset.id);if(m&&m.benchRun===run.id){const {benchRun,benchPos,...rest}=m;await put("meters",m.id,rest)}
     toast("Taken out of the run (any results stay on the meter)");render();return}
-  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} is complete. Review and approve the meters on each job as usual.`);render();return}
+  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} is complete. Its jobs are grouped under Run ${run.n} on the Jobs page.`);render();return}
   if(act==="bench-reopen"){run.status="open";await benchSaveRun(run);render();return}
   if(act==="bench-del"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to delete the run";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Delete this run"}},4000);return}
     await updateJson("bench/runs.json",j=>{if(j.runs)delete j.runs[run.id];return j},{runs:{}});delete BENCH.data.runs[run.id];toast("Run deleted; meter results kept");go("bench");return}
@@ -1680,7 +1699,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.74.5";
+const APP_VERSION="1.75.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -2065,7 +2084,7 @@ function histHits(q){
     </tbody></table></div></div>`;
 }
 /* ---------- job status ---------- */
-const JOB_STATUSES=["Scheduled","Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Shipped","Complete"];
+const JOB_STATUSES=["Scheduled","Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Approved by customer","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Shipped","Complete"];
 /* v1.43: one status list for every job. Product orders are jobs too (stored on MTA Requests with order.status = a shipping step);
    the same step is labeled by job type. Stored values stay the service names, so nothing old needs changing. */
 const JS_LABEL_ALL={"Products on order":"Waiting on parts","Needs followup":"Needs follow-up"};
@@ -2077,7 +2096,7 @@ function prodJobStatus(r){if(!r||!r.order)return r&&r.est&&r.est.status==="Pendi
   if(r.order.scheduled&&!r.parentId){const open=ordChildren(r).filter(c=>c.order.status!=="Complete");if(!open.length)return "Complete";return ORD2JS[open[0].order.status]||"Scheduled"}
   return ORD2JS[r.order.status]||"Ready for service"}
 function ordStepFor(js,r){const cur=r&&r.order&&r.order.status;return {"Scheduled":"Scheduled","Products on order":"Waiting on parts","Ready for service":"Ready to fill","Service in progress":"Filling","Ready to ship":["Packed","Awaiting pick up"].includes(cur)?cur:"Packed","Shipped":"Picked up","Complete":"Complete"}[js]||null}
-const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
+const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Approved by customer":"approved","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
 const jobStatus=o=>JOB_STATUSES.includes(o&&o.status)?o.status:"Not received";
 /* RUSH: a job or product order the customer is pushing for. Stored on the job (o.rush) or on the order (r.order.rush): {reason,at,by}. Shown until the job is shipped/complete. */
 const rushRec=x=>x&&(x.pj?x.pj.order:(x.kind==="sale"?x.order:x));
@@ -4823,14 +4842,14 @@ async function sopsLoad(force){if(SOPS.state==="loading")return;if(SOPS.state===
     if(seed.length)SOPS.data=await updateJson("salesops.json",j=>{j.items=j.items||{};seed.forEach(e=>{const k="qe:"+e.id;if(j.items[k])return;j.items[k]={notes:e.memo?[{at:Date.parse(e.updated||e.created)||Date.now(),by:"QuickBooks memo",text:e.memo}]:[],qbProgress:sopsQbProg(e),progress:sopsMapProg(sopsQbProg(e)),updatedAt:0}});return j},{items:{},meetings:[]});
     SOPS.state="ready";SOPS.at=Date.now();SOPS.err=""}catch(e){SOPS.state="error";SOPS.err=e.message}render()}
 const sopsQbProg=e=>{const c=e.custom||{};const k=Object.keys(c).find(n=>/progress|status/i.test(n));return k?c[k]:""};
-const sopsMapProg=v=>{v=String(v||"").toLowerCase();if(!v)return "";return JOB_STATUSES.find(s=>s.toLowerCase()===v)||JOB_STATUSES.find(s=>v.includes(s.toLowerCase())||s.toLowerCase().includes(v))||""};
+const sopsMapProg=v=>{v=String(v||"").toLowerCase();if(!v)return "";return JOB_STATUSES.find(s=>s.toLowerCase()===v)||JOB_STATUSES.find(s=>v.includes(s.toLowerCase())||(s!=="Approved by customer"&&s.toLowerCase().includes(v)))||""};
 const sopsItem=k=>SOPS.data.items[k]||{notes:[]};
 async function sopsSave(k,fn){SOPS.data=await updateJson("salesops.json",j=>{j.items=j.items||{};const it={notes:[],...(j.items[k]||{})};fn(it);it.updatedAt=Date.now();j.items[k]=it;return j},{items:{},meetings:[]})}
 const daysSince=d=>d?Math.floor((Date.now()-(typeof d==="number"?d:Date.parse(String(d).length===10?d+"T12:00":d)))/864e5):null;
 /* v1.41: link the queues to Orders and jobs.
    QuickBooks-only product estimates (no Service items) use the Orders steps as Progress; picking one, or marking the estimate Accepted, brings the
    estimate into the app (sopsQeToSale) and creates the order. Testing estimates link to their job by QuickBooks id or by the estimate number typed on the job. */
-const SOPS_AFTER_OK=["Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Complete"];
+const SOPS_AFTER_OK=["Approved by customer","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Complete"];
 function sopsJobFor(e){const all=[...S.orders.values()].filter(o=>!o.batch);const byId=all.find(o=>o.qbo&&String(o.qbo.id)===String(e.id));if(byId)return byId;
   const n=String(e.docNumber||"");if(!n)return null;const m=all.filter(o=>!o.est&&(String(o.estimate||"").match(/\d+/g)||[]).includes(n));
   return m.find(o=>ckey(o.client)===ckey(e.customer))||(m.length===1?m[0]:null)}
@@ -4855,7 +4874,7 @@ async function sopsOrderTo(rec,v){const notes=[];const id=rec.id;const fr=()=>RE
     if(rec.order&&rec.order.cancelled)await saveReq(rec,{order:{...rec.order,cancelled:null},status:"won",est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:userBy()}});
     else{notes.push(...(await ordCreateFromSale(rec,{status:v&&v!=="Scheduled"?v:undefined})).map(String));const bn=await buyPlanAll(fr());if(bn)notes.push(bn.trim())}}
   const r=fr();if(v&&r.order&&r.order.status!==v&&!(r.order.scheduled&&!r.parentId))await ordSet(r,v);return notes}
-/* job status → estimate (v1.42): moving a job to Ready for service or later accepts its Pending estimate, in the app and in QuickBooks */
+/* job status → estimate (v1.42): moving a job to Approved by customer, Ready for service or later accepts its Pending estimate, in the app and in QuickBooks */
 async function jobEstSync(n,prev){if(!SOPS_AFTER_OK.includes(n.status)||SOPS_AFTER_OK.includes(prev))return "";const by=userBy();
   if(n.est){if(n.est.status!=="Pending")return "";const est={...n.est,status:"Accepted",statusAt:Date.now(),statusBy:by};await put("orders",n.id,{...S.orders.get(n.id),est});let note="";
     if(est.qboId&&qbOn()){try{await qbCall(`/estimate/${encodeURIComponent(est.qboId)}/status`,{method:"POST",json:{status:"Accepted"}})}catch(x){note=" (QuickBooks didn't update: "+x.message+")"}}
