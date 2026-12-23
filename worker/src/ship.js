@@ -168,7 +168,9 @@ async function fedexPickupTimes(env, b) {
   if (opt.cutOffTime && b.date === today && nowMin > hm(opt.cutOffTime)) throw new Error(`Today's FedEx ${b.express ? "Express" : "Ground"} pickup had to be booked by ${hhmm(hm(opt.cutOffTime))}. Book it for the next business day.`);
   const readyOpts = (opt.readyTimeOptions || []).map(hm), lateOpts = (opt.latestTimeOptions || []).map(hm);
   const want = hm(b.ready || "13:00");
-  let ready = readyOpts.length ? (readyOpts.filter(x => x <= want).pop() ?? readyOpts[0]) : want;
+  // earliest ready time FedEx offers (not before now): the labels are already printed, and it gives the earliest "reachable until" time
+  const floor = b.date === today ? nowMin : 0;
+  let ready = readyOpts.length ? (readyOpts.find(x => x >= floor) ?? readyOpts[readyOpts.length - 1]) : want;
   const access = opt.accessTime ? (opt.accessTime.hours || 0) * 60 + (opt.accessTime.minutes || 0) : 0;
   const needClose = Math.max(hm(b.close || "16:30"), ready + access);
   let close = lateOpts.length ? (lateOpts.find(x => x >= needClose) ?? lateOpts[lateOpts.length - 1]) : needClose;
