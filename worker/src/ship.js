@@ -166,7 +166,7 @@ async function fedexPickup(env, b) {
 async function upsPickup(env, b) {
   const j = await ups(env, "/api/pickupcreation/v2409/pickup", { PickupCreationRequest: { RatePickupIndicator: "Y", Shipper: { Account: { AccountNumber: env.UPS_ACCOUNT, AccountCountryCode: "US" } },
     PickupDateInfo: { CloseTime: (b.close || "16:30").replace(":", ""), ReadyTime: (b.ready || "13:00").replace(":", ""), PickupDate: String(b.date).replace(/-/g, "") },
-    PickupAddress: { CompanyName: FROM.company, ContactName: FROM.attn, AddressLine: [FROM.street1, FROM.street2], City: FROM.city, StateProvince: FROM.state, PostalCode: FROM.zip, CountryCode: "US", ResidentialIndicator: "N", Phone: { Number: FROM.phone } },
+    PickupAddress: { CompanyName: FROM.company, ContactName: FROM.attn, AddressLine: [FROM.street1, FROM.street2].filter(Boolean).join(" ").slice(0, 73), City: FROM.city, StateProvince: FROM.state, PostalCode: FROM.zip, CountryCode: "US", ResidentialIndicator: "N", Phone: { Number: FROM.phone } },
     AlternateAddressIndicator: "N", PickupPiece: [{ ServiceCode: "003", Quantity: String(Math.max(1, Number(b.count) || 1)), DestinationCountryCode: "US", ContainerCode: "01" }],
     TotalWeight: { Weight: String(Math.max(1, Math.ceil(Number(b.weight) || 1))), UnitOfMeasurement: "LBS" }, OverweightIndicator: "N", PaymentMethod: "01" } });
   const r = j.PickupCreationResponse || {};
