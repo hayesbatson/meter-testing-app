@@ -245,11 +245,6 @@ export async function handleShip(req, env, url, json, verifyUser) {
       return json({ ...out, test: b.carrier === "FedEx" ? !fedexLive(env) : !upsLive(env) });
     }
     if (path === "/ship/pickupavail") return json(await fedexPickupAvail(env, b));
-    if (path === "/ship/pickuptry") { // temporary diagnostics (Dec 23): raw FedEx answer for a pickup body; books if FedEx accepts
-      const r = await fetch(fedexBase(env) + "/pickup/v1/pickups", { method: "POST", headers: { Authorization: "Bearer " + await fedexToken(env), "Content-Type": "application/json", "X-locale": "en_US" },
-        body: JSON.stringify({ associatedAccountNumber: { value: fxAcct(env) }, ...b.body, originDetail: { pickupLocation: { contact: { personName: FROM.attn, companyName: FROM.company, phoneNumber: FROM.phone }, address: fxAddr(FROM) }, ...(b.body.originDetail || {}) } }) });
-      return json({ status: r.status, body: await r.json().catch(() => ({})) });
-    }
     if (path === "/ship/pickup") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ""))) return json({ error: "Pick the pickup date." }, 400);
       const out = b.carrier === "FedEx" ? await fedexPickup(env, b) : b.carrier === "UPS" ? await upsPickup(env, b) : null;

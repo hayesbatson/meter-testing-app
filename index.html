@@ -1520,7 +1520,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.71";
+const APP_VERSION="1.72";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4150,14 +4150,19 @@ function shipJobsPanelHtml(){const d=today();
 /* today's pickups (Orders tab): book a driver once a day per carrier */
 async function pickLoad(){if(PICK.state!=="idle")return;PICK.state="loading";
   try{const {data}=await Store.getJson("ship/pickups.json");PICK.data=data||{};PICK.state="ready"}catch(e){if(e.status===404){PICK.data={};PICK.state="ready"}else{PICK.state="error";PICK.err=e.message}}render()}
+/* MAM's FedEx account is on Smart Pickup (Connor, Dec 23): the driver comes on days labels are created, and FedEx refuses on-call
+   same-day Ground pickups (SAMEDAY.PICKUP.UNAVAILABLE). So FedEx shows no Book button (except an Express "anyway"). */
+const FEDEX_SMART=true;
 function pickupPanelHtml(){if(!reqApi())return "";if(PICK.state==="idle"){setTimeout(pickLoad,0);return ""}if(PICK.state!=="ready")return "";
   const d=today();const day=PICK.data[d]||{};const all=shipAllToday();
   const row=c=>{const list=all.filter(s=>s.carrier===c);const b=day[c];const n=list.reduce((a,s)=>a+(s.pkgs||1),0);
+    if(c==="FedEx"&&FEDEX_SMART&&!b){const xp=list.some(s=>!/GROUND|HOME/.test(String(s.service||"")));
+      return `<div class="row" style="gap:8px"><b style="width:52px">${c}</b><span class="jstat info">Smart Pickup</span> <span class="note">${n?`${n} box${n>1?"es":""} labeled today: `:""}FedEx sends the driver automatically on days we print FedEx labels. Nothing to book.</span>${n&&xp?`<button class="btn small" data-act="shp-pickup" data-car="FedEx" ${PICK.busy?"disabled":""}>${PICK.busy==="FedEx"?"Booking…":"Book an Express pickup anyway"}</button>`:""}</div>`}
     return `<div class="row" style="gap:8px"><b style="width:52px">${c}</b>${b?`<span class="jstat approved">Pickup booked</span> <span class="note">confirmation ${esc(b.confirmation||"")} · ${fmtTime(b.at)}${b.by?" by "+esc(b.by):""}${b.test?" · test system":""}</span>`
       :`<span class="note">${n?`${n} box${n>1?"es":""} labeled today`:"Nothing labeled today"}</span>${n?`<button class="btn small" data-act="shp-pickup" data-car="${c}" ${PICK.busy?"disabled":""}>${PICK.busy===c?"Booking…":`Book a ${c} pickup for today`}</button>`:""}`}</div>`};
   const nBox=all.filter(s=>s.carrier==="FedEx"||s.carrier==="UPS").reduce((a,s)=>a+(s.pkgs||1),0);
   return ordGroup("pickups","Today's pickups",nBox,`<div class="row note">Packages ready <input id="pu-ready" data-shp="pu.ready" type="time" value="${esc(PICK.ready)}" style="width:auto"> · we close <input id="pu-close" data-shp="pu.close" type="time" value="${esc(PICK.close)}" style="width:auto"></div>
-    ${row("FedEx")}${row("UPS")}<span class="note">Book once a day, after the last label. The carrier bills any pickup fee; the ${money(shipHandling())} added to each Shipping line covers it.</span>`,`Book the FedEx or UPS driver for boxes labeled today${["FedEx","UPS"].some(c=>day[c])?` · ${["FedEx","UPS"].filter(c=>day[c]).join(" and ")} booked`:""}`)}
+    ${row("FedEx")}${row("UPS")}<span class="note">UPS: book once a day, after the last label. The carrier bills any pickup fee; the ${money(shipHandling())} added to each Shipping line covers it.</span>`,`${FEDEX_SMART?"FedEx comes automatically (Smart Pickup); book the UPS driver":"Book the FedEx or UPS driver"} for boxes labeled today${["FedEx","UPS"].some(c=>day[c])?` · ${["FedEx","UPS"].filter(c=>day[c]).join(" and ")} booked`:""}`)}
 document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-shp]");if(!el)return;const k=el.dataset.shp;const v=el.type==="checkbox"?el.checked:el.value;
   if(k.startsWith("pu.")){PICK[k.slice(3)]=v;return}if(!SHP)return;
   if(k.startsWith("to.")){SHP.to[k.slice(3)]=v;if(SHP.rates)SHP.stale=true}
