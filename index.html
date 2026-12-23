@@ -443,14 +443,14 @@ const rangeTxt=lim=>lim?`${lim[0].toFixed(1)}–${lim[1].toFixed(1)}%`:"no limit
 /* ---------- routing ---------- */
 function route(){
   const h=decodeURIComponent(location.hash.slice(1));
-  for(const p of ["job","meter","report","hist","email","cust","req","sale","find"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
+  for(const p of ["job","meter","report","hist","email","cust","req","sale","find","bench"]) if(h.startsWith(p+"-"))return{v:p,id:h.slice(p.length+1)};
   if(h.startsWith("order-"))return{v:"job",id:h.slice(6)};
   if(h==="qbo"||h.startsWith("qbo-"))return{v:"qbo",id:h.slice(4)};
   if(h.startsWith("fphoto-"))return{v:"fphoto",id:h.slice(7)};
   if(h.startsWith("fieldrep-"))return{v:"fieldrep",id:h.slice(9)};
   if(h.startsWith("bphone-"))return{v:"bphone",id:h.slice(7)};
   if(h.startsWith("batch-")){const [id,tab,n]=h.slice(6).split(".");return{v:"batch",id,tab:tab||"job",n}}
-  if(h==="reports"||h==="fxtest"||h==="shoptime"||h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders"||h==="resale")return{v:h};
+  if(h==="reports"||h==="fxtest"||h==="shoptime"||h==="review"||h==="setup"||h==="perf"||h==="customers"||h==="addrimport"||h==="requests"||h==="reqnew"||h==="desk"||h==="inq"||h==="jobs"||h==="orders"||h==="resale"||h==="bench")return{v:h};
   return{v:String(userName()).toLowerCase().startsWith("mid@")?"jobs":"desk"}; // the shop terminal opens on jobs; everyone else on the Sales desk
 }
 function go(h){if(location.hash==="#"+h)render();else location.hash=h}
@@ -475,6 +475,7 @@ function render(){
   if(r.v==="jobs")app.innerHTML=viewJobs();
   else if(r.v==="job")app.innerHTML=viewJob(r.id);
   else if(r.v==="resale")app.innerHTML=viewResale();
+  else if(r.v==="bench")app.innerHTML=r.id?viewBenchRun(r.id):viewBenchList();
   else if(r.v==="meter"){app.innerHTML=viewMeter(r.id);updateLive();fillPhotos()}
   else if(r.v==="hist")app.innerHTML=viewHist(r.id);
   else if(r.v==="email")app.innerHTML=viewEmail(r.id);
@@ -549,7 +550,7 @@ function viewJobs(){
       <td class="mono">${wos.length?(wos.length>1?`${wos[0]}–${wos[wos.length-1]}`:wos[0]):'<span class="muted">—</span>'}</td><td class="num">${ms.length}</td><td class="num">${p}</td><td class="num">${f?`<span style="color:var(--fail);font-weight:700">${f}</span>`:0}</td>
       <td>${ms.length?`${appr} of ${ms.length} approved`:'<span class="muted">No meters yet</span>'}</td></tr>`}).join("");
   return `<div class="stack">
-    <div class="row spread"><h1>Jobs</h1><div class="row"><a class="btn" href="#resale">Resale certificates</a><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
+    <div class="row spread"><h1>Jobs</h1><div class="row"><a class="btn" href="#bench">Bench runs</a><a class="btn" href="#resale">Resale certificates</a><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
     <div id="newjob" hidden></div>
     ${meterHits}
     ${histHits(q)}
@@ -617,6 +618,106 @@ function viewJob(id){
     <div class="row"><button class="btn small danger" data-act="del-job" data-id="${id}">Delete job</button></div>
   </div>`;
 }
+/* ===== Small test bench runs (v1.74, Connor): meters from several shop jobs tested together on the series bench.
+   One run = one meter size; the run holds the shared GPM and rig start/end per test (series bench: same reference volume for every
+   meter), each meter gets its own start/end reads and a bench position. Runs live in MeterTestingApp/bench/runs.json
+   {runs:{id:{id,n,size,date,tech,status:"open"|"done",tests:[{gpm,rs,re}],meters:[{id,pos}],createdAt,by,doneAt}}}; results are
+   written straight into each meter (before[i] gpm/rs/re/start/end, volMode "rig", testDate, tech, benchRun, benchPos), so the
+   meter page, certificates and approvals work as usual. */
+const BENCH={state:"idle",data:{runs:{}},pick:new Set(),adding:false,saveT:null,dirty:new Set(),saving:false,err:""};
+async function benchLoad(force){if(BENCH.state==="loading"||(!force&&BENCH.state==="ready"))return;BENCH.state="loading";
+  try{const {data}=await Store.getJson("bench/runs.json");BENCH.data=data&&data.runs?data:{runs:{}};BENCH.state="ready"}catch(e){BENCH.state="error";BENCH.err=e.message}softRender()}
+const benchRuns=()=>Object.values(BENCH.data.runs||{}).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+const benchOpenIds=()=>{const set=new Set();benchRuns().filter(r=>r.status!=="done").forEach(r=>(r.meters||[]).forEach(x=>set.add(String(x.id))));return set};
+const meterUntested=m=>!isStrap(m)&&evalTests(normalize(clone(m)),"before").every(t=>t.pct===null);
+function benchCandidates(size){const inRun=benchOpenIds();
+  return [...S.meters.values()].filter(m=>{const o=S.orders.get(m.orderId);if(!o||o.batch||o.fieldJob||o.resale)return false;
+    if(["Complete","Shipped","Ready to ship"].includes(jobStatus(o)))return false;if(m.setting==="Field"||isDual(m)||m.custom||m.pctDirect)return false;
+    if(inRun.has(String(m.id)))return false;if(size&&String(m.size||"").trim()!==size)return false;return meterUntested(m)})}
+async function benchSaveRun(run){await updateJson("bench/runs.json",j=>{j.runs=j.runs||{};j.runs[run.id]=run;return j},{runs:{}});BENCH.data.runs[run.id]=run}
+function viewBenchList(){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">${BENCH.state==="error"?"Couldn't load bench runs: "+esc(BENCH.err):"Loading bench runs…"}</div>`}
+  const runs=benchRuns();const sizes={};benchCandidates("").forEach(m=>{const k=String(m.size||"").trim()||"(no size)";sizes[k]=(sizes[k]||0)+1});
+  const row=r=>{const ms=(r.meters||[]).map(x=>S.meters.get(String(x.id))).filter(Boolean);const jobs=new Set(ms.map(m=>m.orderId));const done=ms.filter(m=>!meterUntested(m)).length;
+    return `<tr class="click" data-go="bench-${r.id}"><td><b>Run ${esc(r.n)}</b></td><td>${esc(r.size)}</td><td>${fmtDate(r.date)}</td><td>${esc(r.tech||"")}</td><td class="num">${ms.length}</td><td class="num">${jobs.size}</td><td>${done} of ${ms.length} with results</td><td>${r.status==="done"?'<span class="jstat approved">Done</span>':'<span class="jstat info">Open</span>'}</td></tr>`};
+  return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a></div><div class="row spread"><h1>Bench runs</h1></div>
+    <div class="note">Test meters from different jobs together on the small bench and enter all their results on one page. Pick a size to start a run.</div></div>
+    <div class="panel"><div class="hd"><h2>Start a run</h2></div><div class="bd">${Object.keys(sizes).length?`<div class="row" style="flex-wrap:wrap;gap:8px">${Object.entries(sizes).sort().map(([k,n])=>`<button class="btn" data-act="bench-new" data-size="${esc(k==="(no size)"?"":k)}">${esc(k)} <span class="muted">· ${n} untested</span></button>`).join("")}</div>`:'<div class="note">No untested shop meters right now.</div>'}</div></div>
+    <div class="panel"><div class="hd"><h2>Runs <span class="muted" style="font-weight:600">(${runs.length})</span></h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Run</th><th>Size</th><th>Date</th><th>Tech</th><th>Meters</th><th>Jobs</th><th>Progress</th><th></th></tr></thead>
+    <tbody>${runs.map(row).join("")||'<tr><td colspan="8"><div class="empty">No runs yet.</div></td></tr>'}</tbody></table></div></div></div>`}
+function benchPickHtml(run){const c=benchCandidates(run.size).filter(m=>!(run.meters||[]).some(x=>String(x.id)===String(m.id)));
+  const byJob={};c.forEach(m=>{(byJob[m.orderId]=byJob[m.orderId]||[]).push(m)});
+  const jobs=Object.entries(byJob).sort((a,b)=>String((S.orders.get(a[0])||{}).client).localeCompare(String((S.orders.get(b[0])||{}).client)));
+  return `<div class="panel"><div class="hd"><h2>Add ${esc(run.size||"")} meters to this run</h2><div class="row"><span class="note">${BENCH.pick.size} picked</span><button class="btn primary small" data-act="bench-add" ${BENCH.pick.size?"":"disabled"}>Add to the run</button><button class="btn small" data-act="bench-pickclose">Close</button></div></div>
+    <div class="bd stack">${jobs.length?jobs.map(([oid,ms])=>{const o=S.orders.get(oid)||{};return `<div><div class="row" style="gap:8px"><label class="toggle"><input type="checkbox" data-benchjob="${esc(oid)}" ${ms.every(m=>BENCH.pick.has(String(m.id)))?"checked":""}><b>${esc(o.client||"")}</b></label><span class="note">${esc(jobName(o))} · ${esc(jsLabel(jobStatus(o)))}${rushOf(o)?" · RUSH":""}</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:4px 16px;padding-left:26px">${ms.map(m=>`<label class="toggle" style="font-size:14px"><input type="checkbox" data-benchpick="${esc(m.id)}" ${BENCH.pick.has(String(m.id))?"checked":""}><span class="wo">${esc(m.wo||"")}</span> <span class="mono">${esc(m.serial||"no serial")}</span> <span class="note">${esc(m.mfr||"")} ${esc(tl(m.type)||"")}</span></label>`).join("")}</div></div>`}).join(""):'<div class="note">No other untested '+esc(run.size||"")+' shop meters.</div>'}</div></div>`}
+function viewBenchRun(id){if(BENCH.state!=="ready"){setTimeout(()=>benchLoad(),0);return `<div class="empty">Loading the run…</div>`}
+  const run=BENCH.data.runs[id];if(!run)return `<div class="empty">That bench run isn't here. <a href="#bench">Bench runs</a></div>`;
+  const ms=(run.meters||[]).map(x=>({x,m:S.meters.get(String(x.id))})).filter(r=>r.m).sort((a,b)=>(num(a.x.pos)||999)-(num(b.x.pos)||999));
+  const pts=ms.length?points(ms[0].m):STD.map(r=>({label:r.label,lim:null}));const lock=run.status==="done";
+  const tin=(i,k,ph)=>`<input class="num mono" style="width:90px" data-benchtest="${i}.${k}" value="${esc(((run.tests||[])[i]||{})[k]??"")}" inputmode="decimal" placeholder="${ph||""}" ${lock?"disabled":""}>`;
+  const shared=pts.map((pt,i)=>{const t=(run.tests||[])[i]||{};const v=num(t.re)!=null&&num(t.rs)!=null?num(t.re)-num(t.rs):null;
+    return `<tr><td><b>${esc(pt.label)}</b><div class="note">${rangeTxt(pt.lim)}</div></td><td>${tin(i,"gpm")}</td><td>${tin(i,"rs")}</td><td>${tin(i,"re")}</td><td class="num mono" data-benchvol="${i}">${v==null?"—":v.toFixed(3)}</td></tr>`}).join("");
+  const mrow=({x,m})=>{const o=S.orders.get(m.orderId)||{};const r=meterResult(normalize(clone(m)));
+    return `<tr data-benchrow="${esc(m.id)}"><td><input class="num" style="width:50px" data-benchpos="${esc(m.id)}" value="${esc(x.pos??"")}" ${lock?"disabled":""} aria-label="Bench position"></td>
+      <td><a href="#meter-${esc(m.id)}"><span class="wo">${esc(m.wo||"")}</span></a><div class="mono"><b>${esc(m.serial||"")}</b></div></td><td><a href="#job-${esc(o.id)}">${esc(o.client||"")}</a><div class="note">${esc(jobName(o))}${rushOf(o)?' <span class="jstat rush">RUSH</span>':""}</div></td>
+      ${pts.map((pt,i)=>{const t=(m.before||[])[i]||{};return `<td><input class="num mono" style="width:86px" data-benchread="${esc(m.id)}.${i}.start" value="${esc(t.start??"")}" inputmode="decimal" placeholder="start" ${lock?"disabled":""}><br><input class="num mono" style="width:86px;margin-top:2px" data-benchread="${esc(m.id)}.${i}.end" value="${esc(t.end??"")}" inputmode="decimal" placeholder="end" ${lock?"disabled":""}></td><td class="num mono" data-benchpct="${esc(m.id)}.${i}">${benchPctCell(m,i)}</td>`}).join("")}
+      <td data-benchres="${esc(m.id)}">${chip(r.overall)}</td><td>${lock?"":`<button class="btn small" data-act="bench-rm" data-id="${esc(m.id)}" title="Take this meter out of the run">✕</button>`}</td></tr>`};
+  return `<div class="stack"><div><div class="crumb"><a href="#jobs">Jobs</a> › <a href="#bench">Bench runs</a></div>
+    <div class="row spread"><h1>Bench run ${esc(run.n)} · ${esc(run.size||"")} ${lock?'<span class="jstat approved">Done</span>':""}</h1><div class="row">
+      <span class="note" id="bench-status">${BENCH.saving?"Saving…":BENCH.dirty.size?"Unsaved changes":"All changes saved"}</span>
+      ${lock?`<button class="btn small" data-act="bench-reopen">Reopen</button>`:`<button class="btn" data-act="bench-pick">Add meters</button><button class="btn primary" data-act="bench-done">Run finished</button>`}</div></div></div>
+    <div class="panel"><div class="bd grid g3"><label class="f">Test date<input type="date" data-benchf="date" value="${esc(run.date||"")}" ${lock?"disabled":""}></label><label class="f">Tested by<input data-benchf="tech" list="dl-techs" value="${esc(run.tech||"")}" ${lock?"disabled":""}></label><div class="note" style="align-self:end">${ms.length} meters from ${new Set(ms.map(r=>r.m.orderId)).size} jobs. Results save into each meter automatically.</div></div></div>
+    ${BENCH.adding&&!lock?benchPickHtml(run):""}
+    <div class="panel"><div class="hd"><h2>Bench tests <span class="note">same for every meter in the run</span></h2></div><div class="tablewrap"><table class="list"><thead><tr><th>Test</th><th>GPM</th><th>Rig start</th><th>Rig end</th><th>Test volume (gal)</th></tr></thead><tbody>${shared}</tbody></table></div></div>
+    <div class="panel"><div class="hd"><h2>Meters <span class="muted" style="font-weight:600">(${ms.length})</span></h2></div><div class="tablewrap"><table class="list benchgrid"><thead><tr><th>Pos.</th><th>WO / serial</th><th>Customer</th>${pts.map(pt=>`<th>${esc(pt.label)}<div class="note">meter start / end</div></th><th>%</th>`).join("")}<th>Result</th><th></th></tr></thead>
+    <tbody>${ms.map(mrow).join("")||`<tr><td colspan="${5+pts.length*2}"><div class="empty">No meters yet. Choose <b>Add meters</b>.</div></td></tr>`}</tbody></table></div></div>
+    <div class="row"><button class="btn small danger" data-act="bench-del">${lock?"Delete this run":"Delete this run"}</button><span class="note">Deleting a run keeps every meter's results.</span></div></div>`}
+function benchPctCell(m,i){const t=evalTests(normalize(clone(m)),"before")[i];if(!t||t.pct===null)return '<span class="muted">—</span>';
+  const p=(Math.round(t.pct*100)/100).toFixed(2);return t.pass===false?`<b style="color:var(--fail)">${p}</b>`:t.pass?`<span style="color:var(--pass,inherit)">${p}</span>`:p}
+/* copy the run's shared values into one meter (in memory) */
+function benchApply(run,m){const pts=points(m);const b=[...(m.before||[])];
+  pts.forEach((pt,i)=>{const t=(run.tests||[])[i]||{};b[i]={...(b[i]||{}),gpm:t.gpm??"",rs:t.rs??"",re:t.re??""}});
+  const x=(run.meters||[]).find(z=>String(z.id)===String(m.id))||{};
+  return {...m,before:b,volMode:"rig",pctDirect:false,testDate:run.date||m.testDate,tech:run.tech||m.tech,benchRun:run.id,benchPos:x.pos??""}}
+function benchRefresh(run){(run.meters||[]).forEach(x=>{const m=S.meters.get(String(x.id));if(!m)return;const mm=benchApply(run,m);
+  points(mm).forEach((pt,i)=>{const c=document.querySelector(`[data-benchpct="${CSS.escape(String(m.id))}.${i}"]`);if(c)c.innerHTML=benchPctCell(mm,i)});
+  const rc=document.querySelector(`[data-benchres="${CSS.escape(String(m.id))}"]`);if(rc)rc.innerHTML=chip(meterResult(normalize(clone(mm))).overall)});
+  (run.tests||[]).forEach((t,i)=>{const c=document.querySelector(`[data-benchvol="${i}"]`);if(c){const v=num(t.re)!=null&&num(t.rs)!=null?num(t.re)-num(t.rs):null;c.textContent=v==null?"—":v.toFixed(3)}})}
+function benchStatus(){const el=$("#bench-status");if(el)el.textContent=BENCH.saving?"Saving…":BENCH.dirty.size?"Unsaved changes":"All changes saved"}
+function benchQueue(){clearTimeout(BENCH.saveT);benchStatus();BENCH.saveT=setTimeout(benchFlush,1200)}
+async function benchFlush(){const id=route().id;const run=BENCH.data.runs[id];if(!run||BENCH.saving||!BENCH.dirty.size)return;BENCH.saving=true;benchStatus();
+  const todo=[...BENCH.dirty];BENCH.dirty.clear();
+  try{if(todo.includes("run"))await benchSaveRun(run);
+    const all=todo.includes("run")?(run.meters||[]).map(x=>String(x.id)):todo.filter(k=>k!=="run");
+    for(const mid of new Set(all)){const m=S.meters.get(mid);if(m)await put("meters",mid,benchApply(run,m))}}
+  catch(e){todo.forEach(k=>BENCH.dirty.add(k));toast("Couldn't save the run: "+e.message)}
+  BENCH.saving=false;benchStatus();if(BENCH.dirty.size)benchQueue()}
+document.addEventListener("input",e=>{const t=e.target;if(!t||!t.dataset)return;const id=route().v==="bench"&&route().id;if(!id)return;const run=BENCH.data.runs[id];if(!run)return;
+  if(t.dataset.benchtest){const [i,k]=t.dataset.benchtest.split(".");run.tests=run.tests||[];run.tests[+i]={...(run.tests[+i]||{}),[k]:t.value.trim()};BENCH.dirty.add("run");benchRefresh(run);benchQueue()}
+  else if(t.dataset.benchread){const [mid,i,k]=t.dataset.benchread.split(".");const m=S.meters.get(mid);if(!m)return;const b=[...(m.before||[])];b[+i]={...(b[+i]||{}),[k]:t.value.trim()};S.meters.set(mid,{...m,before:b});BENCH.dirty.add(mid);benchRefresh(run);benchQueue()}
+  else if(t.dataset.benchpos){const x=(run.meters||[]).find(z=>String(z.id)===t.dataset.benchpos);if(x){x.pos=t.value.trim();BENCH.dirty.add("run");benchQueue()}}
+  else if(t.dataset.benchf){run[t.dataset.benchf]=t.value.trim();BENCH.dirty.add("run");benchQueue()}});
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset)return;
+  if(t.dataset.benchpick){t.checked?BENCH.pick.add(t.dataset.benchpick):BENCH.pick.delete(t.dataset.benchpick);render()}
+  else if(t.dataset.benchjob){const run=BENCH.data.runs[route().id];benchCandidates(run&&run.size).filter(m=>String(m.orderId)===t.dataset.benchjob).forEach(m=>t.checked?BENCH.pick.add(String(m.id)):BENCH.pick.delete(String(m.id)));render()}});
+document.addEventListener("click",async e=>{const a=e.target.closest&&e.target.closest("[data-act^='bench-']");if(!a)return;e.preventDefault();const act=a.dataset.act;const id=route().id;const run=id&&BENCH.data.runs[id];
+  try{
+  if(act==="bench-new"){a.disabled=true;const n=benchRuns().reduce((x,r)=>Math.max(x,num(r.n)||0),0)+1;const rid="b"+Date.now().toString(36);
+    const r={id:rid,n,size:a.dataset.size||"",date:today(),tech:S.myTech||"",status:"open",tests:[],meters:[],createdAt:Date.now(),by:userName()};await benchSaveRun(r);BENCH.adding=true;BENCH.pick.clear();go("bench-"+rid);return}
+  if(!run)return;
+  if(act==="bench-pick"){BENCH.adding=true;BENCH.pick.clear();render();return}
+  if(act==="bench-pickclose"){BENCH.adding=false;BENCH.pick.clear();render();return}
+  if(act==="bench-add"){const ids=[...BENCH.pick];let pos=(run.meters||[]).reduce((x,z)=>Math.max(x,num(z.pos)||0),0);
+    run.meters=[...(run.meters||[]),...ids.map(i=>({id:i,pos:String(++pos)}))];BENCH.pick.clear();BENCH.adding=false;await benchSaveRun(run);
+    for(const i of ids){const m=S.meters.get(i);if(m)await put("meters",i,benchApply(run,m))}toast(`${ids.length} meter${ids.length>1?"s":""} added to run ${run.n}`);render();return}
+  if(act==="bench-rm"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Remove?";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="✕"}},4000);return}
+    run.meters=(run.meters||[]).filter(z=>String(z.id)!==a.dataset.id);await benchSaveRun(run);const m=S.meters.get(a.dataset.id);if(m&&m.benchRun===run.id){const {benchRun,benchPos,...rest}=m;await put("meters",m.id,rest)}
+    toast("Taken out of the run (any results stay on the meter)");render();return}
+  if(act==="bench-done"){await benchFlush();run.status="done";run.doneAt=Date.now();await benchSaveRun(run);toast(`Run ${run.n} finished. Review and approve the meters on each job as usual.`);render();return}
+  if(act==="bench-reopen"){run.status="open";await benchSaveRun(run);render();return}
+  if(act==="bench-del"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to delete the run";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Delete this run"}},4000);return}
+    await updateJson("bench/runs.json",j=>{if(j.runs)delete j.runs[run.id];return j},{runs:{}});delete BENCH.data.runs[run.id];toast("Run deleted; meter results kept");go("bench");return}
+  }catch(err){toast("Couldn't do that: "+err.message);render()}},true);
 /* ===== Resale certificates (v1.73, Connor): certificates for new meters we buy and resell, using the manufacturer's factory test
    results typed in (percent entered directly). Stored as MTA Jobs with resale:true and status Complete, so they stay off the Jobs list,
    Sales desk, Shipping, timers and reports; their meters are normal MTA Meters, so a serial or work order search still finds them. */
@@ -1563,7 +1664,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.73";
+const APP_VERSION="1.74";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
