@@ -155,13 +155,33 @@ async function upsLabel(env, b, to, pkgs) {
 }
 
 /* ---------- pickups (one call books the driver; fees are charged by the carrier) ---------- */
+/* fit the requested ready/close times to what FedEx allows at the shop that day (it needs the packages reachable for accessTime, e.g. 6 h) */
+const hm = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+const hhmm = n => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
+async function fedexPickupTimes(env, b) {
+  let av; try { av = await fedexPickupAvail(env, b); } catch (e) { return { ready: b.ready || "13:00", close: b.close || "16:30" }; }
+  const carrier = b.express ? "FDXE" : "FDXG";
+  const opt = (av.options || []).find(o => o.carrier === carrier && o.pickupDate === b.date);
+  if (!opt || opt.available === false) throw new Error(`FedEx has no ${b.express ? "Express" : "Ground"} pickup at the shop on ${b.date}. Try the next business day.`);
+  const nowCT = new Date(Date.now() - 6 * 3600e3), nowMin = nowCT.getUTCHours() * 60 + nowCT.getUTCMinutes();
+  const today = nowCT.toISOString().slice(0, 10);
+  if (opt.cutOffTime && b.date === today && nowMin > hm(opt.cutOffTime)) throw new Error(`Today's FedEx ${b.express ? "Express" : "Ground"} pickup had to be booked by ${hhmm(hm(opt.cutOffTime))}. Book it for the next business day.`);
+  const readyOpts = (opt.readyTimeOptions || []).map(hm), lateOpts = (opt.latestTimeOptions || []).map(hm);
+  const want = hm(b.ready || "13:00");
+  let ready = readyOpts.length ? (readyOpts.filter(x => x <= want).pop() ?? readyOpts[0]) : want;
+  const access = opt.accessTime ? (opt.accessTime.hours || 0) * 60 + (opt.accessTime.minutes || 0) : 0;
+  const needClose = Math.max(hm(b.close || "16:30"), ready + access);
+  let close = lateOpts.length ? (lateOpts.find(x => x >= needClose) ?? lateOpts[lateOpts.length - 1]) : needClose;
+  return { ready: hhmm(ready), close: hhmm(close), cutOff: opt.cutOffTime ? hhmm(hm(opt.cutOffTime)) : "", changed: hhmm(ready) !== (b.ready || "13:00") || hhmm(close) !== (b.close || "16:30") };
+}
 async function fedexPickup(env, b) {
+  const t = await fedexPickupTimes(env, b); b = { ...b, ready: t.ready, close: t.close };
   const sameDay = b.date === new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
   const j = await fx(env, "/pickup/v1/pickups", { associatedAccountNumber: { value: fxAcct(env) }, originDetail: {
     pickupLocation: { contact: { personName: FROM.attn, companyName: FROM.company, phoneNumber: FROM.phone }, address: fxAddr(FROM) },
     readyDateTimestamp: `${b.date}T${b.ready || "13:00"}:00`, customerCloseTime: `${b.close || "16:30"}:00`, pickupDateType: sameDay ? "SAME_DAY" : "FUTURE_DAY", packageLocation: "FRONT" },
     carrierCode: b.express ? "FDXE" : "FDXG", totalWeight: { units: "LB", value: Math.max(1, Number(b.weight) || 1) }, packageCount: Math.max(1, Number(b.count) || 1) });
-  return { carrier: "FedEx", confirmation: j.output && j.output.pickupConfirmationCode || "", location: j.output && j.output.location || "" };
+  return { carrier: "FedEx", confirmation: j.output && j.output.pickupConfirmationCode || "", location: j.output && j.output.location || "", ready: t.ready, close: t.close, timesChanged: !!t.changed };
 }
 /* what FedEx offers at the shop for a carrier and day (no booking) */
 async function fedexPickupAvail(env, b) {

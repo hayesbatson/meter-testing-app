@@ -1520,7 +1520,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.70";
+const APP_VERSION="1.71";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4170,8 +4170,9 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
   if(act==="shp-rm-box"){if(SHP){SHP.pkgs.splice(+a.dataset.i,1);SHP.stale=!!SHP.rates}render();return true}
   if(act==="shp-pickup"){const c=a.dataset.car;const list=shipAllToday().filter(s=>s.carrier===c);PICK.busy=c;render();
     try{const r=await shipCall("/ship/pickup",{carrier:c,date:today(),ready:PICK.ready||"13:00",close:PICK.close||"16:30",count:list.reduce((x,s)=>x+(s.pkgs||1),0)||1,weight:Math.ceil(list.reduce((x,s)=>x+(num(s.weight)||1),0))||1,express:list.some(s=>!/GROUND|HOME/.test(String(s.service||"")))});
-      const d=today();PICK.data=await updateJson("ship/pickups.json",j=>{const cut=new Date(Date.now()-60*864e5).toISOString().slice(0,10);for(const k of Object.keys(j))if(k<cut)delete j[k];j[d]={...(j[d]||{}),[c]:{confirmation:r.confirmation||"",at:Date.now(),by,test:!!r.test}};return j},{});
-      toast(`${c} pickup booked${r.confirmation?": confirmation "+r.confirmation:""}`)}catch(e){toast(`Couldn't book the ${c} pickup: ${e.message}`)}PICK.busy="";render();return true}
+      const d=today();PICK.data=await updateJson("ship/pickups.json",j=>{const cut=new Date(Date.now()-60*864e5).toISOString().slice(0,10);for(const k of Object.keys(j))if(k<cut)delete j[k];j[d]={...(j[d]||{}),[c]:{confirmation:r.confirmation||"",at:Date.now(),by,test:!!r.test,...(r.ready?{ready:r.ready,close:r.close}:{})}};return j},{});
+      const t12=t=>{if(!t)return "";let [h,m]=t.split(":").map(Number);const ap=h>=12?"pm":"am";h=h%12||12;return `${h}:${String(m).padStart(2,"0")} ${ap}`};
+      toast(`${c} pickup booked${r.confirmation?": confirmation "+r.confirmation:""}${r.ready?`. Ready ${t12(r.ready)}, packages reachable until ${t12(r.close)}${r.timesChanged?" (FedEx's required pickup window)":""}`:""}`)}catch(e){toast(`Couldn't book the ${c} pickup: ${e.message}`)}PICK.busy="";render();return true}
   if(act==="shp-quote"){const t=shipQuoteTarget(a.dataset.pre);if(!t.customer){toast("Pick the customer first.");return true}
     SHP={mode:"quote",pre:a.dataset.pre,kind:"quote",id:t.id,to:shipToFor(t),pkgs:[{weight:"",length:"",width:"",height:""}],carriers:{FedEx:true,UPS:true},rates:null,pick:0};render();
     setTimeout(()=>{const el=document.getElementById(SHP&&SHP.to.street1?"shp-pk-0-weight":"shp-to-street1");if(el)el.focus()},0);return true}
