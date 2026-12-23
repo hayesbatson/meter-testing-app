@@ -21,7 +21,7 @@ CUSTOMER_APPROVERS = "connor@midamericameter.com,hayes@midamericameter.com"
 # FedEx / UPS: "sandbox" / "test" use the carriers' test systems (sample labels, nothing billed); "production" makes real, billed labels
 FEDEX_ENV = "production"
 FEDEX_GROUND_OK = "1"
-UPS_ENV = "test"
+UPS_ENV = "production"
 
 # Cloudflare Workers AI: transcribes Sales mailbox voicemails (OpenAI Whisper; nothing is stored)
 [ai]
