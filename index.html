@@ -286,7 +286,7 @@ tr.dragging .draghandle{cursor:grabbing}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <div class="brand">Mid America Meter <small>Meter Testing App</small></div>
+  <div class="brand">Mid America Meter <small>Meter Testing App <span id="appver" title="App version: refresh the page to get the newest"></span></small></div>
   <nav class="tabs" id="nav"></nav>
   <input id="gsearch" type="search" placeholder="Search everything" aria-label="Search everything: customers, orders, estimates, jobs, meters" style="width:200px" hidden>
   <div class="mode" id="mode">Connecting…</div>
@@ -555,13 +555,12 @@ function viewJobs(){benchFresh();
   const runGroups=benchDoneRuns().map(run=>{const rm=benchRunMeters(run);const ids=new Set(rm.map(x=>String(x.m.orderId)));return {run,rm,ids,js:jobs.filter(o=>!o.pj&&!shipped(o)&&ids.has(String(o.id)))}}).filter(g=>g.js.length);
   const runRows=()=>runGroups.map(({run,rm,ids,js})=>{const appr=rm.filter(x=>x.m.status==="approved").length;const hid=ids.size-js.length;
     return `<tr class="rungrp"><td colspan="12"><b>Bench run ${esc(run.n)}</b> <span class="note">${esc(run.size||"")} inlet · tested ${fmtDate(run.date)}${run.tech?" by "+esc(run.tech):""} · ${rm.length} meter${rm.length===1?"":"s"} from ${ids.size} job${ids.size===1?"":"s"} · ${appr} of ${rm.length} approved${hid?` · ${hid} job${hid===1?"":"s"} shipped or not in this view`:""}</span> <button class="btn small" style="margin-left:8px" data-go="bench-${esc(run.id)}">Open run</button></td></tr>`+js.map(o=>rowHtml(o,run)).join("")}).join("");
-  const shown=jobBench==="all"?jobs:jobBench==="runs"?[...new Set(runGroups.flatMap(g=>g.js))]:inArea(jobBench);
-  const rows=jobBench==="runs"?runRows():shown.map(o=>rowHtml(o,null,jobBench==="all"?"":jobBench)).join("");
+  const shown=q||jobBench==="all"?jobs:jobBench==="runs"?[...new Set(runGroups.flatMap(g=>g.js))]:inArea(jobBench);
+  const rows=jobBench==="runs"&&!q?runRows():shown.map(o=>rowHtml(o,null,jobBench==="all"||q?"":jobBench)).join("");
   return `<div class="stack">
     <div class="row spread"><h1>Jobs</h1><div class="row"><a class="btn" href="#bench">Bench runs</a><a class="btn" href="#resale">Resale certificates</a><input id="jsearch" type="search" placeholder="Work order, serial, client, estimate or PO" value="${esc(jobSearch)}" style="width:320px"><a class="btn" href="#shoptime">Log ${SHOP_LABEL.toLowerCase()} time</a><button class="btn primary" data-act="new-job">New job</button></div></div>
     <div id="newjob" hidden></div>
     ${meterHits}
-    ${histHits(q)}
     <div class="panel"><div class="hd"><h2>Jobs${q?` matching “${esc(jobSearch)}”`:""} <span class="muted" style="font-weight:600">(${shown.length})</span></h2>
       <div class="row" style="gap:4px">${(()=>{const open=[...S.orders.values(),...prodJobs].filter(o=>!o.resale&&(jobType==="batch"||!o.batch)&&jobStatus(o)!=="Complete"&&(jobType==="all"||jtype(o)===jobType));const lat=open.filter(o=>o.scheduled&&o.scheduled>ordWindowEnd()).length;
         return [["now",`Now (${open.length-lat})`],["later",`Later (${lat})`],["open","All open"],["all","All"]].map(([v,t])=>`<button class="btn small ${jobFilter===v?"primary":""}" data-act="jf" data-v="${v}">${t}</button>`).join("")})()}</div>
@@ -570,6 +569,7 @@ function viewJobs(){benchFresh();
     <div class="bd row" style="gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)" role="group" aria-label="View">${[["all","All jobs",jobs.length],...BENCH_AREAS.map(([k,name])=>[k,name,inArea(k).length]),["runs","Finished bench runs",runGroups.length]].map(([k,name,n])=>`<button class="btn small ${jobBench===k?"primary":""}" ${k==="runs"?'style="margin-left:12px"':""} data-act="jbench" data-v="${k}" aria-pressed="${jobBench===k}">${esc(name)} (${n})</button>`).join("")}</div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Type</th>${sortTh("client","Client")}${sortTh("status","Status")}${sortTh("estimate","QBO estimate")}<th>PO</th><th>Approval</th>${sortTh("received","Received")}${sortTh("wo","Work orders")}${sortTh("meters","Meters","num")}<th class="num">Pass</th><th class="num">Fail</th><th>Review</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="12"><div class="empty">${jobBench==="runs"?"No finished bench runs waiting to ship. A run shows here when the tech clicks <b>Run finished</b>.":jobBench!=="all"&&jobs.length?"No jobs in this view.":q?"No jobs match.":jobFilter!=="all"&&allJobs.length?"No jobs with this status. Choose All jobs to see the rest.":"No jobs yet. Choose <b>New job</b> to start one."}</div></td></tr>`}</tbody></table></div></div>
+    ${histHits(q)}
   </div>`;
 }
 /* the meters one job had in one run, for its row in that run's group (+ how many of the job's meters weren't in it) */
@@ -1718,7 +1718,8 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.0";
+const APP_VERSION="1.78.1";
+try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
