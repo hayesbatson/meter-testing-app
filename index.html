@@ -613,7 +613,7 @@ function viewJob(id){
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
   return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}${saPromptHtml(o)}${(()=>{const q=saReqFor(o);return q&&q.status!=="converted"?`<div class="note">Service Authorization ${esc(reqRef(q))} sent for this job: <a href="#req-${q.id}">${q.status==="submitted"?"<b>signed, add it to the job</b>":"waiting on the customer"}</a></div>`:""})()}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
-    <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${rushChip(o)} ${jsChip(o)} ${estStatusChip(o)}</h1>
+    <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${rushChip(o)} ${jsChip(o)} ${estStatusChip(o)}</h1>${mgrBoxHtml(o)}
       <div class="row">${rushOf(o)||["Complete","Shipped"].includes(jobStatus(o))?"":`<button class="btn danger" data-act="rush-open" data-kind="job" data-id="${id}">Mark as rush</button>`}<button class="btn primary" data-act="add-meter" data-id="${id}">Add meter</button></div></div></div>
     ${rushBoxHtml("job",id,o)}
     ${fieldPanel(o,ms)}
@@ -1558,6 +1558,8 @@ document.addEventListener("click",async e=>{
       if(s==="question"&&!String(m.question||"").trim()){toast("Type the question first.");$("#f-question").focus();return}
       m.status=s;if(s==="approved"&&!m.custom)m.limitsUsed=clone(S.limits[m.type]||null);if(s==="in_progress")delete m.limitsUsed;scheduleSave();await flushSave();
       const b=$("#stbadge");if(b){b.className="st "+s;b.textContent=STATUS[s]}$("#stbtns").innerHTML=statusButtons(m);toast(STATUS[s]);if(s==="approved")await checkJobApproved(m.orderId)}
+    else if(act==="mgr-approve"){if(!isAdmin())return;if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to approve";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Approve the job"}},5000);return}
+      a.disabled=true;try{const m=await jobMgrApprove(a.dataset.id||id);toast(`Approved${m?". But "+m:"; the shop was emailed to move it to Shipping"}.`)}catch(err){a.disabled=false;toast("Couldn't approve: "+err.message)}render();return}
     else if(act==="approve-all"){if(!isAdmin())return;const all=metersOf(id);const pick=all.some(m=>S.sel.has(m.id))?all.filter(m=>S.sel.has(m.id)):all;const list=pick.filter(m=>m.status!=="approved");if(!list.length)return;
       if(!confirmClick(a,`Click again to approve ${list.length} meter${list.length===1?"":"s"}`))return;a.disabled=true;let n=0;
       for(const m of list){a.textContent=`Approving ${n+1} of ${list.length}…`;const x={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)x.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",m.id,x);S.meters.set(m.id,x);n++}catch(err){toast(`Stopped at WO ${m.wo}: ${err.message||err.code}`);break}}
@@ -1657,7 +1659,8 @@ document.addEventListener("change",async e=>{
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
     if(t.dataset.of==="client"){const m=qboFor(n.client)?[]:qboMatches(n.client);if(autoMatch(n.client,m)){n.client=m[0].name;toast("Using the QuickBooks name: "+n.client)}
       if(fillFromQbo(n,false))toast((autoMatch(t.value,m)?"Using the QuickBooks name: "+n.client+". ":"")+"Filled contact and ship-to from QuickBooks")}S.orders.set(o.id,n);try{await put("orders",o.id,n);
-      if(t.dataset.of==="status"){const msg=await jobEstSync(n,jobStatus(o));if(msg)toast("Job status saved."+msg)}}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
+      if(t.dataset.of==="status"){const msg=await jobEstSync(n,jobStatus(o));if(msg)toast("Job status saved."+msg);
+        if(t.value===APPROVED_STATUS&&jobStatus(o)!==APPROVED_STATUS){const m=await jobApprovedMail(n);toast(m?"Saved. But "+m:"Approved; the shop was emailed to move it to Shipping")}}}catch(err){toast("Couldn't save: "+(err.message||err.code))}render();return}
   if(t.dataset.sel){t.checked?S.sel.add(t.dataset.sel):S.sel.delete(t.dataset.sel);render();return}
   if(t.dataset.selall){const ms=metersOf(t.dataset.selall);ms.forEach(m=>t.checked?S.sel.add(m.id):S.sel.delete(m.id));render();return}
   if(t.id==="rtech"){reviewTech=t.value;render();return}
@@ -1721,7 +1724,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.80.1";
+const APP_VERSION="1.80.2";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2110,7 +2113,7 @@ function histHits(q){
     </tbody></table></div></div>`;
 }
 /* ---------- job status ---------- */
-const JOB_STATUSES=["Scheduled","Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Approved by customer","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Shipped","Complete"];
+const JOB_STATUSES=["Scheduled","Not received","Needs evaluation","Products on order","Waiting for approval","Needs followup","Approved by customer","Ready for service","Service in progress","Service complete","Waiting for manager approval","Approved by manager","Ready to ship","Shipped","Complete"];
 /* v1.43: one status list for every job. Product orders are jobs too (stored on MTA Requests with order.status = a shipping step);
    the same step is labeled by job type. Stored values stay the service names, so nothing old needs changing. */
 const JS_LABEL_ALL={"Products on order":"Waiting on parts","Needs followup":"Needs follow-up"};
@@ -2122,7 +2125,7 @@ function prodJobStatus(r){if(!r||!r.order)return r&&r.est&&r.est.status==="Pendi
   if(r.order.scheduled&&!r.parentId){const open=ordChildren(r).filter(c=>c.order.status!=="Complete");if(!open.length)return "Complete";return ORD2JS[open[0].order.status]||"Scheduled"}
   return ORD2JS[r.order.status]||"Ready for service"}
 function ordStepFor(js,r){const cur=r&&r.order&&r.order.status;return {"Scheduled":"Scheduled","Products on order":"Waiting on parts","Ready for service":"Ready to fill","Service in progress":"Filling","Ready to ship":["Packed","Awaiting pick up"].includes(cur)?cur:"Packed","Shipped":"Picked up","Complete":"Complete"}[js]||null}
-const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Approved by customer":"approved","Ready for service":"info","Service in progress":"info","Service complete":"ok","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
+const JS_TONE={"Scheduled":"info","Shipped":"approved","Not received":"none","Needs evaluation":"warn","Products on order":"warn","Waiting for approval":"warn","Needs followup":"warn","Approved by customer":"approved","Ready for service":"info","Service in progress":"info","Service complete":"ok","Waiting for manager approval":"warn","Approved by manager":"approved","Ready to ship":"ok","Complete":"done"};
 const jobStatus=o=>JOB_STATUSES.includes(o&&o.status)?o.status:"Not received";
 /* RUSH: a job or product order the customer is pushing for. Stored on the job (o.rush) or on the order (r.order.rush): {reason,at,by}. Shown until the job is shipped/complete. */
 const rushRec=x=>x&&(x.pj?x.pj.order:(x.kind==="sale"?x.order:x));
@@ -3224,6 +3227,7 @@ function viewDesk(){
     ${isAdmin()?buyTodoHtml():""}
     ${isAdmin()?sopsDeskHtml():""}
     ${(()=>{const sj=[...S.orders.values()].filter(saNeeded);return sj.length?`<div class="panel"><div class="hd"><h2>Send the Service Authorization <span class="count">${sj.length}</span></h2><span class="note">Estimate accepted, no authorization on file</span></div><div class="bd stack" style="gap:8px">${sj.map(o=>saPromptHtml(o,true)).join("")}</div></div>`:""})()}
+    ${isAdmin()?(()=>{const wj=[...S.orders.values()].filter(o=>jobStatus(o)===JS_MGR);return wj.length?`<div class="panel"><div class="hd"><h2>Jobs waiting for your approval <span class="count">${wj.length}</span></h2></div><div class="bd stack">${wj.map(o=>`<div class="row spread fu"><div><b><a href="#job-${esc(o.id)}">${esc(o.client)} · ${esc(jobName(o))}</a></b> ${rushChip(o)}<div class="note">${metersOf(o.id).length} meters${o.po?" · PO "+esc(o.po):""}</div></div><a class="btn small primary" href="#job-${esc(o.id)}">Review</a></div>`).join("")}</div></div>`:""})():""}
     ${(()=>{const fj=[...S.orders.values()].filter(fieldNextDue);return fj.length?`<div class="panel"><div class="hd"><h2>Field jobs finished: book next year <span class="count">${fj.length}</span></h2><span class="note">Internal: sets the reminder to call the customer</span></div><div class="bd stack" style="gap:8px">${fj.map(o=>fieldNextHtml(o,true)).join("")}</div></div>`:""})()}
     ${(()=>{const sd=svcDue();return sd.length?`<div class="panel"><div class="hd"><h2>Call to schedule <span class="count">${sd.length}</span></h2><span class="note">Scheduled and repeat services coming due</span></div><div class="bd stack" style="gap:8px">${sd.map(svcCallRow).join("")}</div></div>`:""})()}
     <div class="panel"><div class="hd"><h2>Follow up today ${due.length?`<span class="count">${due.length}</span>`:""}</h2><span class="note">Sorted by due date${!qbOn()?"":EST.at?"":" · checking QuickBooks estimates…"}</span></div><div class="bd stack" style="gap:8px">
@@ -4964,7 +4968,7 @@ const daysSince=d=>d?Math.floor((Date.now()-(typeof d==="number"?d:Date.parse(St
 /* v1.41: link the queues to Orders and jobs.
    QuickBooks-only product estimates (no Service items) use the Orders steps as Progress; picking one, or marking the estimate Accepted, brings the
    estimate into the app (sopsQeToSale) and creates the order. Testing estimates link to their job by QuickBooks id or by the estimate number typed on the job. */
-const SOPS_AFTER_OK=["Approved by customer","Ready for service","Service in progress","Service complete","Approved by manager","Ready to ship","Complete"];
+const SOPS_AFTER_OK=["Approved by customer","Ready for service","Service in progress","Service complete","Waiting for manager approval","Approved by manager","Ready to ship","Complete"];
 function sopsJobFor(e){const all=[...S.orders.values()].filter(o=>!o.batch);const byId=all.find(o=>o.qbo&&String(o.qbo.id)===String(e.id));if(byId)return byId;
   const n=String(e.docNumber||"");if(!n)return null;const m=all.filter(o=>!o.est&&(String(o.estimate||"").match(/\d+/g)||[]).includes(n));
   return m.find(o=>ckey(o.client)===ckey(e.customer))||(m.length===1?m[0]:null)}
@@ -5683,12 +5687,24 @@ function formatPhone(v){
 
 /* ---------- manager approval -> job status ---------- */
 const APPROVED_STATUS="Approved by manager";
+/* ===== Manager approval (v1.80.2, Connor): the tech sets "Waiting for manager approval"; Connor/Hayes approve the job
+   (approves its meters too) → "Approved by manager", and the shop is emailed to move it to Shipping (Ready to ship). */
+const JS_MGR="Waiting for manager approval";
+async function jobApprovedMail(o){try{const shop=emailCfg("shopEmail");const ms=metersOf(o.id);
+  await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`Approved: ${o.client} · ${jobName(o)} · ready to ship`,body:`${userName()} approved this job. Move it to Shipping (job status Ready to ship) when it's packed.\n\nCustomer: ${o.client}\n${o.po?`PO: ${o.po}\n`:""}Meters: ${ms.length}${ms.length?" (WO "+ms.map(m=>m.wo).filter(Boolean).join(", ")+")":""}\n${jobPickup(o)?"Will call: the customer picks it up.\n":""}\n${location.origin}${location.pathname}#job-${o.id}`,attachments:[]});return ""}catch(x){return "the email to the shop didn't send ("+x.message+")"}}
+async function jobMgrApprove(oid){const o=S.orders.get(oid);if(!o)return "";const by=userName(),now=Date.now();
+  for(const m of metersOf(oid).filter(m=>m.status!=="approved")){const n={...m,status:"approved",updatedAt:now};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);await put("meters",m.id,n);S.meters.set(m.id,n)}
+  const cur=S.orders.get(oid);const n={...cur,status:APPROVED_STATUS,statusLog:[...(cur.statusLog||[]),{status:APPROVED_STATUS,at:now,by}]};S.orders.set(oid,n);await put("orders",oid,n);
+  return await jobApprovedMail(n)}
+function mgrBoxHtml(o){if(jobStatus(o)!==JS_MGR)return "";const ms=metersOf(o.id);const left=ms.filter(m=>m.status!=="approved").length;
+  return isAdmin()?`<div class="callout warn row spread" style="align-items:center"><div><b>Waiting for your approval.</b> Review the results${left?` (${left} meter${left>1?"s":""} not approved yet)`:""}, then approve: the shop is emailed to move it to Shipping.</div><button class="btn primary" data-act="mgr-approve" data-id="${esc(o.id)}">Approve the job</button></div>`
+    :`<div class="callout info"><b>Waiting for manager approval.</b> Connor or Hayes will review it; you'll get an email when it's approved to move to Shipping.</div>`}
 async function checkJobApproved(oid){
   const o=S.orders.get(oid);if(!o)return;const ms=metersOf(oid);
   if(!ms.length||!ms.every(m=>m.status==="approved"))return;
   if(JOB_STATUSES.indexOf(jobStatus(o))>=JOB_STATUSES.indexOf(APPROVED_STATUS))return;
   const n={...o,status:APPROVED_STATUS,statusLog:[...(o.statusLog||[]),{status:APPROVED_STATUS,at:Date.now(),by:userName(),auto:true}]};
-  S.orders.set(oid,n);try{await put("orders",oid,n);toast(`All meters approved: ${o.client} is now “${APPROVED_STATUS}”`)}catch(e){toast("Couldn't update the job status: "+e.message)}
+  S.orders.set(oid,n);try{await put("orders",oid,n);const m=await jobApprovedMail(n);toast(`All meters approved: ${o.client} is now “${APPROVED_STATUS}”${m?". But "+m:"; the shop was emailed to move it to Shipping"}`)}catch(e){toast("Couldn't update the job status: "+e.message)}
 }
 
 /* ---------- photos: shared upload + in-app camera for Chromebooks ---------- */
