@@ -1717,7 +1717,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.77.0";
+const APP_VERSION="1.77.1";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -5033,7 +5033,8 @@ document.addEventListener("change",e=>{const el=e.target;if(!el||!el.dataset||!e
 function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd note">Connect QuickBooks to see estimates and accounts receivable.</div></div>`;
   if(SOPS.state!=="ready"||Date.now()-SOPS.at>10*60e3)setTimeout(()=>sopsLoad(),0);
   if(SOPS.state!=="ready")return `<div class="panel"><div class="bd note">${SOPS.state==="error"?"Couldn't load: "+esc(SOPS.err)+' <button class="btn small" data-act="sop-reload">Try again</button>':"Loading estimates and accounts receivable from QuickBooks…"}</div></div>`;
-  const D=sopsData();const rows=D[tab];const ar=tab==="ar";const sum=rows.reduce((a,r)=>a+(ar?num(r.balance):num(r.amt)||0),0);
+  const D=sopsData();const ar=tab==="ar";const q=String(SOPS.q||"").trim().toLowerCase();
+  const rows=q?D[tab].filter(r=>[r.cust,r.ref].some(v=>String(v||"").toLowerCase().includes(q))):D[tab];const sum=rows.reduce((a,r)=>a+(ar?num(r.balance):num(r.amt)||0),0);
   const bucket=(lo,hi)=>D.ar.filter(r=>r.overdue>=lo&&r.overdue<=hi).reduce((a,r)=>a+num(r.balance),0);
   const line=ar?`<b>${money(sum)}</b> owed on ${rows.length} invoices <span class="note">· current ${money(bucket(0,0))} · 1–30 ${money(bucket(1,30))} · 31–60 ${money(bucket(31,60))} · 61–90 ${money(bucket(61,90))} · 90+ ${money(bucket(91,1e6))}</span>`
     :`<b>${money(sum)}</b> in ${rows.length} ${tab==="acc"?"accepted estimates not yet invoiced":"pending estimates"}${tab==="pen"?` <span class="note">· ${rows.filter(r=>(daysSince(r.date)||0)>30).length} waiting over 30 days</span>`:""}`;
@@ -5041,8 +5042,9 @@ function sopsTabHtml(tab){if(!qbOn())return `<div class="panel"><div class="bd n
   const so=sopsSortOf(tab);sopsSort(rows,tab,ar);
   const th=([h,k])=>k?`<th><a href="#" class="sorth" data-act="sop-sort" data-tab="${tab}" data-col="${k}" title="Sort by ${esc(h.toLowerCase())}">${h}${so.col===k?(so.dir>0?" ▲":" ▼"):""}</a></th>`:`<th>${h}</th>`;
   const opts=ar?SOPS_SORT_AR:SOPS_SORT_EST;
-  return `<div class="panel"><div class="hd"><div>${line}</div><div class="row"><label class="row" style="gap:4px;align-items:center"><span class="note">Sort by</span><select data-sopsort="${tab}" style="width:auto">${Object.entries(opts).map(([k,t])=>`<option value="${k}" ${so.col===k?"selected":""}>${t}</option>`).join("")}</select></label>${so.col?`<button class="btn small" data-act="sop-sortdir" data-tab="${tab}" title="Reverse the order">${so.dir>0?"▲":"▼"} Reverse</button>`:""}<span class="note">From QuickBooks at ${fmtTime(SOPS.at)} · rows changed in the last 7 days are highlighted</span><button class="btn small" data-act="sop-reload">Refresh</button><button class="btn small" data-act="sop-summary">${SOPS.busy==="summary"?"Sending…":"Email a summary"}</button></div></div>
-    <div class="tablewrap"><table class="list"><thead><tr>${head.map(th).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||'<tr><td colspan="7"><span class="muted">None.</span></td></tr>'}</tbody></table></div></div>`}
+  return `<div class="panel"><div class="hd"><div>${line}</div><div class="row"><input type="search" id="sop-q" placeholder="Search customer or estimate #" value="${esc(SOPS.q||"")}" style="width:240px" aria-label="Search by customer">${q?`<span class="note">${rows.length} of ${D[tab].length}</span>`:""}<label class="row" style="gap:4px;align-items:center"><span class="note">Sort by</span><select data-sopsort="${tab}" style="width:auto">${Object.entries(opts).map(([k,t])=>`<option value="${k}" ${so.col===k?"selected":""}>${t}</option>`).join("")}</select></label>${so.col?`<button class="btn small" data-act="sop-sortdir" data-tab="${tab}" title="Reverse the order">${so.dir>0?"▲":"▼"} Reverse</button>`:""}<span class="note">From QuickBooks at ${fmtTime(SOPS.at)} · rows changed in the last 7 days are highlighted</span><button class="btn small" data-act="sop-reload">Refresh</button><button class="btn small" data-act="sop-summary">${SOPS.busy==="summary"?"Sending…":"Email a summary"}</button></div></div>
+    <div class="tablewrap"><table class="list"><thead><tr>${head.map(th).join("")}</tr></thead><tbody>${rows.map(r=>sopsRowHtml(r,ar)).join("")||`<tr><td colspan="8"><span class="muted">${q?"Nothing matches that search.":"None."}</span></td></tr>`}</tbody></table></div></div>`}
+document.addEventListener("input",e=>{if(!e.target||e.target.id!=="sop-q")return;SOPS.q=e.target.value;const pos=e.target.selectionStart;render();const el=$("#sop-q");if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(_){}}});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="st")return;el.disabled=true;
   try{const n=await sopsSetStatus(el.dataset.k,el.value);toast(`Status: ${el.value==="Rejected"?"Declined":el.value}${el.value==="Accepted"&&el.dataset.k.startsWith("sale:")?" (sent to Orders)":""}${n.length?". "+n.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="oprog")return;const k=el.dataset.k;const v=el.value;
@@ -5223,6 +5225,7 @@ async function ordCreateFromSale(rec,opt={}){const by=S.myTech||(account&&accoun
   const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":(opt.status||"Ready to fill");
   await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:rec.est.online?rec.est.statusAt||Date.now():Date.now(),statusBy:rec.est.online?rec.est.statusBy||by:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
   const fresh=REQ.list.find(x=>String(x.id)===String(rec.id))||rec;
+  if(fresh.est&&fresh.est.delivery==="vendor")return notes; // factory drop ships it to the customer: nothing for the shop to do
   try{const shop=emailCfg("shopEmail");const link=`${location.origin}${location.pathname}#orders`;
     if(nSched){const ch=ordChildren(fresh);await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`New scheduled order: ${fresh.customer}${fresh.po?" · PO "+fresh.po:""} (${nSched} shipments)`,
       body:`A new order ships in ${nSched} scheduled shipments. Each one moves to Ready to fill 1 week before its date.\n\nCustomer: ${fresh.customer}\n${fresh.po?`PO: ${fresh.po}\n`:""}Estimate: ${fresh.est.num}\n\n${ch.map(c=>`  ${c.release.n}. ${fmtDay(c.order.due+"T12:00")}: ${(c.lines||[]).map(l=>`${l.qty} × ${l.name}`).join(", ")}`).join("\n")}\n\nOpen the Orders tab: ${link}\n\n${by}`,attachments:[]});return notes}
