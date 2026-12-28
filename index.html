@@ -1721,7 +1721,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.79.1";
+const APP_VERSION="1.80.0";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3458,7 +3458,9 @@ async function saleAttachPending(rec){const d=saleDraft;const pend=(d&&d.pending
   d.pending=[];await saveReq(rec,{files});return bad}
 async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=userBy();
   const rec=d.id&&REQ.list.find(x=>String(x.id)===String(d.id));if(!rec)return false;
-  if(act==="sale-won"){a.disabled=true;if(saleDraft&&saleDraft.dirty){toast("Save the estimate first.");a.disabled=false;return true}try{const notes=await ordCreateFromSale(rec);const ns=((rec.est&&rec.est.schedule)||[]).length;const bn=rec.est?await buyPlanAll(rec):"";toast(`Accepted and sent to Orders${ns>=2?` as ${ns} scheduled shipments`:" (Ready to fill)"}; the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}${bn}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
+  if(act==="sale-tojob"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again: take it off Shipping and make the shop job";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="It's meter testing: make it a shop job"}},5000);return true}
+    a.disabled=true;try{const notes=await svcToJob(rec);toast(`Shop job made (Approved by customer) and taken off Shipping; the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}`);go("job-"+notes.job)}catch(e){a.disabled=false;toast("Couldn't do it: "+e.message)}return true}
+  if(act==="sale-won"){a.disabled=true;if(saleDraft&&saleDraft.dirty){toast("Save the estimate first.");a.disabled=false;return true}try{const notes=await ordCreateFromSale(rec);if(notes.job){toast(`Accepted. It's meter testing, so it's now a shop job (Approved by customer), not a Shipping order; the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}`);go("job-"+notes.job);return true}const ns=((rec.est&&rec.est.schedule)||[]).length;const bn=rec.est?await buyPlanAll(rec):"";toast(`Accepted and sent to Orders${ns>=2?` as ${ns} scheduled shipments`:" (Ready to fill)"}; the shop was emailed.${notes.length?" But "+notes.join("; ")+".":""}${bn}`)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="sale-lost"){let note="";if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Rejected"}});EST.map.set(String(e.id),e)}catch(e){note=" (couldn't mark it Declined in QuickBooks: "+e.message+")"}}
     const ch={status:"lost",closedAt:Date.now(),closedBy:by};if(rec.est)ch.est={...rec.est,status:"Declined",statusAt:Date.now(),statusBy:by};
     try{await saveReq(rec,ch);toast("Marked not going ahead"+note)}catch(e){toast("Couldn't save: "+e.message)}render();return true}
@@ -3624,6 +3626,8 @@ function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
     if(e.status==="Pending"){if(pre==="sale")b.push(`<button class="btn small primary" data-act="sale-won" title="Marks it Accepted, puts it on the Orders tab and emails the shop">Customer accepted: send to Orders</button><button class="btn small" data-act="sale-lost">Not going ahead</button>`);
       else b.push(`<button class="btn small primary" data-act="est-accept" data-pre="job" data-id="${id}">Customer approved</button><button class="btn small" data-act="est-decline" data-pre="job" data-id="${id}">Customer declined</button>`)}
     if(e.status==="Declined")b.push(`<button class="btn small" data-act="est-reopen" data-pre="${pre}" data-id="${id}">Reopen</button>`);
+    if(pre==="sale"&&rec&&!rec.convertedTo&&e.status==="Accepted"&&!e.inv&&estIsService(e)&&rec.order&&!rec.parentId&&!rec.order.scheduled&&!["Awaiting pick up","Picked up","Complete"].includes(rec.order.status)&&!(e.shipments||[]).some(x=>!x.voided))b.push(`<button class="btn small primary" data-act="sale-tojob" title="Takes it off Shipping and makes it a shop job (Approved by customer)">It's meter testing: make it a shop job</button>`);
+    if(pre==="sale"&&rec&&rec.convertedTo&&rec.convertedTo.job)b.push(`<a class="btn small" href="#job-${esc(rec.convertedTo.job)}">Open the shop job</a>`);
     if(e.status==="Accepted"&&!e.inv)b.push(`<button class="btn small" data-act="est-unaccept" data-pre="${pre}" data-id="${id}" title="Accepted by mistake? Puts it back to Pending">Undo acceptance</button>`);
     const parent=pre==="sale"&&rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
     if(parent)b.push(`<a class="btn small" href="#orders">Invoiced per shipment: see the shipments on the Orders tab</a>`);
@@ -3712,8 +3716,8 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
   estOnlineBusy=true;const me=userBy();
   try{for(const r0 of todo){const o0=r0.est.online;if(o0.claim&&Date.now()-o0.claim.at<3*60e3&&o0.claim.by!==me)continue;
     await saveReq(r0,{est:{...r0.est,online:{...o0,claim:{by:me,at:Date.now()}}}});let rec=REQ.list.find(x=>String(x.id)===String(r0.id));if(!rec||!rec.est.online||rec.est.online.done||rec.est.online.claim.by!==me)continue;
-    const notes=rec.order?[]:await ordCreateFromSale(rec,{online:true});rec=REQ.list.find(x=>String(x.id)===String(r0.id))||rec;
-    if(!rec.est.buy&&qbOn()){await buyPlanAll(rec);rec=REQ.list.find(x=>String(x.id)===String(r0.id))||rec}
+    const notes=rec.order||rec.convertedTo?[]:await ordCreateFromSale(rec,{online:true});rec=REQ.list.find(x=>String(x.id)===String(r0.id))||rec;
+    if(!rec.est.buy&&qbOn()&&!rec.convertedTo){await buyPlanAll(rec);rec=REQ.list.find(x=>String(x.id)===String(r0.id))||rec}
     let appMailed=null;if(!rec.est.online.mailed){try{await estOnlineMail(rec);appMailed=Date.now()}catch(e){notes.push("the customer's confirmation didn't send ("+e.message+")")}}
     await saveReq(rec,{est:{...rec.est,online:{...rec.est.online,done:Date.now(),doneBy:me,...(appMailed?{appMailed}:{}),...(notes.length?{notes}:{})}}});
     toast(`${rec.customer} accepted estimate ${rec.est.num} online. It's on the Orders tab.`)}}
@@ -3858,7 +3862,7 @@ async function estAction(act,a){const pre=a.dataset.pre;
   if(act==="est-online-mail"){a.disabled=true;try{await estOnlineMail(rec);await saveReq(rec,{est:{...e,online:{...e.online,appMailed:Date.now()}}});toast("Confirmation sent.")}catch(x){toast("Couldn't send: "+x.message)}render();return true}
   if(act==="est-invoice"){if(rec.order&&rec.order.scheduled&&!rec.parentId){toast("This order is invoiced one shipment at a time.");return true}await estInvoice(pre,rec,a);return true}
   try{
-    if(act==="est-accept"){await estSetJobStatus(rec,{...e,status:"Accepted",statusAt:Date.now(),statusBy:by},jobStatus(rec)==="Waiting for approval"?"Ready for service":null);toast(`Estimate ${e.num} approved${jobStatus(S.orders.get(rec.id))==="Ready for service"?"; the job is Ready for service":""}`)}
+    if(act==="est-accept"){await estSetJobStatus(rec,{...e,status:"Accepted",statusAt:Date.now(),statusBy:by},jobAcceptTo(rec));const m=await estAcceptedMail(S.orders.get(rec.id));toast(`Estimate ${e.num} approved; the job is ${jsLabel(jobStatus(S.orders.get(rec.id)))}${m?". But "+m:"; the shop was emailed"}.`)}
     if(act==="est-decline"){await estSetJobStatus(rec,{...e,status:"Declined",statusAt:Date.now(),statusBy:by},null);toast(`Estimate ${e.num} marked declined`)}
     if(act==="est-unaccept"){if(e.status!=="Accepted"||e.inv){toast("Only an accepted estimate that isn't invoiced can be put back to Pending.");return true}
       if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to put it back to Pending";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Undo acceptance"}},5000);return true}
@@ -4982,7 +4986,7 @@ async function sopsQeToSale(e){const id=String(e.id);const ship=shipItemName().t
 async function sopsOrderTo(rec,v){const notes=[];const id=rec.id;const fr=()=>REQ.list.find(x=>String(x.id)===String(id))||rec;
   if(!rec.order||rec.order.cancelled){if(rec.est.qboId){try{await qbCall(`/estimate/${encodeURIComponent(rec.est.qboId)}/status`,{method:"POST",json:{status:"Accepted"}})}catch(x){notes.push("QuickBooks didn't update: "+x.message)}}
     if(rec.order&&rec.order.cancelled)await saveReq(rec,{order:{...rec.order,cancelled:null},status:"won",est:{...rec.est,status:"Accepted",statusAt:Date.now(),statusBy:userBy()}});
-    else{notes.push(...(await ordCreateFromSale(rec,{status:v&&v!=="Scheduled"?v:undefined})).map(String));const bn=await buyPlanAll(fr());if(bn)notes.push(bn.trim())}}
+    else{const res=await ordCreateFromSale(rec,{status:v&&v!=="Scheduled"?v:undefined});notes.push(...res.map(String));if(res.job)notes.push("it's meter testing, so it's now a shop job (Approved by customer)");else{const bn=await buyPlanAll(fr());if(bn)notes.push(bn.trim())}}}
   const r=fr();if(v&&r.order&&r.order.status!==v&&!(r.order.scheduled&&!r.parentId))await ordSet(r,v);return notes}
 /* job status → estimate (v1.42): moving a job to Approved by customer, Ready for service or later accepts its Pending estimate, in the app and in QuickBooks */
 async function jobEstSync(n,prev){if(!SOPS_AFTER_OK.includes(n.status)||SOPS_AFTER_OK.includes(prev))return "";const by=userBy();
@@ -5047,8 +5051,9 @@ async function sopsSetStatus(k,st){const by=userBy();const now=Date.now();const 
   const qbSet=async id=>{try{await qbCall(`/estimate/${encodeURIComponent(id)}/status`,{method:"POST",json:{status:st}})}catch(e){notes.push("QuickBooks didn't update: "+e.message)}};
   if(k.startsWith("qe:")){const id=k.slice(3);await qbSet(id);SOPS.qe=SOPS.qe.map(e=>String(e.id)===id?{...e,status:st}:e).filter(e=>/^(pending|accepted)$/i.test(e.status));
     const qe=SOPS.qe.find(e=>String(e.id)===id)||{id};const job=sopsJobFor(qe);const js=job&&jobStatus(job);
-    const to=job&&st==="Accepted"&&js==="Waiting for approval"?"Ready for service":job&&st==="Rejected"&&js==="Waiting for approval"?"Ready to ship":null;
+    const to=job&&st==="Accepted"?jobAcceptTo(job):job&&st==="Rejected"&&js==="Waiting for approval"?"Ready to ship":null;
     if(to)await put("orders",job.id,{...job,status:to,statusLog:[...(job.statusLog||[]),{status:to,at:now,by:userName()}]});
+    if(job&&st==="Accepted"){const m=await estAcceptedMail(S.orders.get(job.id));if(m)notes.push(m)}
     if(!job&&st==="Accepted"&&qe.lines&&sopsQeProduct(qe)){const rec=await sopsQeToSale({...qe,status:"Accepted"});notes.push(...await sopsOrderTo(rec,""))}}
   else if(k.startsWith("sale:")){const rec=REQ.list.find(x=>"sale:"+x.id===k);const e=rec.est;if(e.qboId)await qbSet(e.qboId);
     if(st==="Accepted"&&(!rec.order||rec.order.cancelled))notes.push(...await sopsOrderTo(rec,""));
@@ -5057,7 +5062,8 @@ async function sopsSetStatus(k,st){const by=userBy();const now=Date.now();const 
         ...(cancel?{order:{...o,cancelled:{at:now,by},log:[...(o.log||[]),{status:"Cancelled (estimate declined)",at:now,by}]}}:st==="Pending"&&o&&o.cancelled?{order:{...o,cancelled:null}}:{})});
       if(cancel)notes.push("taken off the Orders tab")}}
   else{const o=S.orders.get(k.slice(4));const e=o.est;if(e.qboId)await qbSet(e.qboId);
-    await estSetJobStatus(o,{...e,status:appSt,statusAt:now,statusBy:by},st==="Accepted"&&jobStatus(o)==="Waiting for approval"?"Ready for service":st==="Rejected"&&jobStatus(o)==="Waiting for approval"?"Ready to ship":null)}
+    await estSetJobStatus(o,{...e,status:appSt,statusAt:now,statusBy:by},st==="Accepted"?jobAcceptTo(o):st==="Rejected"&&jobStatus(o)==="Waiting for approval"?"Ready to ship":null);
+    if(st==="Accepted"){const m=await estAcceptedMail(S.orders.get(o.id));if(m)notes.push(m)}}
   await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:now,by,text:`Status: ${appSt}`}]});return notes}
 function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
 function deskTabs(){if(!isAdmin())return "";if(qbOn()&&(SOPS.state==="idle"||(SOPS.state==="ready"&&Date.now()-SOPS.at>10*60e3)))setTimeout(()=>sopsLoad(),1500);const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
@@ -5277,7 +5283,25 @@ async function ordPromote(){if(ordPromoting||REQ.state!=="ready")return;ordPromo
     for(const p of REQ.list.filter(x=>x.order&&x.order.status==="Scheduled"&&!x.parentId)){const ch=ordChildren(p);if(ch.length&&ch.every(c=>c.order&&c.order.status==="Complete")){try{await ordSet(p,"Complete")}catch(e){}}}}
   finally{ordPromoting=false}if(n)render()}
 /* accepting a product estimate: QuickBooks status Accepted, a new order, and an email to the shop */
-async function ordCreateFromSale(rec,opt={}){const by=S.myTech||(account&&account.name)||userName();const notes=[];
+/* ===== Service estimates accepted (v1.80, Connor): the job becomes "Approved by customer" and the shop is emailed; it reaches
+   Shipping only at Ready to ship. A product estimate that is really meter testing (a QuickBooks Service item named "Test…")
+   becomes a shop job instead of a Shipping order. */
+const JS_ACCEPTED="Approved by customer";
+const jobAcceptTo=o=>{const i=JOB_STATUSES.indexOf(jobStatus(o)),t=JOB_STATUSES.indexOf(JS_ACCEPTED);return i>=0&&i<t?JS_ACCEPTED:null};
+const estIsService=e=>!!e&&(e.lines||[]).some(l=>{const it=itemById(l.itemId)||{};return it.type==="Service"&&/^test\b/i.test(String(it.name||l.name||""))});
+async function estAcceptedMail(o,how){try{const shop=emailCfg("shopEmail");const e=o.est||{};const ms=metersOf(o.id);
+  await Store.sendMail({from:salesFrom(),to:[shop],cc:[],subject:`Estimate accepted: ${o.client}${e.num?" · Est "+e.num:""}${o.po?" · PO "+o.po:""}`,
+    body:`The customer accepted the estimate${how?" ("+how+")":""}. The job is now ${jsLabel(jobStatus(o))}.\n\nCustomer: ${o.client}\n${o.po?`PO: ${o.po}\n`:""}${e.num?`Estimate: ${e.num}\n`:""}${ms.length?`Meters: ${ms.map(m=>[m.wo&&"WO "+m.wo,m.serial&&"SN "+m.serial,m.size].filter(Boolean).join(" · ")).join("; ")}\n`:""}\n${location.origin}${location.pathname}#job-${o.id}`,attachments:[]});return ""}
+  catch(x){return "the email to the shop didn't send ("+x.message+")"}}
+async function svcToJob(rec,opt={}){const by=userBy();const e=rec.est;const now=Date.now();
+  const o={client:rec.customer,contact:rec.contact||"",email:rec.email||"",phone:rec.phone||"",po:rec.po||"",poFiles:[...(rec.files||[])],estimate:e.num||"",
+    status:JS_ACCEPTED,statusLog:[{status:JS_ACCEPTED,at:now,by:userName(),auto:true}],received:"",fromSale:rec.id,shipTo:(e.delivery==="drop"&&e.shipTo)||"",
+    est:{...e,status:"Accepted",statusAt:e.online?e.statusAt||now:now,statusBy:e.online?e.statusBy||by:by,buy:undefined},notes:[{at:now,by,text:`Made from product estimate ${e.num} (${reqRef(rec)}) when the customer accepted it: it's meter testing, so it's a shop job instead of a Shipping order.`}]};
+  const id=await createRec("orders",o);await saveReq(rec,{status:"won",closedAt:now,closedBy:by,order:null,convertedTo:{job:id,at:now,by},est:{...e,status:"Accepted",statusAt:o.est.statusAt,statusBy:o.est.statusBy}});
+  const notes=[];const m=await estAcceptedMail(S.orders.get(id)||{...o,id},opt.online?"online":"");if(m)notes.push(m);notes.job=id;return notes}
+async function ordCreateFromSale(rec,opt={}){const by=S.myTech||(account&&account.name)||userName();
+  if(!opt.forceOrder&&estIsService(rec.est)&&!rec.parentId)return svcToJob(rec,opt);
+  const notes=[];
   if(!rec.est&&rec.qbo&&rec.qbo.id){try{const e=await qbCall(`/estimate/${encodeURIComponent(rec.qbo.id)}/status`,{method:"POST",json:{status:"Accepted"}});EST.map.set(String(e.id),e)}catch(e){notes.push("couldn't mark it Accepted in QuickBooks ("+e.message+")")}}
   const nSched=((rec.est&&rec.est.schedule)||[]).length>=2?await ordSplitSchedule(rec,by):0;const shipOn=!nSched&&rec.est&&rec.est.shipOn||"";const st0=nSched||(shipOn&&shipOn>ordReadyEnd())?"Scheduled":(opt.status||"Ready to fill");
   await saveReq(rec,{status:"won",closedAt:Date.now(),closedBy:by,order:{status:st0,scheduled:nSched||undefined,...(shipOn?{due:shipOn}:{}),log:[{status:st0,at:Date.now(),by}],note:""},...(rec.est?{est:{...rec.est,status:"Accepted",statusAt:rec.est.online?rec.est.statusAt||Date.now():Date.now(),statusBy:rec.est.online?rec.est.statusBy||by:by}}:{})});if(ordSeen)ordSeen.add(String(rec.id));
