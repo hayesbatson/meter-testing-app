@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.3";
+const APP_VERSION="1.78.4";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2316,7 +2316,7 @@ function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.tri
     (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
   /* customer-facing description: only the Test line names the meters, by serial number and location (WO only when a meter has no serial); other lines are just the item — Connor, Dec 28 */
   const who=m=>{const sn=String(m.serial||"").trim(),loc=String(m.location||"").trim();return sn?`SN ${sn}${loc?` (${loc})`:""}`:m.wo?`WO ${m.wo}${loc?` (${loc})`:""}`:loc};
-  const lines=[...by.values()].map(l=>{const ws=l.test?l.ms.map(who).filter(Boolean):[];return {itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${ws.length?` · ${ws.join(", ")}`:""}`}});
+  const lines=[...by.values()].map(l=>{const ws=l.test?l.ms.map(who).filter(Boolean):[];const base=String((qbItem(l.itemId)||{}).desc||"").trim()||qbItemName(l.itemId);return {itemId:l.itemId,qty:l.qty,desc:`${base}${ws.length?` · ${ws.join(", ")}`:""}`}});
   return {lines,missing:[...missing]}}
 const qbSig=lines=>JSON.stringify(lines);
 const sigCore=sig=>{try{return JSON.stringify((typeof sig==="string"?JSON.parse(sig):sig).map(l=>[String(l.itemId),num(l.qty)]))}catch(e){return String(sig)}};
