@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.4";
+const APP_VERSION="1.78.5";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3750,7 +3750,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   const cols=info.prices?[[M,"Item"],[M+150,"Description"],[W-M-150,"Qty"],[W-M-80,"Price"],[W-M,"Amount"]]:[[M,"Item"],[M+170,"Description"],[W-M,"Qty"]];
   const head=()=>{doc.setFillColor(235,238,242);doc.rect(M-4,y-11,W-2*M+8,16,"F");doc.setFont("helvetica","bold");cols.forEach(([x,t],i)=>doc.text(t,x,y,i>=2?{align:"right"}:{}));doc.setFont("helvetica","normal");y+=16};
   head();
-  const rows=info.lines.map(l=>[l.name,l.desc&&l.desc!==l.name?l.desc:"",String(l.qty),num(l.price),(num(l.qty)||0)*(num(l.price)||0)]);
+  const rows=info.lines.map(l=>[l.name,String(l.desc||"").trim(),String(l.qty),num(l.price),(num(l.qty)||0)*(num(l.price)||0)]);
   const shAmt=estShipAmt(info.ship);
   rows.forEach(r=>{const nameT=doc.splitTextToSize(String(r[0]||""),info.prices?140:160),descT=doc.splitTextToSize(String(r[1]||""),info.prices?W-2*M-150-160:W-2*M-170-60);const h=12*Math.max(nameT.length,descT.length,1)+4;
     if(y+h>H-90){doc.addPage();y=56;head()}
@@ -3838,7 +3838,7 @@ async function estAction(act,a){const pre=a.dataset.pre;
     await estUnlinkQbo(pre,rec);toast("Unlinked from the old QuickBooks estimate. Start a new estimate here.");render();return true}
   if(act==="est-slip"){openPdf(estPdfBlob(estInfo(pre,rec,rec.est,true)),`Packing slip ${reqRef(rec)}.pdf`);return true}
   const e=rec.est;if(!e)return true;const by=userBy();
-  if(act==="est-pdf"){openPdf(estPdfBlob(estInfo(pre,rec,e,false)),`Estimate ${e.num}.pdf`);return true}
+  if(act==="est-pdf"){const dr=estDraft(pre);if(dr&&dr.dirty&&String(dr.id)===String(rec.id))toast("You have unsaved changes: this PDF is the saved estimate. Click Save changes, then PDF again.");openPdf(estPdfBlob(estInfo(pre,rec,e,false)),`Estimate ${e.num}.pdf`);return true}
   if(act==="est-email"){if(pre==="sale"&&e.status==="Pending"&&!rec.parentId){try{const r2=await estEnsureAccept(rec);if(estExpired(r2.est))toast("This quote has expired, so the email has no online accept link. Set a new expiry date (or Extend the quote) and email it again.");estEmailOpen(pre,r2,r2.est)}catch(x){toast("Couldn't make the online accept link ("+x.message+"); emailing without it.");estEmailOpen(pre,rec,e)}}else estEmailOpen(pre,rec,e);return true}
   if(act==="est-acc-copy"){try{await navigator.clipboard.writeText(estAcceptLink(rec));toast("Link copied. Paste it into an email or text.")}catch(x){prompt("Copy this link:",estAcceptLink(rec))}return true}
   if(act==="est-acc-extend"){try{const r2=await estEnsureAccept(rec,true);if(saleDraft&&String(saleDraft.id)===String(rec.id))saleDraft.expires=r2.est.expires;toast(`The quote and its online accept link now expire ${fmtDay(r2.est.accept.expires)}. Email the estimate again to send the customer the new date.`)}catch(x){toast("Couldn't save: "+x.message)}render();return true}
