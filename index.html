@@ -1717,7 +1717,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.76.0";
+const APP_VERSION="1.77.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -4428,7 +4428,19 @@ const vendEmails=v=>String((v&&v.email)||"").split(/[,;\s]+/).filter(x=>/@/.test
 const vendEmail=v=>{const l=vendEmails(v);return l.find(x=>/sales|order|purchas|office|customerservice|cs@/i.test(x))||l.find(x=>!/^(ar|ap|accounting|billing|invoices?|ar\.[a-z]+)@|^ar\./i.test(x))||l[0]||""};
 const qbPoUrl=id=>`https://qbo.intuit.com/app/purchaseorder?txnId=${encodeURIComponent(id)}`;
 async function vendLoad(){if(VEND.state==="loading")return;VEND.state="loading";try{const j=await qbCall("/vendors");VEND.list=j.vendors||[];VEND.state="ready";if(POD&&POD.vendorId&&!POD.email){const v=VEND.list.find(x=>x.id===POD.vendorId);if(v)POD.email=vendEmail(v)}}catch(e){VEND.state="error";VEND.err=e.message}render()}
+/* ===== Vendor orders without an estimate (v1.75, Connor): stock or one-off POs started from the Vendor orders tab.
+   Kept in MeterTestingApp/vendor-orders.json {orders:{id:{id,customer,createdAt,by,est:{pos:[...]}}}}; one record per PO.
+   Uses the same PO panel (POD.kind "stock", lines added by hand from the QuickBooks item list) and the same Worker /qbo/po. */
+const VO={state:"idle",data:{orders:{}},err:""};
+async function voLoad(force){if(VO.state==="loading"||(!force&&VO.state==="ready"))return;VO.state="loading";
+  try{const {data}=await Store.getJson("vendor-orders.json");VO.data=data&&data.orders?data:{orders:{}};VO.state="ready"}catch(e){VO.state="error";VO.err=e.message}softRender()}
+function voStart(){const id="v"+Date.now().toString(36);POD={kind:"stock",id,stock:true,vendorId:"",email:"",lines:[],drop:false,shipTo:"",send:true,arm:false,busy:false,memo:"",customer:"",buy:false,add:""};
+  if(!qbCfg().items.some(i=>"cost" in i))qbLoadItems().then(()=>render()).catch(()=>{})}
 function poTarget(kind,id){
+  if(kind==="stock"){const rec=(VO.data.orders||{})[id]||{id,customer:POD&&POD.id===id?POD.customer:"",est:{pos:[]}};
+    return {kind,id,est:rec.est||{pos:[]},customer:rec.customer||"",ref:"stock order",shipTo:"",
+      save:async e=>{const cur=VO.data.orders[id]||{id,customer:rec.customer||"",createdAt:Date.now(),by:userBy()};const next={...cur,est:{...(cur.est||{}),...e}};
+        await updateJson("vendor-orders.json",j=>{j.orders=j.orders||{};j.orders[id]=next;return j},{orders:{}});VO.data.orders[id]=next}}}
   if(kind==="sale"){const r=REQ.list.find(x=>String(x.id)===String(id));if(!r||!r.est)return null;
     return {kind,id:r.id,est:r.est,customer:r.customer,ref:r.est.num,shipTo:r.est.shipTo||ordShipTo(r),save:async e=>{await saveReq(r,{est:e});if(saleDraft&&saleDraft.id===r.id)saleDraft=null}}}
   const o=S.orders.get(String(id));if(!o||!o.est)return null;
@@ -4461,12 +4473,14 @@ function poPanelHtml(t){const d=POD;if(VEND.state==="idle"){setTimeout(vendLoad,
     <div class="grid g3"><label class="f">Vendor<select id="po-vendor" data-po="vendorId"><option value="">${VEND.state==="ready"?"Pick the vendor…":"Loading vendors…"}</option>${VEND.list.map(v=>`<option value="${esc(v.id)}" ${v.id===d.vendorId?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label>
       <label class="f">Email the PO to<input id="po-email" data-po="email" value="${esc(d.email)}" placeholder="vendor@example.com" list="dl-vendemail">${(()=>{const l=vendEmails(VEND.list.find(x=>x.id===d.vendorId));return l.length>1?`<datalist id="dl-vendemail">${l.map(x=>`<option value="${esc(x)}">`).join("")}</datalist><span class="note">QuickBooks also has ${esc(l.filter(x=>x!==d.email).join(", "))}</span>`:""})()}</label>
       <label class="toggle" style="align-self:end"><input type="checkbox" id="po-send" data-po="send" ${d.send?"checked":""}> Email it from QuickBooks now</label></div>
-    <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Item</th><th>Description for the vendor</th><th>Qty</th><th>Our cost each</th><th class="num">Amount</th></tr></thead><tbody>
+    ${d.stock?`<div class="grid g2"><label class="f">For a customer <span class="note">optional; leave blank for stock</span><input id="po-cust" data-po="customer" list="dl-pocust" value="${esc(d.customer||"")}" autocomplete="off"><datalist id="dl-pocust">${(QBO.list||[]).map(c=>`<option value="${esc(c.name)}">`).join("")}</datalist></label>
+      <label class="f">Add an item from QuickBooks<div class="row" style="gap:6px"><input id="po-additem" data-po="add" list="dl-poitems" value="${esc(d.add||"")}" placeholder="Start typing an item name" autocomplete="off" style="flex:1"><button class="btn small" data-act="po-additem">Add</button></div><datalist id="dl-poitems">${(qbCfg().items||[]).filter(i=>i.active!==false).map(i=>`<option value="${esc(i.name)}">`).join("")}</datalist></label></div>`:""}
+    <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Item</th><th>Description for the vendor</th><th>Qty</th><th>Our cost each</th><th class="num">Amount</th>${d.stock?"<th></th>":""}</tr></thead><tbody>
       ${d.lines.map((l,i)=>`<tr><td><input type="checkbox" id="po-on-${i}" data-po="l.${i}.on" ${l.on?"checked":""} aria-label="Order ${esc(l.name)}"></td><td>${esc(l.name)}</td>
         <td><input id="po-desc-${i}" data-po="l.${i}.desc" value="${esc(l.desc)}"></td><td><input id="po-qty-${i}" data-po="l.${i}.qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal"></td>
-        <td><input id="po-cost-${i}" data-po="l.${i}.cost" value="${esc(l.cost)}" class="num" style="width:100px" inputmode="decimal"></td><td class="num" id="po-amt-${i}">${l.on?money((num(l.qty)||0)*(num(l.cost)||0)):""}</td></tr>`).join("")}
-      </tbody><tfoot><tr><td colspan="5" class="num"><b>PO total</b></td><td class="num"><b id="po-total">${money(total)}</b></td></tr></tfoot></table></div>
-    <div class="row"><label class="toggle"><input type="radio" name="po-ship" id="po-ship-mam" data-po="drop" value="" ${d.drop?"":"checked"}> Ship to Mid America Meter</label><label class="toggle"><input type="radio" name="po-ship" id="po-ship-drop" data-po="drop" value="1" ${d.drop?"checked":""}> Drop ship to the customer</label></div>
+        <td><input id="po-cost-${i}" data-po="l.${i}.cost" value="${esc(l.cost)}" class="num" style="width:100px" inputmode="decimal"></td><td class="num" id="po-amt-${i}">${l.on?money((num(l.qty)||0)*(num(l.cost)||0)):""}</td>${d.stock?`<td><button class="btn small" data-act="po-rmline" data-i="${i}" aria-label="Remove ${esc(l.name)}">✕</button></td>`:""}</tr>`).join("")||(d.stock?`<tr><td colspan="7"><span class="muted">Add the items to order above.</span></td></tr>`:"")}
+      </tbody><tfoot><tr><td colspan="5" class="num"><b>PO total</b></td><td class="num"><b id="po-total">${money(total)}</b></td>${d.stock?"<td></td>":""}</tr></tfoot></table></div>
+    <div class="row"><label class="toggle"><input type="radio" name="po-ship" id="po-ship-mam" data-po="drop" value="" ${d.drop?"":"checked"}> Ship to Mid America Meter</label><label class="toggle"><input type="radio" name="po-ship" id="po-ship-drop" data-po="drop" value="1" ${d.drop?"checked":""}> ${d.stock?"Drop ship somewhere else":"Drop ship to the customer"}</label></div>
     ${d.drop?`<label class="f">Ship to<textarea id="po-shipto" data-po="shipTo" rows="4">${esc(d.shipTo)}</textarea></label>`:""}
     <label class="f">Message to the vendor <span class="note">printed on the PO</span><textarea id="po-memo" data-po="memo" rows="2">${esc(d.memo)}</textarea></label>
     <div class="row"><button class="btn primary" data-act="po-create" ${d.busy?"disabled":""}>${d.busy?"Creating…":d.arm?`Click again to create the PO for ${money(total)}`:"Create the PO in QuickBooks"}</button>
@@ -4476,9 +4490,18 @@ document.addEventListener("input",e=>{const el=e.target&&e.target.closest&&e.tar
   if(k.startsWith("l.")){const [,i,f]=k.split(".");if(POD.lines[+i])POD.lines[+i][f]=v;poUpdateTotals();return}
   if(k==="drop"){POD.drop=!!v;render();return}
   if(k==="vendorId"){POD.vendorId=v;const vd=VEND.list.find(x=>x.id===v);if(vd)POD.email=vendEmail(vd);render();return}
+  if(k==="add"){POD.add=v;if(POD.stock&&qbCfg().items.some(i=>i.name===v))poAddItem(v);return}
   POD[k]=v});
+function poAddItem(name){const d=POD;const it=(qbCfg().items||[]).find(i=>i.name===String(name||"").trim());if(!it){toast("Pick an item from the QuickBooks list.");return}
+  if(d.lastAdd&&d.lastAdd.id===it.id&&Date.now()-d.lastAdd.at<800)return;d.lastAdd={id:it.id,at:Date.now()};
+  d.lines.push({itemId:it.id,name:it.name,qty:"1",cost:String(it.cost||""),desc:it.purchaseDesc||it.desc||it.name,vendorId:it.vendorId||"",on:true});d.add="";d.arm=false;
+  if(!d.vendorId&&it.vendorId){d.vendorId=it.vendorId;const vd=VEND.list.find(x=>x.id===it.vendorId);if(vd)d.email=vendEmail(vd)}
+  render();setTimeout(()=>{const q=$("#po-qty-"+(d.lines.length-1));if(q){q.focus();q.select()}},0)}
 async function poAction(act,a){const by=userBy();
   if(act==="po-close"){POD=null;render();return true}
+  if(act==="vo-new"){if(VO.state!=="ready")await voLoad();voStart();render();return true}
+  if(act==="po-additem"){if(POD)poAddItem((($("#po-additem")||{}).value)||POD.add);return true}
+  if(act==="po-rmline"){if(POD){POD.lines.splice(+a.dataset.i,1);POD.arm=false;render()}return true}
   const t=poTarget(a.dataset.kind||(POD&&POD.kind),a.dataset.id||(POD&&POD.id));if(!t){toast("Couldn't find that estimate.");return true}
   if(act==="po-open"){poStart(t);render();return true}
   if(act==="po-create"){const d=POD;if(!d||d.busy)return true;const lines=d.lines.filter(l=>l.on);
@@ -4488,9 +4511,12 @@ async function poAction(act,a){const by=userBy();
     if(d.drop&&!String(d.shipTo||"").trim()){toast("Enter the drop-ship address.");return true}
     if(!d.arm){d.arm=true;render();setTimeout(()=>{if(POD===d&&d.arm&&!d.busy){d.arm=false;render()}},8000);return true}
     d.busy=true;render();const vendor=(VEND.list.find(v=>v.id===d.vendorId)||{}).name||"";
-    try{const r=await qbCall("/po",{method:"POST",json:{vendorId:d.vendorId,email:String(d.email||"").trim(),customer:t.customer,lines:lines.map(l=>({itemId:l.itemId,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),shipTo:d.drop?d.shipTo:"",memo:d.memo,note:`Estimate ${t.ref} · ${t.customer} · created in the Meter Testing App by ${by}`}});
+    try{const r=await qbCall("/po",{method:"POST",json:{vendorId:d.vendorId,email:String(d.email||"").trim(),customer:d.stock?String(d.customer||"").trim():t.customer,lines:lines.map(l=>({itemId:l.itemId,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),shipTo:d.drop?d.shipTo:"",memo:d.memo,note:d.stock?`${String(d.customer||"").trim()?"For "+String(d.customer).trim():"Stock order"} · created from the Meter Testing App Vendor orders tab by ${by}`:`Estimate ${t.ref} · ${t.customer} · created in the Meter Testing App by ${by}`}});
       const p={id:r.id,docNumber:r.docNumber,vendorId:d.vendorId,vendor,total:r.total,lines:lines.map(l=>({itemId:l.itemId,name:l.name,qty:num(l.qty),cost:num(l.cost)||0,desc:l.desc})),drop:!!d.drop,shipTo:d.drop?d.shipTo:"",at:Date.now(),by};
       let note="";if(d.send){try{await qbCall(`/po/${encodeURIComponent(r.id)}/send`,{method:"POST",json:{email:String(d.email).trim()}});p.sentTo=String(d.email).trim();p.sentAt=Date.now()}catch(e){note=` It wasn't emailed (${e.message}); use Email it to the vendor.`}}
+      if(d.stock){const cust=String(d.customer||"").trim();if(cust&&!qboFor(cust))note+=` (“${cust}” isn't in QuickBooks, so the PO isn't tagged to a customer.)`;
+        const rec={id:t.id,customer:cust,createdAt:Date.now(),by,est:{pos:[p]}};await updateJson("vendor-orders.json",j=>{j.orders=j.orders||{};j.orders[t.id]=rec;return j},{orders:{}});VO.data.orders[t.id]=rec;POD=null;
+        toast(`PO ${r.docNumber} to ${vendor} created in QuickBooks${p.sentTo?` and emailed to ${p.sentTo}`:""}.${note}`);render();return true}
       const fresh=poTarget(t.kind,t.id);const fb=fresh.est.buy;const buy=fb?{...fb,lines:fb.lines.map(b=>!b.placed&&!b.skip&&lines.some(l=>String(l.itemId)===String(b.itemId))?{...b,placed:{poId:r.id,docNumber:r.docNumber,at:Date.now()}}:b)}:null;
       await fresh.save({...fresh.est,pos:[...(fresh.est.pos||[]),p],...(buy?{buy}:{})});POD=null;
       if(t.kind==="sale"&&!p.drop){const rr=REQ.list.find(x=>String(x.id)===String(t.id));if(rr&&rr.order&&rr.order.status==="Ready to fill")await ordSet(rr,"Waiting on parts")}
@@ -4597,14 +4623,17 @@ function buyCardHtml(r,items){const later=items.every(x=>x.date>today());return 
   <div class="note">${items.map(x=>`${esc(x.l.qty)} × ${esc(x.l.name)} from ${esc(vendName(x.l.vendorId))}${later?` by ${fmtDay(x.date+"T12:00")}`:""}`).join("<br>")}</div>
   ${buyOpenCard===String(r.id)?buyBlockHtml(r,{card:true}):""}</div>`}
 function buyGroup(list){const m=new Map();list.forEach(x=>{const k=String(x.r.id);if(!m.has(k))m.set(k,{r:x.r,items:[]});m.get(k).items.push(x)});return [...m.values()]}
-function vendTabHtml(){if(VEND.state==="idle"&&qbOn())setTimeout(vendLoad,0);const all=buyAll(),t=today();const now=all.filter(x=>x.date<=t),later=all.filter(x=>x.date>t);
+function vendTabHtml(){if(VEND.state==="idle"&&qbOn())setTimeout(vendLoad,0);if(VO.state==="idle")setTimeout(voLoad,0);const all=buyAll(),t=today();const now=all.filter(x=>x.date<=t),later=all.filter(x=>x.date>t);
   const placed=[];if(REQ.state==="ready")REQ.list.forEach(r=>{if(r.kind==="sale"&&r.est)(r.est.pos||[]).forEach((p,i)=>{if(!p.received)placed.push({p,i,kind:"sale",id:r.id,r,go:"sale-"+r.id,customer:r.customer,ref:reqRef(r)})})});
-  S.orders.forEach(o=>{if(o.est)(o.est.pos||[]).forEach((p,i)=>{if(!p.received)placed.push({p,i,kind:"job",id:o.id,o,go:"job-"+o.id,customer:o.client,ref:jobName(o)})})});placed.sort((a,b)=>(a.p.at||0)-(b.p.at||0));
+  S.orders.forEach(o=>{if(o.est)(o.est.pos||[]).forEach((p,i)=>{if(!p.received)placed.push({p,i,kind:"job",id:o.id,o,go:"job-"+o.id,customer:o.client,ref:jobName(o)})})});
+  Object.values(VO.data.orders||{}).forEach(v=>(v.est&&v.est.pos||[]).forEach((p,i)=>{if(!p.received)placed.push({p,i,kind:"stock",id:v.id,go:"",customer:v.customer||"Stock",ref:v.customer?"no estimate":"no estimate"})}));placed.sort((a,b)=>(a.p.at||0)-(b.p.at||0));
   const months={};later.forEach(x=>{const k=x.date.slice(0,7);(months[k]=months[k]||[]).push(x)});
-  return `<div class="panel"><div class="hd"><h2>To be placed now <span class="count">${now.length}</span></h2><span class="note">Order-by date today or earlier</span></div><div class="bd stack" style="gap:8px">${buyGroup(now).map(g=>buyCardHtml(g.r,g.items)).join("")||'<span class="muted">Nothing to order right now.</span>'}</div></div>
+  const stockOpen=POD&&POD.kind==="stock";
+  return `${isAdmin()&&qbOn()?`<div class="row spread"><span class="note">Need parts for stock or a job without an estimate?</span>${stockOpen?"":`<button class="btn primary" data-act="vo-new">New vendor order</button>`}</div>${stockOpen?poPanelHtml(poTarget("stock",POD.id)):""}`:""}
+    <div class="panel"><div class="hd"><h2>To be placed now <span class="count">${now.length}</span></h2><span class="note">Order-by date today or earlier</span></div><div class="bd stack" style="gap:8px">${buyGroup(now).map(g=>buyCardHtml(g.r,g.items)).join("")||'<span class="muted">Nothing to order right now.</span>'}</div></div>
     <div class="panel"><div class="hd"><h2>To be placed later (${later.length})</h2><span class="note">By order-by date: ship date minus the vendor's lead time</span></div><div class="bd stack" style="gap:10px">${Object.keys(months).sort().map(k=>`<h3>${new Date(k+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"})}</h3>${buyGroup(months[k]).map(g=>buyCardHtml(g.r,g.items)).join("")}`).join("")||'<span class="muted">No future vendor orders.</span>'}</div></div>
     <div class="panel"><div class="hd"><h2>Placed and waiting (${placed.length})</h2><span class="note">Vendor POs not received yet</span></div><div class="tablewrap"><table class="list"><thead><tr><th>PO</th><th>Vendor</th><th>For</th><th class="num">Total</th><th>Placed</th><th></th></tr></thead><tbody>
-      ${placed.map(x=>`<tr><td class="mono">${esc(x.p.docNumber)||'<span class="note">no PO #</span>'}</td><td>${esc(x.p.vendor)}${x.p.drop?' <span class="note">drop ship</span>':""}</td><td><a href="#${x.go}">${esc(x.customer)} · ${esc(x.ref)}</a><div class="note">${(x.p.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}`).join(", ")}</div></td><td class="num">${x.p.manual?'<span class="note">—</span>':money(num(x.p.total)||0)}</td><td>${fmtDay(x.p.at)}${x.p.manual?' <span class="note">outside the app</span>':x.p.sentTo?"":' <span class="jstat warn">not emailed</span>'}</td><td><div class="row" style="gap:6px">${x.p.manual?"":`<a class="btn small" href="${qbPoUrl(x.p.id)}" target="_blank" rel="noopener">Open in QuickBooks</a>`}<button class="btn small" data-act="po-recv" data-kind="${x.kind}" data-id="${esc(x.id)}" data-i="${x.i}">${x.p.drop?"Vendor shipped it":"Received"}</button></div></td></tr>`).join("")||'<tr><td colspan="6"><div class="empty">Nothing waiting on vendors.</div></td></tr>'}</tbody></table></div></div>`}
+      ${placed.map(x=>`<tr><td class="mono">${esc(x.p.docNumber)||'<span class="note">no PO #</span>'}</td><td>${esc(x.p.vendor)}${x.p.drop?' <span class="note">drop ship</span>':""}</td><td>${x.go?`<a href="#${x.go}">${esc(x.customer)} · ${esc(x.ref)}</a>`:`<b>${esc(x.customer)}</b> <span class="note">· ${esc(x.ref)}</span>`}<div class="note">${(x.p.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}`).join(", ")}</div></td><td class="num">${x.p.manual?'<span class="note">—</span>':money(num(x.p.total)||0)}</td><td>${fmtDay(x.p.at)}${x.p.manual?' <span class="note">outside the app</span>':x.p.sentTo?"":' <span class="jstat warn">not emailed</span>'}</td><td><div class="row" style="gap:6px">${x.p.manual?"":`<a class="btn small" href="${qbPoUrl(x.p.id)}" target="_blank" rel="noopener">Open in QuickBooks</a>`}<button class="btn small" data-act="po-recv" data-kind="${x.kind}" data-id="${esc(x.id)}" data-i="${x.i}">${x.p.drop?"Vendor shipped it":"Received"}</button></div></td></tr>`).join("")||'<tr><td colspan="6"><div class="empty">Nothing waiting on vendors.</div></td></tr>'}</tbody></table></div></div>`}
 function buyTodoHtml(){const now=buyNow();if(!now.length)return "";
   return `<div class="panel"><div class="hd"><h2>Vendor orders to place <span class="count">${now.length}</span></h2><button class="btn small" data-act="desk-tab" data-tab="vo">Open Vendor orders</button></div><div class="bd stack" style="gap:8px">${buyGroup(now).map(g=>buyCardHtml(g.r,g.items)).join("")}</div></div>`}
 /* Settings: lead times */
