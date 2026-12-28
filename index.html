@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.2";
+const APP_VERSION="1.78.3";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2310,13 +2310,13 @@ function qbMeterPrice(m){if(!qbOn()||!m)return "";const w=m.work||{};if(!(w.item
 const qbItemName=id=>{const it=qbCfg().items.find(i=>String(i.id)===String(id));return it?it.name:""};
 /* one estimate line per QuickBooks item: total quantity, and the work orders it covers */
 function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const by=new Map(),missing=new Set();
-  const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[],mids:[],ms:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));if(!l.mids.includes(m.id)){l.mids.push(m.id);l.ms.push(m)}by.set(k,l)};
+  const add=(id,qty,m,isTest)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[],mids:[],ms:[],test:false};if(isTest||/^test\b/i.test(qbItemName(id)||""))l.test=true;l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));if(!l.mids.includes(m.id)){l.mids.push(m.id);l.ms.push(m)}by.set(k,l)};
   ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};
-    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(id&&c.items.length&&!qbItem(id)){missing.add(`“${it}” for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter"} (WO ${m.wo}) points to a QuickBooks item that's no longer active: pick a new item on the QuickBooks page`);return}if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
+    (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(id&&c.items.length&&!qbItem(id)){missing.add(`“${it}” for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter"} (WO ${m.wo}) points to a QuickBooks item that's no longer active: pick a new item on the QuickBooks page`);return}if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m,/^test\b/i.test(String(it)))});
     (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
-  /* customer-facing description: which meters, by serial number and location (WO only when a meter has no serial) — Connor, Dec 28 */
+  /* customer-facing description: only the Test line names the meters, by serial number and location (WO only when a meter has no serial); other lines are just the item — Connor, Dec 28 */
   const who=m=>{const sn=String(m.serial||"").trim(),loc=String(m.location||"").trim();return sn?`SN ${sn}${loc?` (${loc})`:""}`:m.wo?`WO ${m.wo}${loc?` (${loc})`:""}`:loc};
-  const lines=[...by.values()].map(l=>{const ws=l.ms.map(who).filter(Boolean);return {itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${ws.length?` · ${ws.join(", ")}`:""}`}});
+  const lines=[...by.values()].map(l=>{const ws=l.test?l.ms.map(who).filter(Boolean):[];return {itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${ws.length?` · ${ws.join(", ")}`:""}`}});
   return {lines,missing:[...missing]}}
 const qbSig=lines=>JSON.stringify(lines);
 const sigCore=sig=>{try{return JSON.stringify((typeof sig==="string"?JSON.parse(sig):sig).map(l=>[String(l.itemId),num(l.qty)]))}catch(e){return String(sig)}};
