@@ -467,7 +467,7 @@ function render(){
   const reviewN=[...S.meters.values()].filter(m=>m.status==="ready"||m.status==="question").length;
   const deskN=REQ.state==="ready"?deskCount():0;
   const ordN=REQ.state==="ready"?ordersReadyN():0;
-  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Shipping"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],...(isAdmin()?[["reports","Reports"],["setup","Settings"]]:[])]
+  $("#nav").innerHTML=[["desk","Sales desk"+(deskN?`<span class="count">${deskN}</span>`:"")],["orders","Shipping"+(ordN?`<span class="count">${ordN}</span>`:"")],["jobs","Jobs"],["customers","Customers"],["review","Review"+(reviewN?`<span class="count">${reviewN}</span>`:"")],["perf","Performance"],["reports","Reports"],...(isAdmin()?[["setup","Settings"]]:[])]
     .map(([h,t])=>`<a href="#${h}" class="${(r.v===h||(h==="desk"&&["inq","req","requests","sale"].includes(r.v))||(h==="jobs"&&["job","meter","report","hist","email","batch","fieldrep","fphoto","shoptime"].includes(r.v))||(h==="customers"&&["cust","addrimport"].includes(r.v))||(h==="setup"&&r.v==="qbo"))?"on":""}">${t}</a>`).join("");
   $("#mode").innerHTML=account&&mode!=="signin"?`${esc(account.name||account.username||"")} · <a href="#" data-act="signout">Sign out</a>`:"";
   $("#nav").hidden=mode!=="ready";{const g=$("#gsearch");g.hidden=mode!=="ready";if(r.v==="find"&&document.activeElement!==g)g.value=r.id||"";}
@@ -489,7 +489,7 @@ function render(){
   else if(r.v==="fphoto")app.innerHTML=viewFieldPhotos(r.id);
   else if(r.v==="fieldrep")app.innerHTML=viewFieldReport(r.id);
   else if(r.v==="bphone")app.innerHTML=window.BATCH?BATCH.phoneView(r.id):`<div class="empty">Loading…</div>`;
-  else if(r.v==="batch")app.innerHTML=window.BATCH?BATCH.view(r.id,r.tab,r.n):`<div class="empty">Loading…</div>`;
+  else if(r.v==="batch")app.innerHTML=window.BATCH?BATCH.view(r.id,r.tab,r.n)+(!r.tab||r.tab==="job"?batchEstHtml(r.id):""):`<div class="empty">Loading…</div>`;
   else if(r.v==="perf")app.innerHTML=viewPerf();
   else if(r.v==="customers")app.innerHTML=viewCustomers();
   else if(r.v==="requests")app.innerHTML=viewRequests();
@@ -861,7 +861,7 @@ function viewMeter(id){
     ${m.setting==="Field"?`<div class="row"><span class="note">Field test method</span><div class="seg" role="group" aria-label="Field test method"><button type="button" data-act="fmethod" data-v="strap" class="${m.fieldMethod==="strap"?"on":""}">Strap-on comparison</button><button type="button" data-act="fmethod" data-v="rig" class="${m.fieldMethod!=="strap"?"on":""}">Test rig (3-point)</button></div></div>`:""}
     ${dupWo?'<div class="callout warn">Another meter already has this work order number.</div>':""}
     <h3 class="sec">Test information</h3>
-    <div class="grid g3">${inp("testDate","Test date",{type:"date"})}${inp("tech","Tested by",{list:"techs"})}</div>
+    <div class="grid g3">${inp("testDate","Test date",{type:"date"})}${inp("tech","Tested by",{list:"techs"})}${inp("tech2","Second tech (only if two worked on it)",{list:"techs"})}</div>
     <h3 class="sec">Meter information</h3>
     <div class="grid g3">
       ${inp("serial","Serial number")}${inp("size","Size",{list:"sizes"})}
@@ -1382,7 +1382,7 @@ async function createMeter(oid){
   const m={id:tmp,orderId:oid,wo:nextWo(),serial:"",size:"",mfr:"",model:"",type:"",registration:"",volUnit:"gal",location:"",instructions:"",setting:"Shop",dateIn:o.received||today(),dateOut:"",testDate:today(),tech:S.myTech||"",
     reads:{},pctDirect:false,volMode:"rig",custom:false,calibrated:false,before:[],after:[],parts:"",comments:"",photos:[],status:"in_progress",question:"",answer:"",createdAt:Date.now(),updatedAt:Date.now()};
   if(o.resale){m.pctDirect=true;m.tech="";m.testDate="";m.dateOut=o.received||today()}
-  normalize(m);S.newMeters.set(tmp,m);
+  normalize(m);if(!o.resale&&!o.fieldJob&&!o.batch)m.work.items=workDefault();S.newMeters.set(tmp,m);
   go("meter-"+tmp);
   setTimeout(()=>{const s=document.getElementById("f-serial");if(s)s.focus()},30);
 }
@@ -1428,6 +1428,7 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
     if(act&&act.startsWith("st-")&&await shopAction(act,a))return;
     if(act&&act.startsWith("rp-")&&repAction(act,a))return;
+    if(act&&act.startsWith("bill-")){billAction(act,a);return}
     if(act==="desk-tab"){deskTab=a.dataset.tab;if(deskTab!=="todo"&&deskTab!=="vo")sopsLoad();window.scrollTo(0,0);render();return}
     if(act&&act.startsWith("sop-")&&await sopsAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
@@ -1518,6 +1519,7 @@ document.addEventListener("click",async e=>{
         if(autoMatch(client,m)){client=m[0].name;toast("Using the QuickBooks name: "+client)}
         else if(m.length&&!a.dataset.anyway){$("#nj-hint").innerHTML=clientHint(client)+`<div class="row"><button class="btn small" data-act="create-job" ${a.dataset.meter?'data-meter="1"':""} data-anyway="1">Create with “${esc(client)}” anyway</button></div>`;toast("Check the client name first.");return}}
       const st=$("#nj-status").value;
+      if(estBlock({status:"Not received",fieldJob:$("#nj-field")&&$("#nj-field").checked},st)){toast("Work can't start until the estimate is saved. Create the job with an earlier status, save its estimate, then move it on.");$("#nj-status").focus();return}
       const o={id:uid("o"),client,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],estimate:$("#nj-est").value.trim(),po:$("#nj-po").value.trim(),approval:$("#nj-appr").value,disposition:$("#nj-disp").value,received:$("#nj-rec").value,scheduled:($("#nj-sched")||{}).value||"",showPassFail:$("#nj-pf").value==="1",showMath:$("#nj-sm").value==="1",createdAt:Date.now()};
       if($("#nj-field")&&$("#nj-field").checked){if($("#nj-batch").checked){toast("Choose either Field job or Batch job, not both.");return}o.fieldJob=true}
       if($("#nj-batch")&&$("#nj-batch").checked){const bn=$("#nj-bname").value.trim();if(!bn){toast("Give the batch job a name, like Aqua Batch 4.");$("#nj-bname").focus();return}o.batch={name:bn,entered:0,pass:0,fail:0}}
@@ -1556,6 +1558,7 @@ document.addEventListener("click",async e=>{
     else if(act==="rm-pt"){const m=editing.draft;const i=+a.dataset.i;if(m.points.length<=1)return;m.points.splice(i,1);["before","after"].forEach(w=>m[w].splice(i,1));scheduleSave();render()}
     else if(act==="status"){const s=a.dataset.s;const m=editing.draft;
       if(s==="question"&&!String(m.question||"").trim()){toast("Type the question first.");$("#f-question").focus();return}
+      if(s==="ready"||(s==="approved"&&m.status!=="ready")){const why=meterReadyBlock(m);if(why){toast(why.text);const f=$(why.focus);if(f){f.scrollIntoView({behavior:"smooth",block:"center"});if(f.focus)f.focus({preventScroll:true})}return}}
       m.status=s;if(s==="approved"&&!m.custom)m.limitsUsed=clone(S.limits[m.type]||null);if(s==="in_progress")delete m.limitsUsed;scheduleSave();await flushSave();
       const b=$("#stbadge");if(b){b.className="st "+s;b.textContent=STATUS[s]}$("#stbtns").innerHTML=statusButtons(m);toast(STATUS[s]);if(s==="approved")await checkJobApproved(m.orderId)}
     else if(act==="mgr-approve"){if(!isAdmin())return;if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to approve";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Approve the job"}},5000);return}
@@ -1564,7 +1567,7 @@ document.addEventListener("click",async e=>{
       if(!confirmClick(a,`Click again to approve ${list.length} meter${list.length===1?"":"s"}`))return;a.disabled=true;let n=0;
       for(const m of list){a.textContent=`Approving ${n+1} of ${list.length}…`;const x={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)x.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",m.id,x);S.meters.set(m.id,x);n++}catch(err){toast(`Stopped at WO ${m.wo}: ${err.message||err.code}`);break}}
       try{await checkJobApproved(id)}catch(e){}S.sel.clear();toast(`${n} meter${n===1?"":"s"} approved${metersOf(id).every(m=>m.status==="approved")?". Every meter on this job is approved.":""}`);render()}
-    else if(act==="approve"){const m=S.meters.get(id);if(m){const n={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",id,n);S.meters.set(id,n);await checkJobApproved(n.orderId);render()}catch(err){toast("Couldn't approve: "+(err.message||err.code))}}}
+    else if(act==="approve"){const m=S.meters.get(id);const why=m&&m.status!=="ready"?meterReadyBlock(m):null;if(why){toast(why.text);return}if(m){const n={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);try{await put("meters",id,n);S.meters.set(id,n);await checkJobApproved(n.orderId);render()}catch(err){toast("Couldn't approve: "+(err.message||err.code))}}}
     else if(act==="approve-ready"){const list=[...S.meters.values()].filter(m=>m.status==="ready"&&(!reviewTech||m.tech===reviewTech));
       for(const m of list){try{const n={...m,status:"approved",updatedAt:Date.now()};if(!m.custom)n.limitsUsed=clone(S.limits[m.type]||null);await put("meters",m.id,n);S.meters.set(m.id,n)}catch(err){toast("Stopped: "+(err.message||err.code));break}}
       for(const oid of new Set(list.map(m=>m.orderId)))await checkJobApproved(oid);
@@ -1653,7 +1656,8 @@ document.addEventListener("change",async e=>{
   if(t.dataset.f&&editing&&t.dataset.f==="size"){applyFlowSug(editing.draft);setTimeout(()=>{if(editing&&route().v==="meter")render()},0)}
   if(t.dataset.f&&editing&&("rerender" in t.dataset)){setPath(editing.draft,t.dataset.f,t.type==="checkbox"?t.checked:t.value);normalize(editing.draft);applyFlowSug(editing.draft);scheduleSave();render();return}
   if(t.dataset.of){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.of==="phone")t.value=formatPhone(t.value);
-    let puSet=null;if(t.dataset.of==="status"){const [st,flag]=String(t.value).split("|");puSet=flag==="pickup"?true:(PICKUP_JS[st]&&String(((o.est||o).ship||{}).carrier||"")===PICKUP?false:null);t.value=st}
+    let puSet=null;if(t.dataset.of==="status"){const [st,flag]=String(t.value).split("|");puSet=flag==="pickup"?true:(PICKUP_JS[st]&&String(((o.est||o).ship||{}).carrier||"")===PICKUP?false:null);
+      const why=estBlock(o,st);if(why){toast(why);render();estScroll();return}t.value=st}
     const n={...o,[t.dataset.of]:t.dataset.of==="showPassFail"||t.dataset.of==="showMath"?t.value==="1":t.value};
     if(puSet!==null){if(n.est){n.est={...n.est,ship:{...(n.est.ship||{}),carrier:puSet?PICKUP:"",...(puSet?{tracking:""}:{})}}}else n.ship={...(n.ship||{}),carrier:puSet?PICKUP:"",...(puSet?{tracking:""}:{})}}
     if(t.dataset.of==="status")n.statusLog=[...(o.statusLog||[]),{status:t.value,at:Date.now(),by:userName()}];
@@ -1724,7 +1728,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.80.2";
+const APP_VERSION="1.81.0";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2478,7 +2482,7 @@ async function fieldAction(act,a){
   if(act==="fld-print"){const st=document.createElement("style");st.id="fr-page";st.textContent="@page{size:letter landscape;margin:.4in}";document.head.appendChild(st);document.body.classList.add("print-fr");
     const done=()=>{st.remove();document.body.classList.remove("print-fr");window.removeEventListener("afterprint",done)};window.addEventListener("afterprint",done);window.print();setTimeout(()=>{if(document.getElementById("fr-page"))done()},60000);return true}
   if(act==="fld-xlsx"){fieldXlsx(a.dataset.id);return true}
-  if(act==="fld-add"){const oid=a.dataset.id;await createMeter(oid);if(editing){editing.draft.setting="Field";editing.draft.fieldMethod="strap";editing.draft.fld={};render()}return true}
+  if(act==="fld-add"){const oid=a.dataset.id;await createMeter(oid);if(editing){editing.draft.setting="Field";editing.draft.fieldMethod="strap";editing.draft.fld={};editing.draft.work={items:[],parts:[]};render()}return true}
   if(act==="fld-copy"){if(!confirmClick(a,"Click again to copy the meter list"))return true;const src=metersOf(a.dataset.from).filter(isStrap);a.disabled=true;let n=0;
     try{for(const m of src){await createRec("meters",{orderId:a.dataset.id,wo:nextWo(),serial:m.serial,size:m.size,type:m.type,mfr:m.mfr,model:m.model,registration:m.registration,location:m.location,setting:"Field",fieldMethod:"strap",fld:{},reads:{},status:"in_progress",testDate:today(),dateIn:today(),tech:S.myTech||""});n++}
       toast(`${n} meters copied. Enter this visit's readings in the list.`)}catch(e){toast(`Copied ${n}; then stopped: ${e.message}`)}render();return true}
@@ -2957,12 +2961,13 @@ async function reqCreateJob(r,btn){
         const type=REQ_TYPE[m.type]||"";const cmt=[m.gpm?`Customer: meter operates at ${m.gpm} GPM.`:"",!type&&m.type&&m.type!=="Not sure"?`Customer's meter type: ${m.type}.`:"",m.notes?`Customer's notes: ${m.notes}`:""].filter(Boolean).join("\n");
         for(let k=0;k<q;k++){btn.textContent=`Creating meter ${made+1} of ${total}…`;
           const mt={orderId:oid,wo:nextWo(),serial:serials[k]||"",size:m.size||"",mfr:m.brand||"",model:m.model||"",type,registration:"",volUnit:"gal",location:m.location||"",instructions:m.service==="clean"?"Clean, repair and test":"Test only",setting:"Shop",dateIn:"",dateOut:"",testDate:"",tech:"",
-            reads:{},pctDirect:false,volMode:"rig",custom:false,calibrated:false,before:[],after:[],parts:"",comments:cmt,photos:[],status:"in_progress",question:"",answer:""};
+            reads:{},pctDirect:false,volMode:"rig",custom:false,calibrated:false,before:[],after:[],parts:"",comments:cmt,photos:[],status:"in_progress",question:"",answer:"",work:{items:workDefault(m.service==="clean"),parts:[]}};
           normalize(mt);await createRec("meters",mt);made++}}
     }
     // keep a new return address in the address book
     if(ship&&ADDR.state==="ready"&&ship.street1&&!addrsFor(o.client).some(a=>addrKey(a)===addrKey(ship))){
       try{await addrCreateMany([{customer:o.client,label:"",company:ship.company,attn:ship.attn,street1:ship.street1,street2:ship.street2,city:ship.city,state:ship.state,zip:ship.zip,country:"US",phone:ship.phone,email:ship.email,isDefault:!addrsFor(o.client).length,source:"Manual"}])}catch(e){}}
+    try{if(total<=BIG_REQUEST)await estAutoStart(oid);else jobEst={id:oid,lines:toldLines(s.meters),ship:{},tax:false,note:"",manual:true,dirty:true}}catch(e){console.warn("starter estimate:",e.message)}
     await saveReq(r,{status:"converted",jobId:oid,convertedAt:Date.now(),convertedBy:by});
     toast(made?`Job created with ${made} meter${made===1?"":"s"}`:"Job created");go("job-"+oid);
   }catch(e){btn.disabled=false;btn.textContent="Create job";toast("Couldn't create the job: "+e.message)}
@@ -3203,7 +3208,7 @@ function deskReady(){const out=[];
     S.orders.forEach(o=>{const e=o.est;if(e&&e.status==="Accepted"&&!e.inv&&["Ready to ship","Complete"].includes(jobStatus(o)))out.push({go:"job-"+o.id,customer:o.client,text:`Job is ${jobStatus(o).toLowerCase()}: create the invoice for estimate ${e.num}`,ref:jobName(o),at:e.statusAt||Date.now()})});
     if(REQ.state==="ready")REQ.list.forEach(r=>{const e=r.est;if(reqKind(r)==="sale"&&e&&e.status==="Accepted"&&!e.inv&&r.order&&["Picked up","Complete"].includes(r.order.status))out.push({go:"sale-"+r.id,customer:r.customer,text:`Order ${r.order.status.toLowerCase()}: create the invoice for estimate ${e.num}`,ref:reqRef(r),at:e.statusAt||Date.now()})})}
   return out.sort((a,b)=>(a.at||0)-(b.at||0))}
-const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due<=end).length+deskReady().length+svcDue().length+(isAdmin()?sopsDue().length+buyNow().length:0)};
+const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due<=end).length+deskReady().length+svcDue().length+(isAdmin()?sopsDue().length+buyNow().length+noEstJobs().length+notCounted().length:0)};
 function viewDesk(){
   if(REQ.state==="missing")return viewRequests();
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
@@ -3224,6 +3229,8 @@ function viewDesk(){
     <div class="panel"><div class="hd"><h2>Ready for you ${ready.length?`<span class="count">${ready.length}</span>`:""}</h2></div><div class="bd stack" style="gap:6px">
       ${ready.map(x=>`<div class="row spread click" data-go="${x.go}"><div><b>${esc(x.customer)}</b> · ${esc(x.text)} <span class="note">${esc(x.ref)}</span></div><span class="note">${x.at?fmtDay(x.at):""}</span></div>`).join("")||'<span class="muted">Nothing waiting on you.</span>'}</div></div>
     ${estOnlinePanel()}
+    ${noEstPanel()}
+    ${notCountedPanel()}
     ${isAdmin()?buyTodoHtml():""}
     ${isAdmin()?sopsDeskHtml():""}
     ${(()=>{const sj=[...S.orders.values()].filter(saNeeded);return sj.length?`<div class="panel"><div class="hd"><h2>Send the Service Authorization <span class="count">${sj.length}</span></h2><span class="note">Estimate accepted, no authorization on file</span></div><div class="bd stack" style="gap:8px">${sj.map(o=>saPromptHtml(o,true)).join("")}</div></div>`:""})()}
@@ -3398,7 +3405,7 @@ async function inqJob(a){const d=inqDraft;const customer=d.customer.trim();
     if(notes.length)o.notes=notes.map(t=>({id:uid("n"),text:t,by,at:Date.now()}));
     if(f&&f.next)o.follow={log:f.log,next:f.next};
     fillFromQbo(o,false);const oid=await createRec("orders",o);await inqCloseLead("job (no authorization link)",oid);
-    jobEst={id:oid,lines:meters.length?meters.map(m=>({...blankLine(),desc:`${[m.size,m.type,m.brand].filter(Boolean).join(" ")} meter: ${m.service==="clean"?"clean, test & repair":"test"}`,qty:String(m.qty)})):[blankLine()],ship:{},tax:false,note:"",manual:true,dirty:true};
+    jobEst={id:oid,lines:toldLines(meters),ship:{},tax:false,note:"",manual:true,dirty:true};
     inqDraft=null;go("job-"+oid);
     toast(isNew?`Job created. ${customer} isn't in QuickBooks yet: add them before you invoice. Fill in the estimate below and save it.`:"Job created. Fill in the estimate below, save it, then email it.")}
   catch(e){toast("Couldn't create it: "+e.message);a.disabled=false}}
@@ -3521,7 +3528,7 @@ async function estNextNum(){const path="estimate-number.json";let seed=0;
 let jobEst=null;
 function jobEstFromWork(o){const {lines}=qbLines(o,metersOf(o.id));return lines.map(l=>{const it=qbItem(l.itemId);return {itemId:String(l.itemId),name:it?it.name:"",desc:l.desc,qty:l.qty,price:it&&it.price!=null?String(it.price):""}})}
 function jobEstDraft(o){if(jobEst&&jobEst.id===o.id&&(jobEst.dirty||o.est||jobEst.manual))return jobEst;const e=o.est;
-  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstFromWork(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||"",leadTime:(e&&e.leadTime)||"",expires:(e&&e.expires)||""};
+  jobEst={id:o.id,lines:e?clone(e.lines||[]):jobEstStarter(o),ship:clone((e&&e.ship)||{}),tax:!!(e&&e.tax),note:(e&&e.note)||"",shipTo:(e&&e.shipTo)||"",leadTime:(e&&e.leadTime)||"",expires:(e&&e.expires)||""};
   if(!jobEst.lines.length)jobEst.lines.push(blankLine());return jobEst}
 const estDraft=pre=>pre==="sale"?saleDraft:jobEst;
 
@@ -3647,12 +3654,10 @@ function estJobPanel(o,ms){const e=o.est;
     <div>This estimate was made in QuickBooks, before estimates moved into the app.</div>
     <div class="row"><button class="btn primary small" data-act="est-import" data-pre="job" data-id="${o.id}">Bring it into the app</button><a class="btn small" href="${qbEstUrl(o.qbo.id)}" target="_blank" rel="noopener">Open in QuickBooks</a><button class="btn small" data-act="est-unlink" data-pre="job" data-id="${o.id}">It's not in QuickBooks anymore</button></div>
     <div class="note">Copies its lines and status from QuickBooks so you can email, approve and invoice it here. QuickBooks closes its old copy when you create the invoice.</div></div></div>`;
-  const hasWork=workSummary(ms).size;
-  if(!e&&!hasWork&&!(jobEst&&jobEst.id===o.id))return `<div class="panel"><div class="hd"><h2>Estimate</h2></div><div class="bd row spread"><span class="note">Tick a meter's <b>Work needed</b> boxes (or add parts) and the estimate fills in from them.</span><button class="btn small" data-act="est-start" data-pre="job" data-id="${o.id}">Start an estimate by hand</button></div></div>`;
   const d=jobEstDraft(o);const locked=estLocked(e);const {missing}=qbLines(o,ms);
   const workChanged=e&&!locked&&e.workSig&&sigCore(e.workSig)!==sigCore(qbLines(o,ms).lines);
   return `<div class="panel"><div class="hd"><h2>Estimate${e?" "+esc(e.num):""}</h2>${estChip(e)}</div><div class="bd stack">
-    ${!e?`<div class="note">Filled in from Work needed at QuickBooks prices. Change anything, then save it.</div>`:""}
+    ${!e?`<div class="callout info"><b>Not saved yet.</b> Work can't start until this estimate is saved with at least one service. ${o.batch?"One estimate covers the whole batch job.":o.fieldJob?"One estimate covers the whole field job.":"It fills in from each meter's Work needed at QuickBooks prices."} Check the lines, then save it. You can add more later.</div>`:""}
     ${missing.length&&!locked?`<div class="callout warn">Not linked to a QuickBooks item yet: ${esc(missing.join(", "))}. Link them on the <a href="#qbo">QuickBooks page</a>, or add the line by hand.</div>`:""}
     ${workChanged?`<div class="callout warn">Work needed changed since the estimate was saved. Use <b>Refill from Work needed</b> to update the lines.</div>`:""}
     ${(o.poFiles||[]).length?`<div class="note">Customer's PO: ${o.poFiles.map(f=>fileLink(f)+(e&&e.inv?"":poRmBtn("job",o.id,f.path))).join(", ")} (attached to the invoice)</div>`:""}
@@ -4845,7 +4850,7 @@ async function svcAction(act,a){const by=userBy();const list=svcList();
   if(act==="svc-skip"){if(!SVCED||SVCED.skip!==s.id){SVCED={skip:s.id};render();setTimeout(()=>{if(SVCED&&SVCED.skip===s.id){SVCED=null;render()}},6000);return true}SVCED=null;
     try{await svcPut(list.map(x=>x.id===s.id?advance({date:s.next,skipped:true,at:Date.now(),by}):x));toast(num(s.every)?`Skipped. Next due ${fmtDay(addMonths(s.next,num(s.every))+"T12:00")}.`:"Skipped.")}catch(e){toast("Couldn't save: "+e.message)}render();return true}
   if(act==="svc-book"){const date=String(($("#svcd-"+s.id)||{}).value||s.next);a.disabled=true;
-    try{const st=s.field?"Ready for service":"Not received";const o={client:s.customer,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],received:"",scheduled:date,svcId:s.id,disposition:"return",showPassFail:true,createdAt:Date.now(),...(s.field?{fieldJob:true}:{}),notes:s.notes?[{at:Date.now(),by,text:`${s.what}: ${s.notes}`}]:[]};
+    try{const st=s.field?(qbOn()?"Scheduled":"Ready for service"):"Not received";const o={client:s.customer,status:st,statusLog:[{status:st,at:Date.now(),by:userName()}],received:"",scheduled:date,svcId:s.id,disposition:"return",showPassFail:true,createdAt:Date.now(),...(s.field?{fieldJob:true}:{}),notes:s.notes?[{at:Date.now(),by,text:`${s.what}: ${s.notes}`}]:[]};
       const id=await createRec("orders",o);await svcPut(svcList().map(x=>x.id===s.id?advance({date,jobId:id,at:Date.now(),by}):x));
       toast(`Job created for ${fmtDay(date+"T12:00")}.${num(s.every)?` Next due ${fmtDay(addMonths(s.next,num(s.every))+"T12:00")}.`:""}`);go("job-"+id)}catch(e){toast("Couldn't create the job: "+e.message);a.disabled=false}return true}
   return false}
@@ -4889,13 +4894,113 @@ async function shopAction(act,a){
     catch(e){toast("Couldn't save: "+e.message)}SHOPT.busy=false;render();return true}
   if(act==="st-del"){const y=a.dataset.y,id=a.dataset.id;try{const j=await updateJson(`time/shop-${y}.json`,x=>({...x,entries:(x.entries||[]).filter(t=>t.id!==id)}),{entries:[]});SHOPT.years[y]=j.entries;toast("Entry deleted")}catch(e){toast("Couldn't delete: "+e.message)}render();return true}
   return false}
+/* ================= Estimate first, and tech billing (v1.81, Hayes, Dec 28 2026) =================
+   Every job gets an estimate from the QuickBooks item list. A job can't move to Ready for service or later until its estimate is saved
+   with at least one service (Pending is enough; jobs already finished are left alone). Field and batch jobs have one estimate for the whole job.
+   Tech billing: Reports, first section, everyone sees it. Counts from Jan 1, 2027. A job counts once, in the period it first reached Service
+   complete (or later), when its estimate is Accepted or Closed. Services and labor only. Split between techs by each meter's own services
+   (Work needed at QuickBooks prices), evenly by meter for field jobs or when meters have no prices, by meters run for batch jobs;
+   a meter with a second tech is 50/50. No tech = Unassigned. */
+const BILL_START="2027-01-01";
+const BILL_SKIP=/rental|deposit|restock|sales tax|do not use|will call|scrap recycling/i;
+const jsIdx=s=>JOB_STATUSES.indexOf(s);
+const jobDone=o=>jsIdx(jobStatus(o))>=jsIdx("Service complete");
+function svcLine(l){const it=qbItem(l.itemId);const nm=String((it&&it.name)||l.name||"").trim();if(!nm||BILL_SKIP.test(nm)||nm.toLowerCase()===shipItemName().toLowerCase())return false;
+  return it&&it.type?/service/i.test(it.type):/^(test|clean|calib)|labor|^field service|^hours$/i.test(nm)}
+const lineAmt=l=>(num(l.qty)||0)*(num(l.price)||0);
+const cent2=v=>Math.round(v*100)/100;
+const svcTotal=e=>cent2(((e&&e.lines)||[]).filter(svcLine).reduce((a,l)=>a+lineAmt(l),0));
+const estHasSvc=e=>!!e&&(e.lines||[]).some(l=>svcLine(l)&&!/discount/i.test(l.name||""));
+function estBlock(o,to){if(!qbOn()||!o||o.resale)return "";const t=jsIdx(to),c=jsIdx(jobStatus(o));
+  if(t<jsIdx("Ready for service")||t<=c||jobDone(o)||estHasSvc(o.est))return "";
+  return o.est?`Add at least one service to estimate ${o.est.num} and save it first.`:"Save this job's estimate with at least one service first."}
+function estScroll(){const t0=Date.now();const go1=()=>{const h=[...document.querySelectorAll(".panel .hd h2")].find(x=>/^Estimate\b/.test(x.textContent.trim()));if(h)h.closest(".panel").scrollIntoView({behavior:"smooth",block:"start"});else if(Date.now()-t0<3000)setTimeout(go1,150)};setTimeout(go1,100)}
+function workDefault(clean){const have=S.lists.workItems||DEFAULT_LISTS.workItems;return ["Test",...(clean?["Clean"]:[])].filter(x=>have.includes(x))}
+/* a shop meter needs a tech and a service before review; field and batch meters are covered by the job's one estimate */
+function meterReadyBlock(m){const o=S.orders.get(m.orderId)||{};if(o.resale)return null;
+  if(!String(m.tech||"").trim())return {text:"Fill in Tested by first, so the work is credited to the right tech.",focus:"#f-tech"};
+  if(!qbOn()||o.fieldJob||o.batch||m.setting==="Field")return null;const w=m.work||{};
+  if((w.items||[]).some(x=>!/gasket/i.test(x))||(w.parts||[]).some(p=>{const it=(qbCfg().items||[]).find(i=>i.name.trim().toLowerCase()===String(p.name).trim().toLowerCase());return it&&svcLine({itemId:it.id,name:it.name})}))return null;
+  return {text:"Tick at least one service under Work needed first, so this meter gets billed.",focus:"#work-box"}}
+/* starter lines: Work needed; a field job starts with Field Service Testing */
+function jobEstStarter(o){const l=jobEstFromWork(o);if(l.length||!o.fieldJob)return l;const it=(qbCfg().items||[]).find(i=>/^field service testing$/i.test(i.name));
+  return it?[{itemId:String(it.id),name:it.name,desc:String(it.desc||it.name),qty:1,price:it.price!=null?String(it.price):""}]:[]}
+/* lines from meters the customer told us about, before the meters are here */
+function toldLines(meters){const out=[];(meters||[]).filter(m=>m.size||m.type||m.brand).forEach(m=>{const d=[m.size,m.type,m.brand].filter(Boolean).join(" ");const x={size:m.size||"",type:REQ_TYPE[m.type]||m.type||"",mfr:m.brand||""};
+    (m.service==="clean"?["Test","Clean"]:["Test"]).forEach(w=>{const it=qbItem(qbItemFor(w,x));out.push({...blankLine(),...(it?{itemId:String(it.id),name:it.name,price:it.price!=null?String(it.price):""}:{}),desc:`${it?String(it.desc||it.name)+" · ":""}${d} meter${w==="Clean"?": clean":""}`,qty:String(Math.max(1,num(m.qty)||1))})})});
+  return out.length?out:[blankLine()]}
+/* save the starter estimate by itself when every meter's service and price is known; otherwise it waits on the job page to be checked */
+async function estAutoStart(oid){const o=S.orders.get(String(oid));if(!o||o.est||!qbOn())return;const ms=metersOf(o.id);if(!ms.length)return;const q=qbLines(o,ms);const lines=jobEstFromWork(o);
+  if(q.missing.length||!lines.length||lines.some(l=>!(num(l.price)>0)))return;const no=await estNextNum(),now=Date.now(),by=userBy();
+  const est={num:no,status:"Pending",lines,ship:{},tax:false,note:"",leadTime:"",expires:estExpiresVal("",null),createdAt:now,by,updatedAt:now,updatedBy:by,starter:true,workSig:qbSig(q.lines)};
+  const cur=S.orders.get(o.id);const n={...cur,est};if(!String(n.estimate||"").trim())n.estimate=no;await put("orders",o.id,n)}
+function batchEstHtml(id){const o=S.orders.get(id);if(!o||!qbOn()||!window.BATCH||BATCH.state.oid!==id||BATCH.state.state!=="ready")return "";return `<div class="stack" style="margin-top:16px">${estJobPanel(o,[])}</div>`}
+/* ---------- when a job was finished, and who gets the credit ---------- */
+function jobDoneAt(o){if(!jobDone(o))return null;let at=null;[...(o.statusLog||[])].sort((a,b)=>a.at-b.at).forEach(x=>{if(jsIdx(x.status)>=jsIdx("Service complete")){if(at==null)at=x.at}else at=null});return at}
+const billTech=t=>{const n=String(t||"").trim();if(!n)return "";return (S.lists.techs||[]).find(x=>x.toLowerCase()===n.toLowerCase())||n};
+function meterSvcAmt(m){const p=qbPriced({},[m]);let v=0,bad=p.missing.length>0;p.rows.forEach(l=>{if(!svcLine(l))return;if(l.price==null)bad=true;else v+=l.price*l.qty});return {v,bad}}
+function billShares(o,total){const w=new Map(),cnt=new Map();const add=(t,x,n)=>{w.set(t,(w.get(t)||0)+x);cnt.set(t,(cnt.get(t)||0)+n)};let meters=0;
+  if(o.batch){String(o.batch.techN||"").split(";").filter(Boolean).forEach(p=>{const i=p.lastIndexOf("=");const n=num(p.slice(i+1))||0;meters+=n;add(billTech(p.slice(0,i)),n,n)});if(!meters){meters=num(o.batch.entered)||0;add("",1,meters)}}
+  else{const ms=metersOf(o.id);meters=ms.length;let amts=null;
+    if(!o.fieldJob){amts=ms.map(meterSvcAmt);if(amts.some(a=>a.bad)||!amts.some(a=>a.v>0))amts=null}
+    ms.forEach((m,i)=>{const x=amts?amts[i].v:1;const t=[...new Set([billTech(m.tech),billTech(m.tech2)].filter(Boolean))];if(!t.length)add("",x,1);else t.forEach(n=>add(n,x/t.length,1))});
+    if(!ms.length)add("",1,0)}
+  const sum=[...w.values()].reduce((a,b)=>a+b,0);const list=[...w.entries()];const out=new Map();let left=Math.round(total*100);
+  list.forEach(([t,x],i)=>{const c=i===list.length-1?left:Math.round(total*100*(sum?x/sum:1/list.length));left-=c;out.set(t,{amt:c/100,n:cnt.get(t)})});
+  return {shares:out,meters}}
+function billRow(o,at){const e=o.est;const total=svcTotal(e);const why=!e?"No estimate":!estHasSvc(e)?"No services on the estimate":e.status==="Pending"?"Estimate still Pending":"";return {o,e,at,total,why,counted:why?0:total,...billShares(o,total)}}
+function billRows(){const from=parseDay(BILL_START);const out=[];S.orders.forEach(o=>{if(o.resale)return;const at=jobDoneAt(o);if(at==null||at<from)return;if(o.est&&o.est.status==="Declined")return;out.push(billRow(o,at))});return out.sort((a,b)=>b.at-a.at)}
+function billPeriods(){const t=today(),ws=weekStart(),y=t.slice(0,4),q=`${y}-${pad2(Math.floor((+t.slice(5,7)-1)/3)*3+1)}-01`;
+  return [["week","This week",ws,t],["last","Last week",addDays(ws,-7),addDays(ws,-1)],["qtd","Quarter to date",q,t],["ytd","Year to date",y+"-01-01",t]].map(([k,label,a,b])=>({k,label,a,b,none:b<BILL_START,from:parseDay(a<BILL_START?BILL_START:a),to:parseDay(addDays(b,1))-1,a2:a<BILL_START?BILL_START:a}))}
+let BILL={t:null,p:"",open:""};
+const billName=t=>t==="*"?"All techs":t===""?"Unassigned":t;
+function billPanel(){const rows=billRows(),per=billPeriods();const inP=(x,p)=>!p.none&&x.at>=p.from&&x.at<=p.to;
+  const names=[...new Set([...(S.lists.techs||[]),...rows.flatMap(x=>[...x.shares.keys()]).filter(Boolean)])];if(rows.some(x=>x.shares.has("")))names.push("");
+  const pick=(t,p)=>rows.filter(x=>inP(x,p)&&(t==="*"||x.shares.has(t)));const val=(t,l)=>cent2(l.reduce((a,x)=>a+(x.why?0:t==="*"?x.total:x.shares.get(t).amt),0));
+  const cell=(t,p)=>{if(p.none)return `<td class="num"><span class="muted">—</span></td>`;const l=pick(t,p),on=BILL.t===t&&BILL.p===p.k;const v=money(val(t,l));
+    return `<td class="num">${l.length?`<button class="linkbtn" style="font-size:${t==="*"?"18px":"17px"};font-weight:700;${on?"text-decoration:underline":""}" aria-expanded="${on}" data-act="bill-open" data-t="${esc(t)}" data-p="${p.k}" title="Show the estimates in this total">${v}</button>`:`<span class="muted" style="font-size:17px">${v}</span>`}</td>`};
+  const d=s=>fmtDay(s+"T12:00").replace(/\/\d+$/,"");
+  let detail="";const sp=per.find(p=>p.k===BILL.p);
+  if(BILL.t!==null&&sp){const l=pick(BILL.t,sp),all=BILL.t==="*";
+    detail=`<div class="bd stack" id="bill-detail" style="border-top:1px solid var(--line)"><div class="row spread"><h3>${esc(billName(BILL.t))} · ${sp.label} · ${money(val(BILL.t,l))}</h3><button class="btn small" data-act="bill-close">Close</button></div>
+      <div class="tablewrap"><table class="list"><thead><tr><th>Estimate</th><th>Date</th><th>Customer</th><th>Type</th><th>Estimate status</th><th>Job status</th><th>Finished</th><th class="num">Meters</th><th${all?"":' class="num"'}>${all?"Techs":esc(billName(BILL.t))+"'s share"}</th><th class="num">Services total</th></tr></thead><tbody>
+      ${l.map(x=>{const o=x.o,e=x.e,me=all?null:x.shares.get(BILL.t),op=BILL.open===o.id;const nc=`<div class="note" style="color:var(--fail)">not counted yet</div>`;
+        return `<tr class="click" data-act="bill-row" data-id="${esc(o.id)}"><td><button class="linkbtn" aria-expanded="${op}" style="font-weight:700">${op?"▾":"▸"} ${esc((e&&e.num)||"None")}</button></td><td>${e&&e.createdAt?fmtDay(e.createdAt):""}</td><td>${esc(o.client)}</td><td>${o.batch?"Batch":o.fieldJob?"Field":"Shop"}</td><td>${e?esc(EST_LABEL[e.status]||e.status):`<span style="color:var(--fail)">No estimate</span>`}</td><td>${jsChip(o)}</td><td>${fmtDay(x.at)}</td><td class="num">${all?x.meters:`${me.n} of ${x.meters}`}</td>
+          <td${all?"":' class="num"'}>${all?esc([...x.shares.keys()].map(billName).join(", ")):`<b>${money(me.amt)}</b>${x.why?nc:""}`}</td><td class="num">${money(x.total)}${x.why&&all?nc:""}</td></tr>${op?`<tr><td colspan="10" style="white-space:normal;background:var(--surface-2)">${billEstHtml(x)}</td></tr>`:""}`}).join("")||`<tr><td colspan="10"><div class="empty">No finished jobs in this period.</div></td></tr>`}</tbody></table></div></div>`}
+  return `<div class="panel" id="bill-panel"><div class="hd"><h2>Billing by tech</h2><span class="note">Services and labor on finished jobs, shop and field. Click a total to see its estimates.</span></div>
+    ${today()<BILL_START?`<div class="bd"><div class="callout info">Counting starts January 1, 2027.</div></div>`:""}
+    <div class="tablewrap"><table class="list"><thead><tr><th>Tech</th>${per.map(p=>`<th class="num">${p.label}<br><span class="note">${p.none?"starts 1/1/2027":p.a2===p.b?d(p.b):`${d(p.a2)}–${d(p.b)}`}</span></th>`).join("")}</tr></thead>
+    <tbody>${names.map(t=>`<tr><td><b>${esc(billName(t))}</b>${t===""?'<div class="note">no tech on the meter</div>':""}</td>${per.map(p=>cell(t,p)).join("")}</tr>`).join("")}<tr style="border-top:2px solid var(--line)"><td><b>Total</b></td>${per.map(p=>cell("*",p)).join("")}</tr></tbody></table></div>${detail}
+    <div class="bd note">A job counts when it reaches Service complete and its estimate is Accepted or Closed. Parts, supplies and shipping don't count. Jobs with more than one tech are split.</div></div>`}
+function billEstHtml(x){const o=x.o,e=x.e;const ln=l=>`<tr><td>${esc(l.name)}</td><td style="white-space:normal">${esc(l.desc||"")}</td><td class="num">${esc(l.qty)}</td><td class="num">${money(num(l.price)||0)}</td><td class="num">${money(lineAmt(l))}</td></tr>`;
+  const sv=((e&&e.lines)||[]).filter(svcLine),ot=((e&&e.lines)||[]).filter(l=>!svcLine(l));const tb=(h,ls)=>`<div><b>${h}</b><table class="list" style="font-size:13px"><thead><tr><th>Item</th><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead><tbody>${ls.map(ln).join("")}</tbody></table></div>`;
+  return `<div class="stack" style="gap:10px;padding:6px 0">${x.why?`<div class="callout warn">Not counted yet: ${esc(x.why.toLowerCase())}.</div>`:""}
+    ${sv.length?tb(`Services · ${money(x.total)}`,sv):'<span class="muted">No services on this estimate.</span>'}${ot.length?tb("Parts and other items (not counted)",ot):""}
+    <div class="row spread"><span class="note">Split: ${[...x.shares].map(([t,v])=>`${esc(billName(t))} ${money(v.amt)}`).join(" · ")}${e&&e.inv?` · Invoice ${esc(e.inv.docNumber||"")}`:""}${o.po?` · PO ${esc(o.po)}`:""}</span><button class="btn small primary" data-act="fu-est" data-id="${esc(o.id)}">Open the estimate</button></div></div>`}
+function billAction(act,a){
+  if(act==="bill-open"){const t=a.dataset.t,p=a.dataset.p;BILL=BILL.t===t&&BILL.p===p?{t:null,p:"",open:""}:{t,p,open:""}}
+  if(act==="bill-close")BILL={t:null,p:"",open:""};
+  if(act==="bill-row")BILL.open=BILL.open===a.dataset.id?"":a.dataset.id;
+  if(act==="bill-all")noEstAll=!noEstAll;
+  render()}
+/* ---------- Sales desk: jobs with no estimate, and finished jobs that don't count yet ---------- */
+let noEstAll=false;
+function noEstJobs(){if(!qbOn())return [];const hot=o=>jsIdx(jobStatus(o))>=jsIdx("Ready for service")?1:0;
+  return [...S.orders.values()].filter(o=>!o.resale&&!jobDone(o)&&!(o.est&&o.est.status==="Declined")&&!estHasSvc(o.est)).sort((a,b)=>hot(b)-hot(a)||(a.createdAt||0)-(b.createdAt||0))}
+function notCounted(){if(!qbOn())return [];return billRows().filter(x=>x.why||x.shares.has("")).map(x=>({...x,why:x.why||"No tech on "+(x.shares.get("").n||"any")+" of its meters"}))}
+const deskJobRow=(o,why,btn)=>`<div class="row spread fu"><div><b>${esc(o.client)} · ${esc(o.batch?o.batch.name:jobName(o))}</b> ${rushChip(o)} ${jsChip(o)}<div class="note">${o.batch?"Batch job":`${metersOf(o.id).length} meter${metersOf(o.id).length===1?"":"s"}${o.fieldJob?" · field job":""}`}${why?" · "+esc(why):""}</div></div>${btn}</div>`;
+function noEstPanel(){const l=noEstJobs();if(!l.length)return "";const show=noEstAll?l:l.slice(0,6);
+  return `<div class="panel" id="no-est"><div class="hd"><h2>No estimate yet <span class="count">${l.length}</span></h2><span class="note">Work can't start until the estimate is saved. Jobs already being worked on are first.</span></div><div class="bd stack" style="gap:8px">${show.map(o=>deskJobRow(o,o.est?`estimate ${o.est.num} has no services`:o.qbo&&o.qbo.id?"old estimate is in QuickBooks: bring it in":"",`<button class="btn small primary" data-act="fu-est" data-id="${esc(o.id)}">Make the estimate</button>`)).join("")}
+    ${l.length>6?`<div><button class="btn small" data-act="bill-all">${noEstAll?"Show fewer":`Show all ${l.length}`}</button></div>`:""}</div></div>`}
+function notCountedPanel(){const l=notCounted();if(!l.length)return "";
+  return `<div class="panel" id="not-counted"><div class="hd"><h2>Finished, but not counted <span class="count">${l.length}</span></h2><span class="note">Fix these so the work shows in Billing by tech</span></div><div class="bd stack" style="gap:8px">${l.map(x=>deskJobRow(x.o,x.why,/tech/.test(x.why)?`<button class="btn small primary" data-go="job-${esc(x.o.id)}">Open the job</button>`:`<button class="btn small primary" data-act="fu-est" data-id="${esc(x.o.id)}">Open the estimate</button>`)).join("")}</div></div>`}
 /* ---------- Reports ---------- */
 let repFrom="",repTo="",repEdit=false;
 const REP={};
 /* revenue from services on a job = estimate lines on Service items, not the Shipping item; jobs count in the period they were invoiced */
 function jobServiceRev(o){const e=o.est;if(!e)return null;const items=qbCfg().items||[];const ship=shipItemName().toLowerCase();
   return (e.lines||[]).reduce((a,l)=>{const it=items.find(i=>String(i.id)===String(l.itemId));if(String(l.name||"").toLowerCase()===ship)return a;if(it&&it.type&&!/service/i.test(it.type))return a;return a+(num(l.qty)||0)*(num(l.price)||0)},0)}
-function viewReports(){if(!isAdmin())return `<div class="empty">Reports are for Connor and Hayes.</div>`;
+function viewReports(){if(!isAdmin())return `<div class="stack"><h1>Reports</h1>${billPanel()}</div>`;
   if(!repTo){repTo=today();repFrom=addDays(weekStart(),-28)}
   const from=parseDay(repFrom),to=parseDay(repTo)+864e5-1;const weeks=Math.max(1,Math.round((to-from)/(7*864e5)));
   /* 1. utilization */
@@ -4918,7 +5023,8 @@ function viewReports(){if(!isAdmin())return `<div class="empty">Reports are for 
   REP.util=techRows;REP.jobs=jobs;REP.sales=[...sales.entries()].sort((a,b)=>b[1]-a[1]);REP.back=[...back.entries()].sort();
   const pct=v=>v==null||!isFinite(v)?"—":Math.round(v*100)+"%";const usd=v=>v==null||!isFinite(v)?"—":money(v);const rateCell=(r,t)=>r==null?'<span class="muted">no time</span>':`<b style="color:${r>=t?"var(--pass,#1a7f37)":"var(--fail)"}">${money(r)}</b>`;
   const shopWait=!shopReady(from,to);const yrs=[...new Set([new Date().getFullYear(),new Date().getFullYear()+1,...Object.keys(S.settings.rateTargets||{}).map(Number)])].sort();
-  return `<div class="stack"><div class="row spread"><h1>Reports</h1><div class="row"><label class="f">From<input type="date" id="rp-from" value="${repFrom}"></label><label class="f">To<input type="date" id="rp-to" value="${repTo}"></label></div></div>
+  return `<div class="stack"><h1>Reports</h1>${billPanel()}
+    <div class="row spread"><h2>More reports <span class="note">only Connor and Hayes see these</span></h2><div class="row"><label class="f">From<input type="date" id="rp-from" value="${repFrom}"></label><label class="f">To<input type="date" id="rp-to" value="${repTo}"></label></div></div>
     <p class="muted" style="margin:0;max-width:80ch">For Connor and Hayes. ${weeks} week${weeks>1?"s":""} at ${weekHours()} h a week = ${weekHours()*weeks} scheduled hours per tech. Job revenue counts the Service items on the job's estimate (not shipping or parts) in the period the job was invoiced, against all the time logged on that job.</p>
     <div class="panel"><div class="hd"><h2>Targets</h2>${repEdit?"":`<button class="btn small" data-act="rp-edit">Change</button>`}</div><div class="bd">${repEdit?`<div class="row" style="align-items:flex-end">${yrs.map(y=>`<label class="f">${y} target $/hour<input id="rp-tgt-${y}" value="${esc(rateTarget(y))}" class="num" style="width:90px"></label>`).join("")}<label class="f">Hours per week<input id="rp-wh" value="${esc(weekHours())}" class="num" style="width:70px"></label><button class="btn primary small" data-act="rp-save">Save</button><button class="btn small" data-act="rp-cancel">Cancel</button></div>`
       :`<span class="note">${yrs.map(y=>`${y}: <b>${money(rateTarget(y))}/hour</b>`).join(" · ")} · ${weekHours()} hours a week</span>`}</div></div>
@@ -4995,7 +5101,7 @@ async function sopsOrderTo(rec,v){const notes=[];const id=rec.id;const fr=()=>RE
   const r=fr();if(v&&r.order&&r.order.status!==v&&!(r.order.scheduled&&!r.parentId))await ordSet(r,v);return notes}
 /* job status → estimate (v1.42): moving a job to Approved by customer, Ready for service or later accepts its Pending estimate, in the app and in QuickBooks */
 async function jobEstSync(n,prev){if(!SOPS_AFTER_OK.includes(n.status)||SOPS_AFTER_OK.includes(prev))return "";const by=userBy();
-  if(n.est){if(n.est.status!=="Pending")return "";const est={...n.est,status:"Accepted",statusAt:Date.now(),statusBy:by};await put("orders",n.id,{...S.orders.get(n.id),est});let note="";
+  if(n.est){if(n.est.status!=="Pending"||(!n.est.sentAt&&!isAdmin()))return "";const est={...n.est,status:"Accepted",statusAt:Date.now(),statusBy:by};await put("orders",n.id,{...S.orders.get(n.id),est});let note="";
     if(est.qboId&&qbOn()){try{await qbCall(`/estimate/${encodeURIComponent(est.qboId)}/status`,{method:"POST",json:{status:"Accepted"}})}catch(x){note=" (QuickBooks didn't update: "+x.message+")"}}
     return ` Estimate ${est.num} marked Accepted${note}.`}
   if(!qbOn())return "";let id=n.qbo&&n.qbo.id;
@@ -5123,7 +5229,7 @@ document.addEventListener("change",async e=>{const el=e.target;if(!el||el.datase
     if(k.startsWith("qe:")){const id=k.slice(3);SOPS.qe=SOPS.qe.map(x=>String(x.id)===id?{...x,status:"Accepted"}:x)}
     toast(`${was?"Job status":"Accepted, job started"}: ${jsLabel(v,"product")}${notes.length?". "+notes.join("; "):""}`)}catch(x){toast("Couldn't change it: "+x.message)}render()});
 document.addEventListener("change",async e=>{const el=e.target;if(!el||el.dataset.sop!=="prog")return;const k=el.dataset.k;const v=el.value;
-  try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){if(SOPS_AFTER_OK.includes(v)&&((k.startsWith("job:")&&r.job.est&&r.job.est.status==="Pending")||(k.startsWith("qe:")&&/pending/i.test((r.qb||{}).status||""))))await sopsSetStatus(k,"Accepted");
+  try{if(k.startsWith("job:")||(k.startsWith("qe:"))){const R=sopsRows();const r=[...R.acc,...R.pen].find(x=>x.k===k);if(r&&r.job&&v){const why=estBlock(S.orders.get(String(r.job.id)),v);if(why){toast(why);render();return}if(SOPS_AFTER_OK.includes(v)&&((k.startsWith("job:")&&r.job.est&&r.job.est.status==="Pending")||(k.startsWith("qe:")&&/pending/i.test((r.qb||{}).status||""))))await sopsSetStatus(k,"Accepted");
       const o=S.orders.get(String(r.job.id));await put("orders",o.id,{...o,status:v,statusLog:[...(o.statusLog||[]),{status:v,at:Date.now(),by:userName()}]});toast(`Job status: ${v}`);render();return}}
     await sopsSave(k,it=>{it.progress=v});toast("Progress saved")}catch(x){toast("Couldn't save: "+x.message)}render()});
 /* Sales desk: meeting follow-ups that are due */
@@ -5703,6 +5809,7 @@ async function checkJobApproved(oid){
   const o=S.orders.get(oid);if(!o)return;const ms=metersOf(oid);
   if(!ms.length||!ms.every(m=>m.status==="approved"))return;
   if(JOB_STATUSES.indexOf(jobStatus(o))>=JOB_STATUSES.indexOf(APPROVED_STATUS))return;
+  {const why=estBlock(o,APPROVED_STATUS);if(why){toast("Meters approved, but the job stays where it is. "+why);return}}
   const n={...o,status:APPROVED_STATUS,statusLog:[...(o.statusLog||[]),{status:APPROVED_STATUS,at:Date.now(),by:userName(),auto:true}]};
   S.orders.set(oid,n);try{await put("orders",oid,n);const m=await jobApprovedMail(n);toast(`All meters approved: ${o.client} is now “${APPROVED_STATUS}”${m?". But "+m:"; the shop was emailed to move it to Shipping"}`)}catch(e){toast("Couldn't update the job status: "+e.message)}
 }
