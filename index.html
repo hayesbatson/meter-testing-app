@@ -585,7 +585,7 @@ function jobFields(o,pre,data){
     <label class="f">Approval<select id="${pre}-appr" ${data?'data-of="approval"':""}>${["",...Object.keys(APPROVAL)].map(k=>`<option value="${k}" ${a===k?"selected":""}>${k?APPROVAL[k]:"Choose…"}</option>`).join("")}</select></label>
     <label class="f">Received<input id="${pre}-rec" type="date" ${data?'data-of="received"':""} value="${esc(o.received)}"></label>
     <label class="f">Scheduled for <span class="note">future or field work</span><input id="${pre}-sched" type="date" ${data?'data-of="scheduled"':""} value="${esc(o.scheduled||"")}"></label>
-    <label class="f">After testing<select id="${pre}-disp" ${data?'data-of="disposition"':""}>${["return","scrap"].map(k=>`<option value="${k}" ${(o.disposition||"return")===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
+    <label class="f">After testing<select id="${pre}-disp" ${data?'data-of="disposition"':""}>${DISP_KEYS.map(k=>`<option value="${k}" ${(o.disposition||"return")===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
     <label class="f">Pass/fail on client reports<select id="${pre}-pf" ${data?'data-of="showPassFail"':""}><option value="1" ${o.showPassFail!==false?"selected":""}>Show</option><option value="0" ${o.showPassFail===false?"selected":""}>Hide (client asked)</option></select></label>
     <label class="f">Test calculations on client reports<select id="${pre}-sm" ${data?'data-of="showMath"':""}><option value="0" ${!o.showMath?"selected":""}>Don't show</option><option value="1" ${o.showMath?"selected":""}>Show reads &amp; volumes (client asked)</option></select></label>`;
 }
@@ -609,7 +609,7 @@ function viewJob(id){
     return `<tr class="click" data-go="meter-${m.id}" data-mrow="${m.id}"><td data-stop class="draghandle" data-drag="${m.id}" title="Drag to change the order" aria-label="Drag to reorder">⋮⋮</td><td data-stop><input type="checkbox" id="sel-${m.id}" data-sel="${m.id}" ${S.sel.has(m.id)?"checked":""} aria-label="Select meter ${esc(m.serial)}"></td>
     <td><span class="wo">${esc(m.wo)||"—"}</span></td><td class="mono"><b>${esc(m.serial)||'<span class="muted">no serial</span>'}</b>${br?" "+benchChip(br):""}</td><td>${esc(m.size)}</td><td>${esc(tl(m.type))}${m.custom?' <span class="note">custom</span>':""}</td>
     <td class="accs">${accList(normalize(clone(m)))}</td>
-    <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)==="return"?"checked":""}>${effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
+    <td>${chip(r.overall)}${r.usedAfter?' <span class="note">after cal.</span>':""}</td><td>${fmtDate(m.testDate)}</td><td>${esc(m.tech)}</td><td><span class="st ${m.status}">${STATUS[m.status]||""}</span></td><td data-stop><label class="toggle" style="font-size:13px"><input type="checkbox" id="ret-${m.id}" data-ret="${m.id}" ${effDisp(m,o)!=="scrap"?"checked":""}>${effDisp(m,o)==="pickup"?"Will call":effDisp(m,o)==="return"?"Return":"<b style='color:var(--fail)'>Scrap</b>"}</label></td></tr>`}).join("");
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
   return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}${saPromptHtml(o)}${(()=>{const q=saReqFor(o);return q&&q.status!=="converted"?`<div class="note">Service Authorization ${esc(reqRef(q))} sent for this job: <a href="#req-${q.id}">${q.status==="submitted"?"<b>signed, add it to the job</b>":"waiting on the customer"}</a></div>`:""})()}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
@@ -855,7 +855,7 @@ function viewMeter(id){
   <div class="meterlayout"><div class="panel"><div class="bd stack" id="meterform">
     <h3>Work order</h3>
     <div class="grid g3">${inp("wo","Work order #",{num:true})}${sel("instructions","Instructions",S.lists.instructions||DEFAULT_LISTS.instructions)}
-      <label class="f">After testing<select id="f-disposition" data-f="disposition"><option value="" ${!m.disposition?"selected":""}>Same as job (${DISP_SHORT[(o.disposition||"return")]})</option>${["return","scrap"].map(k=>`<option value="${k}" ${m.disposition===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
+      <label class="f">After testing<select id="f-disposition" data-f="disposition"><option value="" ${!m.disposition?"selected":""}>Same as job (${DISP_SHORT[(o.disposition||"return")]})</option>${DISP_KEYS.map(k=>`<option value="${k}" ${m.disposition===k?"selected":""}>${DISP_SHORT[k]}</option>`).join("")}</select></label>
       <div class="f" style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--muted)">Tested in<div class="seg" role="group" aria-label="Tested in">${["Shop","Field"].map(x=>`<button type="button" data-act="setting" data-v="${x}" class="${(m.setting||"Shop")===x?"on":""}">${x}</button>`).join("")}</div></div>
       ${inp("dateIn","Date in",{type:"date"})}${inp("dateOut","Date out",{type:"date"})}</div>
     ${m.setting==="Field"?`<div class="row"><span class="note">Field test method</span><div class="seg" role="group" aria-label="Field test method"><button type="button" data-act="fmethod" data-v="strap" class="${m.fieldMethod==="strap"?"on":""}">Strap-on comparison</button><button type="button" data-act="fmethod" data-v="rig" class="${m.fieldMethod!=="strap"?"on":""}">Test rig (3-point)</button></div></div>`:""}
@@ -1693,7 +1693,7 @@ document.addEventListener("change",async e=>{
   if(t.id==="jfilter"){jobFilter=t.value;render();return}
   if(t.id==="jtype"){jobType=t.value;render();return}
   if(t.dataset&&t.dataset.fxt){const k=t.dataset.fxt;const v=t.type==="checkbox"?t.checked:t.value;if(k.startsWith("to."))FXT.to[k.slice(3)]=v;else FXT[k]=v;return}
-  if(t.dataset.ret){const m=S.meters.get(t.dataset.ret);const o=m&&S.orders.get(m.orderId);if(!m)return;const want=t.checked?"return":"scrap";
+  if(t.dataset.ret){const m=S.meters.get(t.dataset.ret);const o=m&&S.orders.get(m.orderId);if(!m)return;const want=t.checked?((o&&o.disposition)==="pickup"?"pickup":"return"):"scrap";
     const n={...m,disposition:want===((o&&o.disposition)||"return")?"":want};S.meters.set(m.id,n);try{await put("meters",m.id,n)}catch(err){toast("Couldn't save: "+err.message)}render();return}
   if(t.id==="nj-client"){const h=$("#nj-hint");if(h)h.innerHTML=clientHint(t.value);return}
   if(t.dataset.ship){const o=S.orders.get(route().id);if(!o)return;if(t.dataset.ship==="phone")t.value=formatPhone(t.value);const ad=shipAddr(o);ad[t.dataset.ship]=t.dataset.ship==="state"?t.value.trim().toUpperCase():t.value.trim();
@@ -1721,7 +1721,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.80.0";
+const APP_VERSION="1.80.1";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3491,7 +3491,8 @@ const PICKUP_RX=/\b(will[\s-]*call|(customer\s+)?pick[\s-]*up)\b/i;
 const isPickup=(e,sh,shipTo)=>!!((e&&e.delivery==="pickup")||String(((sh||(e&&e.ship))||{}).carrier||"")===PICKUP||PICKUP_RX.test(String(shipTo??(e&&e.shipTo)??"")));
 /* pickup jobs read as pickups on the Jobs board */
 const PICKUP_JS={"Ready to ship":"Ready for customer pickup","Shipped":"Picked up by customer"};
-const jobPickup=o=>{if(!o)return false;if(o.pj){const r=o.pj,e=r.est;return isPickup(e,e?e.ship:r.ship,(e&&e.shipTo)||"")}return isPickup(o.est||null,(o.est||o).ship,o.shipTo||"")};
+const jobPickup=o=>{if(!o)return false;if(o.pj){const r=o.pj,e=r.est;return isPickup(e,e?e.ship:r.ship,(e&&e.shipTo)||"")}if(isPickup(o.est||null,(o.est||o).ship,o.shipTo||""))return true;
+  if(o.id&&!o.fieldJob){const ms=metersOf(o.id).filter(m=>effDisp(m,o)!=="scrap");if(ms.length?ms.every(m=>effDisp(m,o)==="pickup"):o.disposition==="pickup")return true}return false};
 const pickupChip=`<span class="jstat approved">Customer pickup</span>`;
 /* LTL freight through Echo: the charge is Echo's actual bill, with no handling added */
 const shipNoHandling=sh=>/^Echo\b/i.test(String((sh&&sh.carrier)||""));
@@ -5666,8 +5667,9 @@ function emailSettingsPanel(){
 }
 
 /* ---------- meter disposition (return or scrap) ---------- */
-const DISP_LABEL={return:"Returned to customer",scrap:"Scrapped at customer's request"};
-const DISP_SHORT={return:"Return to customer",scrap:"Scrap meter"};
+const DISP_LABEL={return:"Returned to customer",pickup:"Customer pickup (will call)",scrap:"Scrapped at customer's request"};
+const DISP_SHORT={return:"Return to customer",pickup:"Will call (customer pickup)",scrap:"Scrap meter"};
+const DISP_KEYS=["return","pickup","scrap"];
 const effDisp=(m,o)=>(m&&m.disposition)||(o&&o.disposition)||"return";
 
 /* ---------- phone format: 763-478-8041 x123 ---------- */
