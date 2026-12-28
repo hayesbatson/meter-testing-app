@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.1";
+const APP_VERSION="1.78.2";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2310,14 +2310,17 @@ function qbMeterPrice(m){if(!qbOn()||!m)return "";const w=m.work||{};if(!(w.item
 const qbItemName=id=>{const it=qbCfg().items.find(i=>String(i.id)===String(id));return it?it.name:""};
 /* one estimate line per QuickBooks item: total quantity, and the work orders it covers */
 function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.trim().toLowerCase(),i]));const by=new Map(),missing=new Set();
-  const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));by.set(k,l)};
+  const add=(id,qty,m)=>{const k=String(id);const l=by.get(k)||{itemId:id,qty:0,wos:[],mids:[],ms:[]};l.qty=Math.round((l.qty+qty)*100)/100;if(m.wo&&!l.wos.includes(String(m.wo)))l.wos.push(String(m.wo));if(!l.mids.includes(m.id)){l.mids.push(m.id);l.ms.push(m)}by.set(k,l)};
   ms.slice().sort((a,b)=>String(a.wo).localeCompare(String(b.wo),undefined,{numeric:true})).forEach(m=>{const w=m.work||{};
     (w.items||[]).forEach(it=>{const id=qbItemFor(it,m);if(id&&c.items.length&&!qbItem(id)){missing.add(`“${it}” for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter"} (WO ${m.wo}) points to a QuickBooks item that's no longer active: pick a new item on the QuickBooks page`);return}if(!id){missing.add(it==="New gasket"?`New gasket for a ${[m.size,m.mfr,m.type].filter(Boolean).join(" ")||"meter with no size"} (WO ${m.wo}): untick New gasket and add the right gasket under Parts`:`“${it}” for a ${[m.size,m.type].filter(Boolean).join(" ")||"meter with no size or type"} (WO ${m.wo})`);return}add(id,1,m)});
     (w.parts||[]).forEach(p=>{const it=byName.get(String(p.name).trim().toLowerCase());if(!it){missing.add(`“${p.name}” (part)`);return}add(it.id,num(p.qty)||1,m)})});
-  const lines=[...by.values()].map(l=>({itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${l.wos.length?` · WO ${l.wos.join(", ")}`:""}`}));
+  /* customer-facing description: which meters, by serial number and location (WO only when a meter has no serial) — Connor, Dec 28 */
+  const who=m=>{const sn=String(m.serial||"").trim(),loc=String(m.location||"").trim();return sn?`SN ${sn}${loc?` (${loc})`:""}`:m.wo?`WO ${m.wo}${loc?` (${loc})`:""}`:loc};
+  const lines=[...by.values()].map(l=>{const ws=l.ms.map(who).filter(Boolean);return {itemId:l.itemId,qty:l.qty,desc:`${qbItemName(l.itemId)}${ws.length?` · ${ws.join(", ")}`:""}`}});
   return {lines,missing:[...missing]}}
 const qbSig=lines=>JSON.stringify(lines);
-function qbEstimateBox(o,ms){if(!qbOn())return "";const q=o.qbo;const {lines,missing}=qbLines(o,ms);const changed=q&&q.sig&&q.sig!==qbSig(lines);const pr=qbPriced(o,ms);
+const sigCore=sig=>{try{return JSON.stringify((typeof sig==="string"?JSON.parse(sig):sig).map(l=>[String(l.itemId),num(l.qty)]))}catch(e){return String(sig)}};
+function qbEstimateBox(o,ms){if(!qbOn())return "";const q=o.qbo;const {lines,missing}=qbLines(o,ms);const changed=q&&q.sig&&sigCore(q.sig)!==sigCore(lines);const pr=qbPriced(o,ms);
   return `<div class="bd stack" style="border-top:1px solid var(--line)"><div class="row spread"><div><b>QuickBooks estimate</b> ${q?`<span class="jstat ${changed?"warn":"done"}">Estimate ${esc(q.docNumber||q.id)}${changed?" · work changed since it was sent":""}</span>`:'<span class="jstat info">Not sent yet</span>'}</div>
     <button class="btn small ${q&&!changed?"":"primary"}" data-act="qb-est" data-id="${o.id}" ${missing.length||!lines.length?"disabled":""}>${q?"Update estimate in QuickBooks":"Create estimate in QuickBooks"}</button></div>
     ${q?`<div class="note">${q.updatedAt?"Updated":"Created"} ${fmtDay(q.updatedAt||q.sentAt)} ${fmtTime(q.updatedAt||q.sentAt)} by ${esc(q.by||"")} · ${q.lines} line${q.lines===1?"":"s"}. Open it in QuickBooks to review prices and send it to the customer.</div>`:`<div class="note">Sends ${lines.length} line${lines.length===1?"":"s"} (one per QuickBooks item with the total quantity, listing the work orders it covers) to a new estimate for ${esc(o.client)}. Prices come from QuickBooks.</div>`}
@@ -3626,7 +3629,7 @@ function estJobPanel(o,ms){const e=o.est;
   const hasWork=workSummary(ms).size;
   if(!e&&!hasWork&&!(jobEst&&jobEst.id===o.id))return `<div class="panel"><div class="hd"><h2>Estimate</h2></div><div class="bd row spread"><span class="note">Tick a meter's <b>Work needed</b> boxes (or add parts) and the estimate fills in from them.</span><button class="btn small" data-act="est-start" data-pre="job" data-id="${o.id}">Start an estimate by hand</button></div></div>`;
   const d=jobEstDraft(o);const locked=estLocked(e);const {missing}=qbLines(o,ms);
-  const workChanged=e&&!locked&&e.workSig&&e.workSig!==qbSig(qbLines(o,ms).lines);
+  const workChanged=e&&!locked&&e.workSig&&sigCore(e.workSig)!==sigCore(qbLines(o,ms).lines);
   return `<div class="panel"><div class="hd"><h2>Estimate${e?" "+esc(e.num):""}</h2>${estChip(e)}</div><div class="bd stack">
     ${!e?`<div class="note">Filled in from Work needed at QuickBooks prices. Change anything, then save it.</div>`:""}
     ${missing.length&&!locked?`<div class="callout warn">Not linked to a QuickBooks item yet: ${esc(missing.join(", "))}. Link them on the <a href="#qbo">QuickBooks page</a>, or add the line by hand.</div>`:""}
