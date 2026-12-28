@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.77.2";
+const APP_VERSION="1.78.0";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1821,6 +1821,8 @@ const GraphStore={
     const q=h=>`${base}/mailFolders/inbox/messages?$top=50&$filter=${encodeURIComponent("receivedDateTime ge "+since)}&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=${sel}${h?",internetMessageHeaders":""}`;
     try{return ((await gfetch(q(true),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[]}
     catch(e){if(e.status===400)return ((await gfetch(q(false),{scopes:MAIL_READ_SCOPES,silent}))||{}).value||[];throw e}},
+  async mailBody(addr,id){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
+    return gfetch(`${base}/messages/${encodeURIComponent(id)}?$select=body,toRecipients,ccRecipients,from,subject,receivedDateTime`,{scopes:MAIL_READ_SCOPES,headers:{Prefer:'outlook.body-content-type="text"'}})},
   async mailFiles(addr,id){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";
     return (((await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments?$select=id,name,contentType,size,isInline`,{scopes:MAIL_READ_SCOPES}))||{}).value||[]).filter(a=>!a.isInline)},
   async mailFile(addr,id,aid){const base=addr?`/users/${encodeURIComponent(addr)}`:"/me";const a=await gfetch(`${base}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(aid)}`,{scopes:MAIL_READ_SCOPES});
@@ -1866,6 +1868,7 @@ const MockStore={
   async folderUrl(path){return "#"},
   sent:[],async sendMail(m){this.sent.push(m)},
   inbox:{},async listInbox(addr){return (this.inbox||{})[addr||"me"]||[]},
+  async mailBody(addr,id){return {body:{content:"Hi Connor,\n\nPlease see the attached PO for 12 5/8\" meters.\n\nThanks,\nDana\n\n-----Original Message-----\nFrom: Sales\nOlder text"},toRecipients:[{emailAddress:{address:"sales@midamericameter.com"}}],ccRecipients:[]}},
   async mailFiles(addr,id){return [{id:"a1",name:"PO 19163.pdf",contentType:"application/pdf",size:120000},{id:"a2",name:"logo.png",contentType:"image/png",size:3000}]},
   async mailFile(addr,id,aid){return new Blob(["%PDF-1.4 mock"],{type:aid==="a1"?"application/pdf":"image/png"})},
   async mailFind(){return "m1"},
@@ -3926,11 +3929,21 @@ async function inboxCheck(btn,auto){
         if(auto||handled[key]){if(auto)filtered++;byId.set(key,{skip:true,boxes:[b.label]});continue}
         const text=(m.subject||"")+" "+(m.bodyPreview||"");const who=fw?fw.addr:addr;const guess=inboxGuess(who);
         byId.set(key,{key,id:m.id,box:b.addr,boxes:[b.label],subject:m.subject||"(no subject)",preview:String(m.bodyPreview||"").slice(0,220),fromName:fw?fw.name:(from.name||""),from:who,fwdBy:fw?fw.by:"",at:Date.parse(m.receivedDateTime)||0,
-          webLink:m.webLink||"",guess,likely:!!fw||((INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text))})}}
+          webLink:m.webLink||"",guess,hasAtt:!!m.hasAttachments,likely:!!fw||((INQ_WORDS.test(text)||!!guess)&&!NOT_INQ.test(text))})}}
     catch(e){if(e.code==="consent"){INBOX.needsConsent=true;INBOX.state="idle";INBOX.errors=[];render();return}
       INBOX.errors.push(`${b.label}: ${e.status===403||e.status===404?"no access to this mailbox":e.message}`)}}
   const all=[...byId.values()].filter(x=>!x.skip).sort((a,b)=>b.at-a.at);
-  INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render();vmTranscribeAll(auto)}
+  INBOX.items=all.filter(x=>x.likely);INBOX.other=all.filter(x=>!x.likely);INBOX.filtered=filtered;INBOX.at=Date.now();INBOX.state="ready";render();vmTranscribeAll(auto);inboxFilesAll()}
+/* attachment names for emails that have them (so the list can flag a PO/order without opening the email) */
+const IB_ORDER_RX=/\b(p\.?\s?o\.?(?![a-z])|purchase\s*order|order)/i;
+async function inboxFilesAll(){for(const m of [...INBOX.items,...INBOX.other].filter(x=>x.hasAtt&&!x.vm&&!x.files).slice(0,40)){
+  try{m.files=(await Store.mailFiles(m.box,m.id)).filter(a=>!(/^image\//i.test(a.contentType||"")&&(a.size||0)<20000))}catch(e){m.files=[]}}softRender()}
+const ibOrderFile=m=>(m.files||[]).find(f=>IB_ORDER_RX.test(f.name||""))||((m.files||[]).length&&IB_ORDER_RX.test(m.subject||"")&&(m.files||[]).find(f=>/pdf|image|sheet|excel|word/i.test(f.contentType||"")));
+async function inboxOpenFile(m,f){const w=window.open("","_blank");try{const b=await Store.mailFile(m.box,m.id,f.id);const u=URL.createObjectURL(b);if(w)w.location=u;else window.open(u,"_blank")}catch(e){if(w)w.close();toast("Couldn't open it: "+e.message)}}
+async function inboxShow(m){if(m.open){m.open=false;render();return}m.open=true;if(!m.full){m.loading=true;render();
+  try{const j=await Store.mailBody(m.box,m.id);m.full={text:String((j.body||{}).content||"").replace(/\r\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim(),to:(j.toRecipients||[]).map(r=>r.emailAddress&&r.emailAddress.address).filter(Boolean),cc:(j.ccRecipients||[]).map(r=>r.emailAddress&&r.emailAddress.address).filter(Boolean)};
+    if(m.hasAtt&&!m.files){try{m.files=(await Store.mailFiles(m.box,m.id))}catch(e){m.files=[]}}}
+  catch(e){m.full={err:e.message}}m.loading=false}render()}
 async function inboxMarkAll(btn){const all=[...INBOX.items,...INBOX.other];if(!all.length)return;
   if(!confirmClick(btn,`Click again to clear all ${all.length}`))return;
   const by=S.myTech||(account&&account.name)||userName();const cfg=S.inboxCfg||{handled:{}};const h={...(cfg.handled||{})};
@@ -3941,10 +3954,13 @@ async function inboxMark(key,action,ref){const by=S.myTech||(account&&account.na
   const cut=Date.now()-60*864e5;Object.keys(h).forEach(k=>{if((h[k].at||0)<cut)delete h[k]}); // keep two months
   S.inboxCfg={...cfg,handled:h};INBOX.items=INBOX.items.filter(x=>x.key!==key);INBOX.other=INBOX.other.filter(x=>x.key!==key);
   try{await putConfig("inbox",S.inboxCfg)}catch(e){toast("Couldn't save: "+e.message)}}
-function inboxRow(m){if(m.vm)return vmRow(m);return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
+function inboxRow(m){if(m.vm)return vmRow(m);const of=ibOrderFile(m);const files=(m.files||[]);
+  return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0;cursor:pointer;flex:1" data-act="ib-show" data-k="${esc(m.key)}" title="Click to read the whole email here">
     <div><b>${esc(m.fromName||m.from)}</b> <span class="note">${esc(m.from)}</span>${m.guess?` · <a href="#cust-${encodeURIComponent(m.guess.name)}">${esc(m.guess.name)}</a> <span class="jstat approved">${m.guess.how==="email"?"Existing customer":"Same company domain"}</span>`:` <span class="jstat info">Not a known customer</span>`}</div>
-    <div><b>${esc(m.subject)}</b></div><div class="note">${esc(m.preview)}</div>
-    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}${m.fwdBy?` · forwarded by ${esc(m.fwdBy)}`:""}</div></div></div>
+    <div><b>${esc(m.subject)}</b>${of?` <span class="jstat warn">📎 PO / order attached</span>`:files.length?` <span class="jstat info">📎 ${files.length} attachment${files.length>1?"s":""}</span>`:m.hasAtt&&!m.files?` <span class="jstat info">📎 attachment</span>`:""}</div>${m.open?"":`<div class="note">${esc(m.preview)}</div>`}
+    <div class="note">${fmtDay(m.at)} ${fmtTime(m.at)} · to ${esc(m.boxes.join(", "))}${m.fwdBy?` · forwarded by ${esc(m.fwdBy)}`:""} · <a href="#" data-act="ib-show" data-k="${esc(m.key)}">${m.open?"Hide the email":"Read the whole email"}</a></div></div></div>
+    ${files.length?`<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${files.map(f=>`<button class="btn small${of&&f.id===of.id?" primary":""}" data-act="ib-file" data-k="${esc(m.key)}" data-f="${esc(f.id)}" title="Open in a new tab">📎 ${esc(f.name)}</button>`).join("")}</div>`:""}
+    ${m.open?`<div class="qbox" style="margin-top:6px;max-height:420px;overflow:auto">${m.loading?'<span class="muted">Loading the email…</span>':m.full&&m.full.err?`<span class="muted">Couldn't load it: ${esc(m.full.err)}</span>`:m.full?`${m.full.to.length?`<div class="note">To: ${esc(m.full.to.join(", "))}${m.full.cc.length?" · Cc: "+esc(m.full.cc.join(", ")):""}</div>`:""}<div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(m.full.text)}</div>`:""}</div>`:""}
     <div class="row" style="margin-top:6px"><button class="btn small primary" data-act="ib-start" data-k="${esc(m.key)}">Enter as new inquiry</button><button class="btn small" data-act="ib-skip" data-k="${esc(m.key)}">Not an inquiry</button>${m.webLink?`<a class="btn small" href="${esc(m.webLink)}" target="_blank" rel="noopener">Open in Outlook</a>`:""}</div></div>`}
 function inboxPanel(){const I=INBOX;
   return `<div class="panel"><div class="hd"><h2>New inquiries ${I.items.length?`<span class="count">${I.items.length}</span>`:""}</h2><div class="row">${I.state==="ready"&&I.items.length+I.other.length>1?`<button class="btn small" data-act="ib-all" title="Clears the list: use after you've looked through it">Mark all as reviewed</button>`:""}<button class="btn small" data-act="ib-check" ${I.state==="loading"?"disabled":""}>${I.state==="loading"?"Checking…":"Check for new inquiries"}</button><button class="btn primary small" data-act="inq-start">Enter new inquiry</button></div></div><div class="bd stack" style="gap:8px">
@@ -3958,6 +3974,8 @@ function inboxPanel(){const I=INBOX;
   </div></div>`}
 async function inboxAction(act,a){
   if(act==="ib-check"){await inboxCheck(a);return true}
+  if(act==="ib-show"||act==="ib-file"){const m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);if(!m)return true;
+    if(act==="ib-show")await inboxShow(m);else{const f=(m.files||[]).find(x=>x.id===a.dataset.f);if(f)await inboxOpenFile(m,f)}return true}
   if(act==="ib-all"){await inboxMarkAll(a);return true}
   let m=[...INBOX.items,...INBOX.other].find(x=>x.key===a.dataset.k);
   if(!m&&act==="ib-trans"&&inqDraft&&inqDraft.source&&inqDraft.source.key===a.dataset.k){const s=inqDraft.source;m={key:s.key,box:s.boxAddr||"",id:s.msgId}}
