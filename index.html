@@ -613,7 +613,7 @@ function viewJob(id){
   const selN=ms.filter(m=>S.sel.has(m.id)).length;
   return `<div class="stack">${timeElsewhereHtml(o)}${fieldNextHtml(o)}${saPromptHtml(o)}${(()=>{const q=saReqFor(o);return q&&q.status!=="converted"?`<div class="note">Service Authorization ${esc(reqRef(q))} sent for this job: <a href="#req-${q.id}">${q.status==="submitted"?"<b>signed, add it to the job</b>":"waiting on the customer"}</a></div>`:""})()}
     <div><div class="crumb"><a href="#jobs">Jobs</a></div>
-    <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${rushChip(o)} ${jsChip(o)}</h1>
+    <div class="row spread"><h1>${esc(o.client)} · ${esc(jobName(o))} ${rushChip(o)} ${jsChip(o)} ${estStatusChip(o)}</h1>
       <div class="row">${rushOf(o)||["Complete","Shipped"].includes(jobStatus(o))?"":`<button class="btn danger" data-act="rush-open" data-kind="job" data-id="${id}">Mark as rush</button>`}<button class="btn primary" data-act="add-meter" data-id="${id}">Add meter</button></div></div></div>
     ${rushBoxHtml("job",id,o)}
     ${fieldPanel(o,ms)}
@@ -1718,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.78.5";
+const APP_VERSION="1.79.0";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3469,6 +3469,14 @@ async function saleAction(act,a){const d=saleDraft;if(!d)return false;const by=u
    Estimates are no longer created in QuickBooks; Connor or Hayes creates the invoice in QuickBooks and sends it from there. */
 const EST_CLS={Pending:"warn",Accepted:"approved",Closed:"done",Declined:"done"};
 const EST_LABEL={Pending:"Pending",Accepted:"Accepted",Closed:"Closed (invoiced)",Declined:"Declined"};
+/* job heading: where the estimate stands (Connor, Dec 28): Not sent / Pending / Accepted / Declined / Invoiced */
+function estStatusChip(o){const e=o&&o.est;
+  if(!e){if(o&&o.qbo&&o.qbo.id)return `<span class="jstat info" title="Old estimate made in QuickBooks">Estimate in QuickBooks</span>`;return o&&(o.fieldJob||o.batch||o.resale)?"":`<span class="jstat none">No estimate yet</span>`}
+  const n=e.num?` ${esc(e.num)}`:"";
+  if(e.inv||e.status==="Closed")return `<span class="jstat done">Estimate${n} invoiced</span>`;
+  if(e.status==="Accepted")return `<span class="jstat approved">Estimate${n} accepted</span>`;
+  if(e.status==="Declined")return `<span class="jstat bad">Estimate${n} declined</span>`;
+  return e.sentAt?`<span class="jstat warn">Estimate${n} pending</span>`:`<span class="jstat none">Estimate${n} not sent</span>`}
 const shipHandling=()=>{const v=S.settings.shipHandling;return v===undefined||v===null||v===""?5:Math.max(0,num(v)||0)};
 const shipItemName=()=>{const set=String(S.settings.shipItem||"").trim();if(set)return set;const it=qbCfg().items||[];const f=it.find(i=>/^shipping and handling$/i.test(i.name))||it.find(i=>/^shipping$/i.test(i.name))||it.find(i=>/^shipping\b/i.test(i.name));return f?f.name:"Shipping and Handling"};
 const PICKUP="Customer pickup";
@@ -3613,6 +3621,7 @@ function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
     if(e.status==="Pending"){if(pre==="sale")b.push(`<button class="btn small primary" data-act="sale-won" title="Marks it Accepted, puts it on the Orders tab and emails the shop">Customer accepted: send to Orders</button><button class="btn small" data-act="sale-lost">Not going ahead</button>`);
       else b.push(`<button class="btn small primary" data-act="est-accept" data-pre="job" data-id="${id}">Customer approved</button><button class="btn small" data-act="est-decline" data-pre="job" data-id="${id}">Customer declined</button>`)}
     if(e.status==="Declined")b.push(`<button class="btn small" data-act="est-reopen" data-pre="${pre}" data-id="${id}">Reopen</button>`);
+    if(e.status==="Accepted"&&!e.inv)b.push(`<button class="btn small" data-act="est-unaccept" data-pre="${pre}" data-id="${id}" title="Accepted by mistake? Puts it back to Pending">Undo acceptance</button>`);
     const parent=pre==="sale"&&rec&&rec.order&&rec.order.scheduled&&!rec.parentId;
     if(parent)b.push(`<a class="btn small" href="#orders">Invoiced per shipment: see the shipments on the Orders tab</a>`);
     else if(e.status==="Accepted"&&!e.inv&&isAdmin())b.push(`<button class="btn small primary" data-act="est-invoice" data-pre="${pre}" data-id="${id}">Create the invoice in QuickBooks</button>`);
@@ -3848,6 +3857,17 @@ async function estAction(act,a){const pre=a.dataset.pre;
   try{
     if(act==="est-accept"){await estSetJobStatus(rec,{...e,status:"Accepted",statusAt:Date.now(),statusBy:by},jobStatus(rec)==="Waiting for approval"?"Ready for service":null);toast(`Estimate ${e.num} approved${jobStatus(S.orders.get(rec.id))==="Ready for service"?"; the job is Ready for service":""}`)}
     if(act==="est-decline"){await estSetJobStatus(rec,{...e,status:"Declined",statusAt:Date.now(),statusBy:by},null);toast(`Estimate ${e.num} marked declined`)}
+    if(act==="est-unaccept"){if(e.status!=="Accepted"||e.inv){toast("Only an accepted estimate that isn't invoiced can be put back to Pending.");return true}
+      if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to put it back to Pending";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="Undo acceptance"}},5000);return true}
+      const est={...e,status:"Pending",statusAt:Date.now(),statusBy:by,unaccepted:{at:Date.now(),by}};const notes=[];
+      if(e.qboId){try{await qbCall(`/estimate/${encodeURIComponent(e.qboId)}/status`,{method:"POST",json:{status:"Pending"}})}catch(x){notes.push("QuickBooks didn't update: "+x.message)}}
+      if(pre==="job"){const js=jobStatus(rec);await estSetJobStatus(rec,est,js==="Ready for service"?"Waiting for approval":null);if(js!=="Ready for service"&&js!=="Waiting for approval")notes.push(`the job stays ${jsLabel(js)}`)}
+      else{const o=rec.order;
+        if(o&&o.scheduled&&!rec.parentId){toast("This order was split into scheduled shipments. Ask Hayes to undo it.");return true}
+        if(o&&(["Awaiting pick up","Picked up","Complete"].includes(o.status)||((e.shipments||[]).some(x=>!x.voided)))){toast("This order has already shipped or has a label, so it can't be un-accepted.");return true}
+        const opos=(e.pos||[]).filter(p=>!p.received);if(opos.length)notes.push(`vendor PO${opos.length>1?"s":""} ${opos.map(p=>p.docNumber||"").join(", ")} still open: cancel in QuickBooks if needed`);
+        const {buy,...rest}=est;await saveReq(rec,{est:rest,status:"estimate",order:null,closedAt:null,closedBy:null});if(o)notes.push("taken off Shipping")}
+      toast(`Estimate ${e.num} is back to Pending${notes.length?"; "+notes.join("; "):""}.`)}
     if(act==="est-reopen"){const est={...e,status:"Pending",statusAt:Date.now(),statusBy:by};if(pre==="job")await estSetJobStatus(rec,est,null);else await saveReq(rec,{est,status:"estimate"});toast("Reopened")}
   }catch(err){toast("Couldn't save: "+err.message)}
   render();return true}
