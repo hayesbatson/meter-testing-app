@@ -1413,6 +1413,7 @@ document.addEventListener("click",async e=>{
     if(act==="track-copy"){copyText(a.dataset.t).then(ok=>{if(ok)toast("Tracking number copied. Paste it on the carrier's page.")});return}
     if(act&&act.startsWith("req-")&&await reqAction(act,a))return;
     if(act==="fu-send"&&fuBox&&fuBox.estRef){await estSendEmail(a);return}
+    if(act==="fu-est"){go("job-"+a.dataset.id);const t0=Date.now();const tryScroll=()=>{const h=[...document.querySelectorAll(".panel .hd h2")].find(x=>/^Estimate\b/.test(x.textContent.trim()));if(h){h.closest(".panel").scrollIntoView({behavior:"smooth",block:"start"})}else if(Date.now()-t0<3000)setTimeout(tryScroll,150)};setTimeout(tryScroll,100);return}
     if(act==="est-pick"){const d=estDraft(a.dataset.pre);const l=d&&d.lines[+a.dataset.i];const it=(qbCfg().items||[]).find(x=>String(x.id)===a.dataset.id);if(l&&it){l.itemId=String(it.id);l.name=it.name;if(!l.price)l.price=String(it.price||0);if(!l.desc)l.desc=it.desc||"";l.how="picked";d.dirty=true}render();return}
   if(act&&act.startsWith("est-")&&await estAction(act,a))return;
     if(act&&act.startsWith("fu-")&&await fuAction(act,a))return;
@@ -1717,7 +1718,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.77.1";
+const APP_VERSION="1.77.2";
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3134,7 +3135,7 @@ function fuRow(i){const now=Date.now();const late=i.due<now-864e5;const k=fuKey(
       <div class="note">${i.type==="estimate"?"Estimate sent":i.type==="lead"?"Inquiry opened":i.type==="note"?"Job created":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
     <div class="row" style="flex-wrap:nowrap"><span class="jstat ${i.due<=endOfToday()?"warn":"info"}">${i.due<=endOfToday()?(late?"Overdue":"Due today"):"Due "+fmtDay(i.due)}</span></div></div>
     <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Close</button>
-      ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${i.est&&i.est.id&&!i.est.app?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
+      ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${(()=>{if(i.src==="req")return "";const o=S.orders.get(String(i.id));return o&&o.est?`<button class="btn small" data-act="fu-est" data-id="${esc(o.id)}">Estimate ${esc(o.est.num||"")}</button><button class="btn small" data-act="est-pdf" data-pre="job" data-id="${esc(o.id)}">PDF</button>`:""})()}${i.est&&i.est.id&&!i.est.app?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
     ${open?fuBoxHtml(i):""}</div>`}
 function fuBoxHtml(i){const b=fuBox;
   if(b.mode==="email")return `<div class="stack fu-box"><div class="grid g2"><label class="f">To<input id="fu-to" data-fu="to" value="${esc(b.to)}"></label><label class="f">Subject<input id="fu-subject" data-fu="subject" value="${esc(b.subject)}"></label></div>
@@ -3616,7 +3617,7 @@ function estActionsHtml(pre,rec,e,locked){const id=rec&&rec.id;const b=[];
 function estJobPanel(o,ms){const e=o.est;
   if(!e&&o.qbo&&o.qbo.id)return `<div class="panel"><div class="hd"><h2>Estimate</h2><span class="jstat info">Estimate ${esc(o.qbo.docNumber||"")} in QuickBooks</span></div><div class="bd stack">
     <div>This estimate was made in QuickBooks, before estimates moved into the app.</div>
-    <div class="row"><button class="btn primary small" data-act="est-import" data-pre="job" data-id="${o.id}">Bring it into the app</button><a class="btn small" href="${qbEstUrl(o.qbo.id)}" target="_blank" rel="noopener">Open in QuickBooks</a></div>
+    <div class="row"><button class="btn primary small" data-act="est-import" data-pre="job" data-id="${o.id}">Bring it into the app</button><a class="btn small" href="${qbEstUrl(o.qbo.id)}" target="_blank" rel="noopener">Open in QuickBooks</a><button class="btn small" data-act="est-unlink" data-pre="job" data-id="${o.id}">It's not in QuickBooks anymore</button></div>
     <div class="note">Copies its lines and status from QuickBooks so you can email, approve and invoice it here. QuickBooks closes its old copy when you create the invoice.</div></div></div>`;
   const hasWork=workSummary(ms).size;
   if(!e&&!hasWork&&!(jobEst&&jobEst.id===o.id))return `<div class="panel"><div class="hd"><h2>Estimate</h2></div><div class="bd row spread"><span class="note">Tick a meter's <b>Work needed</b> boxes (or add parts) and the estimate fills in from them.</span><button class="btn small" data-act="est-start" data-pre="job" data-id="${o.id}">Start an estimate by hand</button></div></div>`;
@@ -3794,7 +3795,13 @@ async function estImport(pre,rec,a){const q=rec.qbo;if(!q||!q.id)return;a.disabl
     const est={num:s.docNumber||q.docNumber||"",status:st,lines,ship:clone(rec.ship||{}),tax:false,note:"",delivery:"ship",createdAt:Date.parse(s.created)||q.sentAt||Date.now(),by:q.by||"",updatedAt:Date.now(),updatedBy:userBy(),qboId:String(q.id),sentAt:q.sentAt||Date.parse(s.created)||Date.now()};
     if(pre==="job"){const o=S.orders.get(rec.id);await put("orders",o.id,{...o,est});jobEst=null}else{await saveReq(rec,{est,lines});saleDraft=null}
     toast(`Estimate ${est.num} is now kept in the app${st==="Closed"?" (QuickBooks shows it as already closed)":""}.`)}
-  catch(e){a.disabled=false;a.textContent="Bring it into the app";toast("Couldn't bring it in: "+e.message);return}render()}
+  catch(e){
+    if(/not found|made inactive|deleted/i.test(e.message)){await estUnlinkQbo(pre,rec);toast("That estimate isn't in QuickBooks anymore (it was deleted there), so it's unlinked. Start a new estimate here.");render();return}
+    a.disabled=false;a.textContent="Bring it into the app";toast("Couldn't bring it in: "+e.message);return}render()}
+/* an old QuickBooks estimate that was deleted in QuickBooks: keep a record (qboGone) and drop the link so a new app estimate can be made */
+async function estUnlinkQbo(pre,rec){const q=rec.qbo;if(!q)return;const gone={...q,goneAt:Date.now(),goneBy:userBy()};
+  if(pre==="job"){const o=S.orders.get(String(rec.id));const {qbo,...rest}=o;await put("orders",o.id,{...rest,qboGone:gone,estimate:o.estimate===q.docNumber?"":o.estimate})}
+  else{await saveReq(rec,{qbo:null,qboGone:gone})}}
 
 /* Connor or Hayes: create the invoice in QuickBooks from the estimate (they send it from QuickBooks) */
 async function estInvoice(pre,rec,a){if(!isAdmin()){toast("Only Connor or Hayes can create invoices.");return}
@@ -3820,6 +3827,8 @@ async function estAction(act,a){const pre=a.dataset.pre;
   if(act==="est-save"){await estSave(pre,a);return true}
   const rec=estRec(pre,a.dataset.id);if(!rec)return true;
   if(act==="est-import"){await estImport(pre,rec,a);return true}
+  if(act==="est-unlink"){if(!a.dataset.armed){a.dataset.armed="1";a.textContent="Click again to unlink it and start a new estimate";setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="It's not in QuickBooks anymore"}},5000);return true}
+    await estUnlinkQbo(pre,rec);toast("Unlinked from the old QuickBooks estimate. Start a new estimate here.");render();return true}
   if(act==="est-slip"){openPdf(estPdfBlob(estInfo(pre,rec,rec.est,true)),`Packing slip ${reqRef(rec)}.pdf`);return true}
   const e=rec.est;if(!e)return true;const by=userBy();
   if(act==="est-pdf"){openPdf(estPdfBlob(estInfo(pre,rec,e,false)),`Estimate ${e.num}.pdf`);return true}
