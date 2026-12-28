@@ -1433,6 +1433,9 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("lead-")){e.preventDefault();if(await leadAction(act,a))return}
     if(act&&act.startsWith("fxt-")){e.preventDefault();if(await fxtAction(act,a))return}
+    if(act==="buy-never"){if(!isAdmin())return;if(!a.dataset.armed){a.dataset.armed="1";a.textContent=`click again: never order ${a.dataset.name} from vendors`;setTimeout(()=>{if(a.isConnected){delete a.dataset.armed;a.textContent="never order this item"}},5000);return}
+      const ids=new Set((S.settings.buyNever||[]).map(String));ids.add(String(a.dataset.item));S.settings.buyNever=[...ids];
+      try{await putConfig("settings",S.settings);toast(`${a.dataset.name} won't be ordered from vendors any more.`)}catch(err){toast("Couldn't save: "+err.message)}render();return}
     if(act==="buy-card"){buyOpenCard=buyOpenCard===String(a.dataset.id)?"":String(a.dataset.id);if(!buyOpenCard&&POD&&POD.buy)POD=null;render();return}
     if(act&&act.startsWith("buy-")){e.preventDefault();if(await buyAction(act,a))return}
     if(act&&act.startsWith("sale-")&&await saleAction(act,a))return;
@@ -1718,7 +1721,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.79.0";
+const APP_VERSION="1.79.1";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -4594,13 +4597,16 @@ const vendLead=vid=>{const c=vleadCfg();const v=num((c.by||{})[vid]);return Math
 const vendName=vid=>vid?((VEND.list.find(v=>v.id===vid)||{}).name||"Vendor "+vid):"No vendor set";
 const buyShipDate=r=>(r.order&&r.order.due)||(r.est&&r.est.shipOn)||"";
 function buyDate(r,l){if(l.orderBy)return l.orderBy;const sd=buyShipDate(r);const t=today();if(!sd)return t;const d=new Date(sd+"T12:00");d.setDate(d.getDate()-(l.lead!=null&&l.lead!==""?num(l.lead):vendLead(l.vendorId)));const x=d.toISOString().slice(0,10);return x<t?t:x}
-const buyOpen=r=>((r.est&&r.est.buy&&r.est.buy.lines)||[]).filter(l=>!l.placed&&!l.skip);
+const buyOpen=r=>((r.est&&r.est.buy&&r.est.buy.lines)||[]).filter(l=>!l.placed&&!l.skip&&!buyNever(l));
 const buyLive=r=>r.kind==="sale"&&r.est&&r.est.status!=="Declined"&&r.order&&!(r.order.scheduled&&!r.parentId)&&!["Picked up","Complete"].includes(r.order.status);
 /* every open line to order: [{r, l, i, date}] */
-function buyAll(){if(REQ.state!=="ready")return [];const out=[];REQ.list.forEach(r=>{if(!buyLive(r))return;(r.est.buy&&r.est.buy.lines||[]).forEach((l,i)=>{if(!l.placed&&!l.skip)out.push({r,l,i,date:buyDate(r,l)})})});return out.sort((a,b)=>a.date.localeCompare(b.date)||String(a.r.customer).localeCompare(b.r.customer))}
+/* items never ordered from vendors: house items like Shop Supplies (set up in QuickBooks as Non-inventory) plus any marked "Never order" (S.settings.buyNever: item ids) */
+const BUY_NEVER_NAMES=["shop supplies"];
+const buyNever=l=>{const id=String(l.itemId||"");const n=String((itemById(id)||{}).name||l.name||"").trim().toLowerCase();return BUY_NEVER_NAMES.includes(n)||((S.settings&&S.settings.buyNever)||[]).includes(id)};
+function buyAll(){if(REQ.state!=="ready")return [];const out=[];REQ.list.forEach(r=>{if(!buyLive(r))return;(r.est.buy&&r.est.buy.lines||[]).forEach((l,i)=>{if(!l.placed&&!l.skip&&!buyNever(l))out.push({r,l,i,date:buyDate(r,l)})})});return out.sort((a,b)=>a.date.localeCompare(b.date)||String(a.r.customer).localeCompare(b.r.customer))}
 const buyNow=()=>buyAll().filter(x=>x.date<=today());
 async function buyPlan(rec,used){used=used||{};const e=rec.est;if(!e)return null;const by=userBy();const skipName=shipItemName().toLowerCase();
-  const need=new Map();(e.lines||[]).forEach(l=>{if(!l.itemId||!(num(l.qty)>0))return;const it=itemById(l.itemId)||{};if(it.type==="Service"||String(it.name||l.name||"").toLowerCase()===skipName)return;
+  const need=new Map();(e.lines||[]).forEach(l=>{if(!l.itemId||!(num(l.qty)>0))return;const it=itemById(l.itemId)||{};if(it.type==="Service"||String(it.name||l.name||"").toLowerCase()===skipName||buyNever(l))return;
     const k=String(l.itemId);const x=need.get(k)||{itemId:k,name:it.name||l.name,need:0,type:it.type||"",vendorId:it.vendorId||""};x.need+=num(l.qty);need.set(k,x)});
   if(!need.size){const buy={at:Date.now(),by,lines:[]};await saveReq(rec,{est:{...e,buy}});return buy}
   let stock={};try{stock=(await qbCall(`/stock?ids=${[...need.keys()].join(",")}`)).stock||{}}catch(x){stock=null}
@@ -4623,14 +4629,14 @@ function buyBlockHtml(r,opts){const e=r.est;if(!e||!r.order||(r.order.scheduled&
   if(!b.lines.length)return opts&&opts.quiet?"":`<div class="note" style="margin-top:6px">Vendor parts: nothing to order (everything is in stock or a service)${adm?` · <a href="#" data-act="buy-plan" data-id="${r.id}">check again</a>`:""}</div>`;
   if(VEND.state==="idle"&&qbOn())setTimeout(vendLoad,0);const ed=adm&&buyEdit===String(r.id);const t=today();const sd=buyShipDate(r);
   const rows=b.lines.map((l,i)=>{const d=buyDate(r,l);const st=l.placed?`<span class="jstat done">${l.placed.docNumber?`On PO ${esc(l.placed.docNumber)}`:"Ordered"}${l.placed.manual?" (outside the app)":""}</span>`:l.skip?`<span class="jstat done">Not ordering</span>`:d<=t?`<span class="jstat warn">Order now</span>`:`<span class="jstat info">Order by ${fmtDay(d+"T12:00")}</span>`;
-    const open=!l.placed&&!l.skip;
+    if(buyNever(l))return "";const open=!l.placed&&!l.skip;
     return `<tr><td>${esc(l.name)}</td><td class="num">${esc(l.need)}</td><td class="num">${l.onHand==null?(l.unknown?'<span class="note">?</span>':'<span class="note">non-stock</span>'):esc(l.onHand)}</td>
       <td class="num">${ed&&open?`<input id="buy-${r.id}-${i}-qty" value="${esc(l.qty)}" class="num" style="width:70px" inputmode="decimal">`:esc(l.qty)}</td>
       <td>${ed&&open?`<select id="buy-${r.id}-${i}-v" style="min-width:160px"><option value="">${VEND.state==="ready"?"Pick…":"Loading…"}</option>${VEND.list.map(v=>`<option value="${esc(v.id)}" ${v.id===l.vendorId?"selected":""}>${esc(v.name)}</option>`).join("")}</select>`:esc(vendName(l.vendorId))}</td>
       <td>${ed&&open?`<input id="buy-${r.id}-${i}-lead" value="${esc(l.lead??"")}" placeholder="${vendLead(l.vendorId)}" class="num" style="width:60px" inputmode="numeric">`:`${l.lead!=null&&l.lead!==""?esc(l.lead):vendLead(l.vendorId)} days`}</td>
       <td>${ed&&open?`<input type="date" id="buy-${r.id}-${i}-by" value="${esc(l.orderBy||"")}" style="width:auto" title="Leave blank to work it out from the ship date and lead time">`:st}</td>
       <td>${ed&&open?`<label class="toggle"><input type="checkbox" id="buy-${r.id}-${i}-skip"> Don't order</label>`:l.skip&&adm?`<button class="btn small" data-act="buy-unskip" data-id="${r.id}" data-i="${i}">Undo</button>`:""}</td></tr>`}).join("");
-  const groups={};b.lines.forEach((l,i)=>{if(!l.placed&&!l.skip)(groups[l.vendorId||""]=groups[l.vendorId||""]||[]).push(i)});
+  const groups={};b.lines.forEach((l,i)=>{if(!l.placed&&!l.skip&&!buyNever(l))(groups[l.vendorId||""]=groups[l.vendorId||""]||[]).push(i)});
   const openPo=POD&&POD.kind==="sale"&&String(POD.id)===String(r.id)&&POD.buy;
   return `<div class="panel" style="margin-top:8px"><div class="bd stack" style="gap:8px"><div class="row spread"><b>Vendor parts</b><span class="note">${sd?`Ships ${fmtDay(sd+"T12:00")}`:"Ships when ready"} · stock checked ${fmtDay(b.at)}${b.stockErr?' <b style="color:var(--fail)">(QuickBooks stock didn\'t load: inventory items listed in full)</b>':""}</span></div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Item</th><th class="num">Needed</th><th class="num">On hand</th><th class="num">To order</th><th>Vendor</th><th>Lead time</th><th>${ed?"Order by (optional)":"Status"}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -4655,7 +4661,7 @@ async function buyAction(act,a){const r=REQ.list.find(x=>String(x.id)===String(a
   if(act==="buy-save"){const id=r.id;const lines=e.buy.lines.map((l,i)=>{if(l.placed||l.skip)return l;const g=k=>$(`#buy-${id}-${i}-${k}`);if(!g("qty"))return l;
       const lead=String(g("lead").value).trim();return {...l,qty:num(g("qty").value)||l.qty,vendorId:g("v").value,lead:lead===""?null:Math.max(0,Math.round(num(lead))),orderBy:g("by").value||null,skip:g("skip").checked}});
     try{await saveReq(r,{est:{...e,buy:{...e.buy,lines}}});buyEdit=null;toast("Saved")}catch(x){toast("Couldn't save: "+x.message)}render();return true}
-  if(act==="buy-po"){const vid=a.dataset.v||"";const t=poTarget("sale",r.id);if(!t)return true;const ls=e.buy.lines.filter(l=>!l.placed&&!l.skip&&(l.vendorId||"")===vid);
+  if(act==="buy-po"){const vid=a.dataset.v||"";const t=poTarget("sale",r.id);if(!t)return true;const ls=e.buy.lines.filter(l=>!l.placed&&!l.skip&&!buyNever(l)&&(l.vendorId||"")===vid);
     if(VEND.state==="idle")vendLoad();poStart(t,{vendorId:vid,lines:ls});if(deskTab==="vo"&&route().v==="desk")buyOpenCard=String(r.id);render();return true}
   return false}
 /* Sales desk: 5th tab and the To do section */
@@ -4671,7 +4677,7 @@ function buyMarkHtml(r){if(VEND.state==="idle"&&qbOn())setTimeout(vendLoad,0);co
 function buyCardHtml(r,items){const later=items.every(x=>x.date>today());return `<div class="fu"><div class="row spread"><div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a> · estimate ${esc(r.est.num)}${r.release?` · shipment ${esc(r.release.n)} of ${esc(r.release.of)}`:""}${r.po?` · PO ${esc(r.po)}`:""} <span class="note">· ${esc(r.order.status)}${buyShipDate(r)?` · ships ${fmtDay(buyShipDate(r)+"T12:00")}`:""}</span></div>
     <div class="row" style="gap:6px">${isAdmin()&&buyMarkFor!==String(r.id)?`<button class="btn small" data-act="buy-markopen" data-id="${r.id}" title="Already ordered (e.g. in QuickBooks): stop the reminder and track it here">Mark as ordered</button>`:""}<button class="btn small" data-act="buy-card" data-id="${r.id}">${buyOpenCard===String(r.id)?"Hide":"Open"}</button></div></div>
   ${buyMarkFor===String(r.id)?buyMarkHtml(r):""}
-  <div class="note">${items.map(x=>`${esc(x.l.qty)} × ${esc(x.l.name)} from ${esc(vendName(x.l.vendorId))}${later?` by ${fmtDay(x.date+"T12:00")}`:""}`).join("<br>")}</div>
+  <div class="note">${items.map(x=>`${esc(x.l.qty)} × ${esc(x.l.name)} from ${esc(vendName(x.l.vendorId))}${later?` by ${fmtDay(x.date+"T12:00")}`:""}${isAdmin()?` <a href="#" data-act="buy-never" data-item="${esc(x.l.itemId)}" data-name="${esc(x.l.name)}" title="We don't buy this from a vendor (e.g. a house charge)">never order this item</a>`:""}`).join("<br>")}</div>
   ${buyOpenCard===String(r.id)?buyBlockHtml(r,{card:true}):""}</div>`}
 function buyGroup(list){const m=new Map();list.forEach(x=>{const k=String(x.r.id);if(!m.has(k))m.set(k,{r:x.r,items:[]});m.get(k).items.push(x)});return [...m.values()]}
 function vendTabHtml(){if(VEND.state==="idle"&&qbOn())setTimeout(vendLoad,0);if(VO.state==="idle")setTimeout(voLoad,0);const all=buyAll(),t=today();const now=all.filter(x=>x.date<=t),later=all.filter(x=>x.date>t);
