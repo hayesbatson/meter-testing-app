@@ -1728,7 +1728,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.5";
+const APP_VERSION="1.81.6";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3152,7 +3152,7 @@ function fuRow(i){const now=Date.now();const late=i.due<now-864e5;const k=fuKey(
       <div class="note">${esc(i.contact||"")}${i.phone?` · <a href="tel:${esc(String(i.phone).replace(/[^\d+x]/g,""))}">${esc(i.phone)}</a>`:""}${i.email?" · "+esc(i.email):""}</div>
       <div class="note">${i.type==="estimate"?"Estimate sent":i.type==="lead"?"Inquiry opened":i.type==="note"?"Job created":"Link "+(i.sent?"sent":"created (not emailed yet)")} ${days} day${days===1?"":"s"} ago${lastLog?` · last ${lastLog.how==="call"?"call":lastLog.how==="email"?"email":"note"} ${fmtDay(lastLog.at)}${lastLog.by?" by "+esc(lastLog.by):""}${lastLog.text&&lastLog.how!=="email"?": “"+esc(lastLog.text)+"”":""}`:""}</div></div>
     <div class="row" style="flex-wrap:nowrap"><span class="jstat ${i.due<=endOfToday()?"warn":"info"}">${i.due<=endOfToday()?(late?"Overdue":"Due today"):"Due "+fmtDay(i.due)}</span></div></div>
-    <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Close</button>
+    <div class="row" style="margin-top:6px"><button class="btn small ${i.due<=endOfToday()?"primary":""}" data-act="fu-open" data-k="${esc(k)}" data-mode="email">Email</button><button class="btn small" data-act="fu-done" data-k="${esc(k)}" title="I followed up (phone, text, in person). Logs it and sets the next follow-up.">Done ✓</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="call">Log a call</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="snooze">Snooze</button><button class="btn small" data-act="fu-open" data-k="${esc(k)}" data-mode="stop">Close</button>
       ${i.src==="req"?`<a class="btn small" href="#req-${i.id}">Open</a>`:`<a class="btn small" href="#job-${i.id}">Open job</a>`}${(()=>{if(i.src==="req")return "";const o=S.orders.get(String(i.id));return o&&o.est?`<button class="btn small" data-act="fu-est" data-id="${esc(o.id)}">Estimate ${esc(o.est.num||"")}</button><button class="btn small" data-act="est-pdf" data-pre="job" data-id="${esc(o.id)}">PDF</button>`:""})()}${i.est&&i.est.id&&!i.est.app?`<a class="btn small" href="${qbEstUrl(i.est.id)}" target="_blank" rel="noopener">Estimate in QuickBooks</a>`:""}</div>
     ${open?fuBoxHtml(i):""}</div>`}
 function fuBoxHtml(i){const b=fuBox;
@@ -3180,6 +3180,8 @@ async function fuAction(act,a){
     fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+daysFor(i.ft)*864e5),days:daysFor(i.ft)};
     if(mode==="email"){const d=fuDraft(i);Object.assign(fuBox,{to:i.email||"",subject:d.subject,body:d.body,attachable:!!d.attach&&!!(i.est&&(i.est.id||i.est.app)),attach:!!d.attach})}
     render();return true}
+  if(act==="fu-done"){const it=fuFind(a.dataset.k);if(!it)return true;a.disabled=true;const next=Date.parse(dayInput(Date.now()+daysFor(it.ft)*864e5)+"T09:00");
+    try{await fuLog(it,{how:"note",text:"Followed up"},next);if(fuBox&&fuBox.key===a.dataset.k)fuBox=null;toast(`Marked done. Next follow-up ${fmtDay(next)} (use Snooze to change it, or Close if no more follow-ups are needed).`)}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-close"){fuBox=null;render();return true}
   const i=fuBox&&fuFind(fuBox.key);if(!i){fuBox=null;render();return true}const b=fuBox;
   if(act==="fu-send"){const to=String(b.to||"").split(/[,;\s]+/).filter(x=>/@/.test(x));if(!to.length){toast("Enter an email address.");return true}
