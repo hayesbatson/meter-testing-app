@@ -1458,7 +1458,8 @@ document.addEventListener("click",async e=>{
     else if(act==="jf"){jobFilter=a.dataset.v;render();return}
     if(act==="cust-tab"){e.preventDefault();custTab=a.dataset.t;render();return}
     if(act==="cust-new"){addrEdit={id:"new",customer:"",isNewCust:true,data:{country:"US",isDefault:true}};go("cust-"+encodeURIComponent("+new"));return}
-    if(act==="ab-new"){const c=a.dataset.c;addrEdit={id:"new",customer:c,data:{country:"US",company:c,isDefault:!addrsFor(c).length}};render();const f=$("#ab-label");if(f)f.focus();return}
+    if(act==="ab-new"){const c=a.dataset.c;const use=a.dataset.use||"ship";const q=use==="bill"?qboFor(c):null;const qb=q&&q.bill?parseAddr(String(q.bill).split(/\n/).slice(1).join("\n")||q.bill):null;
+      addrEdit={id:"new",customer:c,data:{country:"US",company:c,use,isDefault:use!=="bill"&&!addrsFor(c).length,...(qb&&(qb.street1||qb.city)?{street1:qb.street1||"",street2:qb.street2||"",city:qb.city||"",state:qb.state||"",zip:qb.zip||""}:{})}};render();const f=$("#ab-label");if(f)f.focus();return}
     if(act==="ab-edit"){const x=ADDR.list.find(y=>y.id===id);if(!x)return;addrEdit={id,customer:x.customer,data:clone(x)};render();window.scrollTo(0,0);return}
     if(act==="ab-cancel"){const c=addrEdit&&addrEdit.customer;addrEdit=null;if(!c)go("customers");else render();return}
     if(act==="ab-del"){if(a.dataset.sure!=="1"){a.dataset.sure="1";a.textContent="Click again to delete";setTimeout(()=>{if(a.isConnected){a.dataset.sure="";a.textContent="Delete"}},4000);return}
@@ -1468,7 +1469,7 @@ document.addEventListener("click",async e=>{
       const cust=e_.isNewCust?String(($("#ab-customer")||{}).value||"").trim():e_.customer;if(!cust){toast("Enter the customer name.");return}
       const d={...e_.data,customer:cust};if(!String(d.street1||"").trim()||!String(d.city||"").trim()){toast("Enter at least the street and city.");return}
       d.state=String(d.state||"").trim().toUpperCase();d.phone=formatPhone(d.phone);if(!d.company)d.company=cust;if(!d.source)d.source="Manual";
-      if(!addrsFor(cust).some(x=>x.id!==e_.id))d.isDefault=true;
+      d.use=addrUse(d);if(d.use==="bill")d.isDefault=false;else if(!addrsFor(cust).some(x=>x.id!==e_.id))d.isDefault=true;
       a.disabled=true;
       try{if(d.isDefault){for(const x of addrsFor(cust))if(x.id!==e_.id&&x.isDefault)await addrSave({...x,isDefault:false})}
         if(e_.id==="new")await addrCreateMany([d]);else await addrSave({...d,id:e_.id});
@@ -1668,6 +1669,7 @@ document.addEventListener("change",async e=>{
   if(t.dataset.sel){t.checked?S.sel.add(t.dataset.sel):S.sel.delete(t.dataset.sel);render();return}
   if(t.dataset.selall){const ms=metersOf(t.dataset.selall);ms.forEach(m=>t.checked?S.sel.add(m.id):S.sel.delete(m.id));render();return}
   if(t.id==="rtech"){reviewTech=t.value;render();return}
+  if(t.dataset.abuse!==undefined&&addrEdit){addrEdit.data.use=t.value;if(t.value==="bill")addrEdit.data.isDefault=false;render();return}
   if(t.dataset.ab&&addrEdit&&t.type==="checkbox"){addrEdit.data[t.dataset.ab]=t.checked;return}
   if(t.dataset.aimpOn!==undefined&&AIMP){const r=AIMP.rows[+t.dataset.aimpOn];if(r)r.action=t.checked?"import":"skip";const b=$("#aimp-go");if(b){const n=AIMP.rows.filter(x=>x.action==="import").length;b.textContent=`Import ${n} address${n===1?"":"es"}`}return}
   if(t.dataset.aimpC!==undefined&&AIMP){const i=+t.dataset.aimpC,r=AIMP.rows[i];if(!r)return;r.customer=t.value.trim();r.why=r.customer?(qboFor(r.customer)?"Chosen":"New customer"):"No match";
@@ -1728,7 +1730,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.7";
+const APP_VERSION="1.81.8";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3737,9 +3739,11 @@ async function estOnlineProcess(){if(estOnlineBusy||REQ.state!=="ready"||!accoun
     toast(`${rec.customer} accepted estimate ${rec.est.num} online. It's on the Orders tab.`)}}
   catch(e){console.warn("online acceptance",e)}finally{estOnlineBusy=false}softRender()}
 function estInfo(pre,rec,e,slip){const cust=pre==="job"?rec.client:rec.customer;const c=qboFor(cust)||{};
-  const shipTo=(e&&e.shipTo)||(pre==="sale"?ordShipTo(rec):"")||(c.ship?String(c.ship).replace(/\n/g,", "):"");
+  const jobShip=()=>{if(rec.shipTo)return String(rec.shipTo).replace(/\n/g,", ");const a=shipAddr(rec);return a.street1?addrLine(a):""};
+  const shipTo=(e&&e.shipTo)||(pre==="job"?jobShip():"")||ordShipTo({customer:cust});
+  const ba=billAddrFor(cust);const bill=ba?addrBlock(ba):(c.bill?String(c.bill):"");
   return {title:slip?"Packing Slip":"Estimate",num:(e&&e.num)||(rec.qbo&&rec.qbo.docNumber)||"",date:fmtDay(slip?Date.now():((e&&e.createdAt)||Date.now())),customer:cust,contact:rec.contact||"",
-    bill:c.bill?String(c.bill):"",shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),terms:slip?"":pre==="sale"?"product":"service",expires:slip?"":fmtDay(new Date(estExpiresOf(e)+"T12:00").getTime()),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
+    bill,shipTo,shipPhone:shipContact(cust,(e&&e.shipTo)||(pre==="job"?rec.shipTo:"")||"",rec,!!(e&&e.delivery==="drop")).phone,po:rec.po||"",ref:pre==="job"?jobName(rec):reqRef(rec),lines:(e&&e.lines)||rec.lines||[],ship:(e&&e.ship)||rec.ship||{},tax:!!(e&&e.tax),note:slip?"":((e&&e.note)||""),lead:slip?"":leadLine(e),terms:slip?"":pre==="sale"?"product":"service",expires:slip?"":fmtDay(new Date(estExpiresOf(e)+"T12:00").getTime()),prices:!slip,drop:!!(e&&e.delivery==="drop"),pickup:isPickup(e,(e&&e.ship)||rec.ship)}}
 /* Quote expiry: est.expires (YYYY-MM-DD). Default = estimate date + 30 days; the tech can type another date. Older estimates without it count from createdAt. */
 const EST_EXPIRE_DAYS=30;
 const ymd=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
@@ -3774,7 +3778,7 @@ function estPdfBlob(info){if(!window.jspdf){toast("PDF tool didn't load. Check y
   doc.text([`${info.title} #: ${info.num||""}`,`Date: ${info.date}`,...(info.expires?[`Expires: ${info.expires}`]:[]),...(info.po?[`PO #: ${info.po}`]:[])],W-M,y,{align:"right"});
   y+=50;const colW=(W-2*M-20)/2;
   const block=(x,title,lines)=>{doc.setFont("helvetica","bold");doc.text(title,x,y);doc.setFont("helvetica","normal");const t=doc.splitTextToSize(lines.filter(Boolean).join("\n"),colW);doc.text(t,x,y+13);return t.length};
-  const n1=info.drop?0:block(M,"Bill to",[info.customer,info.bill.replace(/\n/g,"\n"),info.contact?"Attn: "+info.contact:""]);
+  const n1=info.drop?0:block(M,"Bill to",[info.customer,info.bill,info.contact&&!/^Attn:/m.test(info.bill)?"Attn: "+info.contact:""]);
   const n2=info.pickup?block(M+colW+20,"Delivery",["Customer pickup at Mid America Meter",info.contact?"Attn: "+info.contact:""]):block(info.drop?M:M+colW+20,"Ship to",[info.drop?"":info.customer,info.shipTo,info.shipPhone?"Phone: "+info.shipPhone:""]);
   y+=24+12*Math.max(n1,n2,2);
   const cols=info.prices?[[M,"Item"],[M+150,"Description"],[W-M-150,"Qty"],[W-M-80,"Price"],[W-M,"Amount"]]:[[M,"Item"],[M+170,"Description"],[W-M,"Qty"]];
@@ -5491,7 +5495,14 @@ const ADDR={state:"idle",list:[],err:""};
 const SRC_RANK={Manual:4,UPS:3,FedEx:2,QuickBooks:1};
 const AB_FIELDS=[["label","Name for this address (e.g. branch)"],["company","Company"],["attn","Attention"],["street1","Street address"],["street2","Address line 2"],["street3","Address line 3"],["city","City"],["state","State"],["zip","ZIP"],["country","Country"],["phone","Phone"],["ext","Ext."],["email","Email"]];
 const ckey=n=>String(n||"").trim().toLowerCase();
-const addrsFor=name=>ADDR.list.filter(a=>ckey(a.customer)===ckey(name)).sort((a,b)=>(b.isDefault?1:0)-(a.isDefault?1:0)||(SRC_RANK[b.source]||0)-(SRC_RANK[a.source]||0)||String(a.label||"").localeCompare(String(b.label||"")));
+/* a.use: "ship" (or blank) = shipping address, "bill" = billing only, "both" = billing and shipping. addrsFor = shipping addresses (labels, ship-to pickers); billAddrFor = the billing address used on estimates. */
+const addrUse=a=>a&&(a.use==="bill"||a.use==="both")?a.use:"ship";
+const addrIsBill=a=>addrUse(a)!=="ship";
+const addrsAllFor=name=>ADDR.list.filter(a=>ckey(a.customer)===ckey(name));
+const billAddrsFor=name=>addrsAllFor(name).filter(addrIsBill).sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0));
+const billAddrFor=name=>ADDR.state==="ready"?billAddrsFor(name)[0]||null:null;
+const addrBlock=a=>[a.attn?"Attn: "+a.attn:"",a.street1,a.street2,a.street3,[a.city,[a.state,a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "),a.country&&a.country!=="US"?a.country:""].map(x=>String(x||"").trim()).filter(Boolean).join("\n");
+const addrsFor=name=>ADDR.list.filter(a=>ckey(a.customer)===ckey(name)&&addrUse(a)!=="bill").sort((a,b)=>(b.isDefault?1:0)-(a.isDefault?1:0)||(SRC_RANK[b.source]||0)-(SRC_RANK[a.source]||0)||String(a.label||"").localeCompare(String(b.label||"")));
 const defaultAddr=name=>addrsFor(name)[0]||null;
 const addrLine=a=>[a.street1,a.street2,[a.city,[a.state,a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(x=>String(x||"").trim()).join(", ");
 const addrTitle=a=>a.label||a.company||a.street1||"Address";
@@ -5671,9 +5682,16 @@ function addrForm(e){
   const d=e.data;
   return `<div class="panel"><div class="bd stack"><h2>${e.id==="new"?"New address":"Edit address"}</h2>
     <div class="grid g3">${AB_FIELDS.map(([k,l])=>`<label class="f">${l}<input id="ab-${k}" data-ab="${k}" value="${esc(d[k]||"")}" ${k==="state"||k==="zip"?'class="mono"':""}></label>`).join("")}</div>
-    <div class="row"><label class="toggle"><input type="checkbox" id="ab-res" data-ab="residential" ${d.residential?"checked":""}>Residential address</label><label class="toggle"><input type="checkbox" id="ab-def" data-ab="isDefault" ${d.isDefault?"checked":""}>Default for this customer</label></div>
+    <label class="f" style="max-width:320px">Use this address for<select id="ab-use" data-abuse><option value="ship" ${addrUse(d)==="ship"?"selected":""}>Shipping</option><option value="bill" ${addrUse(d)==="bill"?"selected":""}>Billing</option><option value="both" ${addrUse(d)==="both"?"selected":""}>Billing and shipping</option></select></label>
+    <div class="row"><label class="toggle"><input type="checkbox" id="ab-res" data-ab="residential" ${d.residential?"checked":""}>Residential address</label>${addrUse(d)==="bill"?"":`<label class="toggle"><input type="checkbox" id="ab-def" data-ab="isDefault" ${d.isDefault?"checked":""}>Default shipping address</label>`}</div>
     <div class="row"><button class="btn primary" data-act="ab-save">Save address</button><button class="btn" data-act="ab-cancel">Cancel</button></div></div></div>`;
 }
+function addrCard(a,extra){return `<div class="panel"><div class="bd row spread" style="align-items:flex-start">
+      <div class="stack" style="gap:2px"><div><b>${esc(addrTitle(a))}</b> ${extra||""}${addrUse(a)==="both"?' <span class="jstat info">Billing and shipping</span>':""}${a.isDefault&&addrUse(a)!=="bill"?' <span class="jstat approved">Default</span>':""} <span class="chip none" style="text-transform:none">${esc(a.source)}</span></div>
+        <div>${esc(a.company||"")}${a.attn?` · Attn: ${esc(a.attn)}`:""}</div><div>${esc(addrLine(a))}${a.country&&a.country!=="US"?" · "+esc(a.country):""}</div>
+        <div class="note">${[a.phone&&formatPhone(a.phone)+(a.ext?" x"+a.ext:""),a.email,a.residential?"Residential":""].filter(Boolean).map(esc).join(" · ")}</div></div>
+      <div class="row">${a.isDefault||addrUse(a)==="bill"?"":`<button class="btn small" data-act="ab-default" data-id="${a.id}">Make default</button>`}<button class="btn small" data-act="ab-edit" data-id="${a.id}">Edit</button><button class="btn small danger" data-act="ab-del" data-id="${a.id}">Delete</button></div>
+    </div></div>`}
 function viewCustomer(name){
   if(ADDR.state!=="ready"&&name==="+new")return viewCustomers();
   if(name==="+new"){if(!addrEdit||!addrEdit.isNewCust)addrEdit={id:"new",customer:"",isNewCust:true,data:{country:"US",isDefault:true}};
@@ -5684,16 +5702,14 @@ function viewCustomer(name){
   const editing_=addrEdit&&ckey(addrEdit.customer)===ckey(name)?addrEdit:null;
   const jobsN=[...S.orders.values()].filter(o=>ckey(o.client)===ckey(name)).length;
   return `<div class="stack"><div><div class="crumb"><a href="#customers">Customers</a></div>
-    <div class="row spread"><h1>${esc(name)}</h1><button class="btn" data-act="ab-new" data-c="${esc(name)}">Add address</button></div></div>
+    <div class="row spread"><h1>${esc(name)}</h1><div class="row"><button class="btn" data-act="ab-new" data-c="${esc(name)}" data-use="bill">Add billing address</button><button class="btn" data-act="ab-new" data-c="${esc(name)}">Add shipping address</button></div></div></div>
     ${custHub(name)}
-    <h2 style="margin:8px 0 0">Addresses</h2>
     ${editing_?addrForm(editing_):""}
-    ${as.map(a=>`<div class="panel"><div class="bd row spread" style="align-items:flex-start">
-      <div class="stack" style="gap:2px"><div><b>${esc(addrTitle(a))}</b> ${a.isDefault?'<span class="jstat approved">Default</span>':""} <span class="chip none" style="text-transform:none">${esc(a.source)}</span></div>
-        <div>${esc(a.company||"")}${a.attn?` · Attn: ${esc(a.attn)}`:""}</div><div>${esc(addrLine(a))}${a.country&&a.country!=="US"?" · "+esc(a.country):""}</div>
-        <div class="note">${[a.phone&&formatPhone(a.phone)+(a.ext?" x"+a.ext:""),a.email,a.residential?"Residential":""].filter(Boolean).map(esc).join(" · ")}</div></div>
-      <div class="row">${a.isDefault?"":`<button class="btn small" data-act="ab-default" data-id="${a.id}">Make default</button>`}<button class="btn small" data-act="ab-edit" data-id="${a.id}">Edit</button><button class="btn small danger" data-act="ab-del" data-id="${a.id}">Delete</button></div>
-    </div></div>`).join("")||'<div class="empty">No addresses yet. Choose <b>Add address</b>.</div>'}
+    <h2 style="margin:8px 0 0">Billing address <span class="note" style="font-weight:normal">(printed as Bill to on estimates)</span></h2>
+    ${(()=>{const bs=billAddrsFor(name);if(bs.length)return bs.map((a,i)=>addrCard(a,i===0&&bs.length>1?'<span class="jstat approved">Used on estimates</span>':"")).join("");
+      return c&&c.bill?`<div class="panel"><div class="bd row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b>From QuickBooks</b> <span class="chip none" style="text-transform:none">QuickBooks</span></div><div style="white-space:pre-line">${esc(String(c.bill))}</div><div class="note">Used on estimates until you add a billing address here.</div></div><button class="btn small" data-act="ab-new" data-c="${esc(name)}" data-use="bill">Copy it here to edit</button></div></div>`:'<div class="empty">No billing address yet. Choose <b>Add billing address</b>.</div>'})()}
+    <h2 style="margin:8px 0 0">Shipping addresses</h2>
+    ${as.map(a=>addrCard(a)).join("")||'<div class="empty">No shipping addresses yet. Choose <b>Add shipping address</b>.</div>'}
   </div>`;
 }
 
