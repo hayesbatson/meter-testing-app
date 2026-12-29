@@ -1728,7 +1728,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.2";
+const APP_VERSION="1.81.3";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -4356,13 +4356,24 @@ function shipListHtml(t){const list=t.holder.shipments||[];if(!list.length)retur
     <span${s.voided?' style="text-decoration:line-through"':""}><b>${esc(s.name||s.carrier)}</b> · <a class="mono" href="${shipTrackUrl(s)}" target="_blank" rel="noopener">${esc(s.tracking)}</a> · ${money(num(s.charge)||0)} · ${s.pkgs||1} box${(s.pkgs||1)>1?"es":""} · ${fmtDay(s.at)}${s.by?" "+esc(s.by):""}</span>
     ${s.voided?'<span class="jstat done">Voided</span>':""}${s.test?'<span class="jstat warn">Test label: not billed, can\'t ship</span>':""}
     ${s.voided?"":`${s.label?`<button class="btn small" data-act="shp-reprint" data-kind="${t.kind}" data-id="${t.id}" data-i="${i}">Reprint</button>`:""}<button class="btn small" data-act="shp-void" data-kind="${t.kind}" data-id="${t.id}" data-i="${i}">${SHPV===`${t.kind}-${t.id}-${i}`?"Click again to void it":"Void label"}</button>`}</div>`).join("")}</div>`}
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.hasAttribute||!t.hasAttribute("data-shp-addr")||!SHP)return;const c=(SHP.addrCh||[])[+t.value];if(!c)return;
+  SHP.to={...SHP.to,company:"",attn:"",street1:"",street2:"",city:"",state:"",zip:"",...c.to,phone:c.to.phone||SHP.to.phone||"",residential:!!c.to.residential};SHP.rates=null;render()});
 document.addEventListener("change",e=>{const t=e.target;if(!t||!t.hasAttribute||!t.hasAttribute("data-shp-bill")||!SHP)return;SHP.billOff=!t.checked;SHP.rates=null;render()});
+/* other ship-to addresses for the customer (address book + QuickBooks ship/bill), to pick from on the label form (v1.81.3, Connor) */
+function shipAddrChoices(t){const out=[];const seen=new Set();const add=(key,title,to)=>{const k=(String(to.street1||"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,14))+"|"+String(to.zip||"").slice(0,5);if(!to.street1||seen.has(k))return;seen.add(k);out.push({key,title,to})};
+  if(String(t.shipTo||"").trim())add("order","On the order / estimate",shipParse(t.shipTo,t.customer));
+  if(ADDR.state==="ready")addrsFor(t.customer).forEach((a,i)=>{const x=addrToShip(a);add("ab"+i,`${addrTitle(a)}${a.isDefault?" (default)":""}`,{company:x.company,attn:x.attn,street1:x.street1,street2:x.street2,city:x.city,state:String(x.state||"").toUpperCase(),zip:x.zip,phone:a.phone||"",residential:!!a.residential})});
+  const q=qboFor(t.customer)||{};if(q.ship)add("qbship","QuickBooks ship-to",shipParse(q.ship,t.customer));if(q.bill)add("qbbill","QuickBooks bill-to",shipParse(q.bill,t.customer));return out}
+const shipToLine=to=>[to.company,to.street1,to.street2,[to.city,[to.state,to.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(x=>String(x||"").trim()).join(", ");
 function shipPanelHtml(t){const s=SHP;const to=s.to;const locked=estLocked(t.est);const bsh=((t.holder||t.est||{}).ship)||{};const billW=shipBillTxt(bsh);const theirCar=shipTheirCarrier(bsh);
   if(locked)return `<div class="callout warn">This estimate is already invoiced. Make the label in the carrier's website and add the charge to the invoice in QuickBooks. <button class="btn small" data-act="shp-close">Close</button></div>`;
   const f=(k,l,w)=>`<label class="f">${l}<input id="shp-to-${k}" data-shp="to.${k}" value="${esc(to[k]||"")}"${w?` style="${w}"`:""}${k==="state"||k==="zip"?' class="mono"':""}></label>`;
   const anyTest=s.test&&(s.test.FedEx||s.test.UPS);
   return `<div class="panel" style="margin-top:8px"><div class="bd stack" style="gap:8px">${billW?(theirCar?`<div class="callout warn"><label class="toggle"><input type="checkbox" data-shp-bill ${s.billOff?"":"checked"}> <b>${esc(billW)}</b>: bill the label to their ${esc(theirCar)} account, not ours</label><div class="note">${s.billOff?"Unticked: the label will bill OUR account.":`Only ${esc(theirCar)} rates are shown. Rates are our account's prices, for picking a service; their account is billed and nothing goes on our invoice.`}</div></div>`:`<div class="callout warn"><b>${esc(billW)}.</b> ${bsh.acctCarrier?`${esc(bsh.acctCarrier)} isn't FedEx or UPS, so book it with them directly.`:"Enter their carrier (FedEx or UPS) and account # on the estimate to bill their account here."} Labels bought here bill OUR account.</div>`):""}
     <div class="row spread"><b>${s.mode==="quote"?"Shipping quote":"Ship with FedEx / UPS"}</b><button class="btn small" data-act="shp-close">Close</button></div>
+    ${(()=>{if(ADDR.state==="idle")setTimeout(()=>loadAddresses().then(softRender),0);const ch=shipAddrChoices(t);SHP.addrCh=ch;if(ch.length<2)return "";
+      const cur=ch.findIndex(c=>String(c.to.street1||"").trim().toLowerCase()===String(to.street1||"").trim().toLowerCase()&&String(c.to.zip||"").slice(0,5)===String(to.zip||"").slice(0,5));
+      return `<label class="f">Ship to <span class="note">${ch.length} addresses on file for ${esc(t.customer||"this customer")}</span><select id="shp-addrpick" data-shp-addr>${cur<0?`<option value="" selected>Typed in below</option>`:""}${ch.map((c,i)=>`<option value="${i}" ${i===cur?"selected":""}>${esc(c.title)}: ${esc(shipToLine(c.to))}</option>`).join("")}</select></label>`})()}
     <div class="grid g3">${f("company","Company")}${f("attn","Attention")}${f("phone","Phone")}${f("street1","Street")}${f("street2","Line 2")}${f("city","City")}${f("state","State")}${f("zip","ZIP")}
       <label class="toggle" style="align-self:end"><input type="checkbox" id="shp-to-res" data-shp="to.residential" ${to.residential?"checked":""}> Residential</label></div>
     <div class="tablewrap"><table class="list"><thead><tr><th>Box</th><th>Weight (lb)</th><th>Length (in)</th><th>Width</th><th>Height</th><th></th></tr></thead><tbody>
