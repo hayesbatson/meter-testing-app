@@ -1730,7 +1730,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.8";
+const APP_VERSION="1.81.9";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -5188,7 +5188,14 @@ function sopsProgHtml(r){const it=sopsItem(r.k);const cur=r.job?jobStatus(r.job)
 function sopsSentHtml(r){const d=v=>{const t=typeof v==="number"?v:Date.parse(v);return isNaN(t)?"":fmtDay(t)};const c=r.created?d(r.created):"";
   const sent=r.sent==="yes"?`<span class="note">Sent (date not in QuickBooks)</span>`:r.sent?`Sent ${esc(d(r.sent))}${r.created&&typeof r.sent==="number"&&typeof r.created==="number"&&r.sent-r.created>864e5?` <span class="note">(${Math.round((r.sent-r.created)/864e5)} days after)</span>`:""}`:`<span class="jstat warn">Not sent</span>`;
   return `<div>${c?`Created ${esc(c)}`:""}</div><div>${sent}</div>`}
-function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slice(-1)[0];const open=SOPS.open===r.k;const changed=it.updatedAt>Date.now()-7*864e5;
+/* queue notes = the queue's own notes + the follow-ups logged from Sales desk → Follow up today (rec.follow.log) */
+function sopsFollowRec(r){if(!r||!r.k)return null;const [t,id]=[r.k.slice(0,r.k.indexOf(":")),r.k.slice(r.k.indexOf(":")+1)];
+  if(t==="sale")return REQ.list.find(x=>String(x.id)===id)||null;if(t==="job")return S.orders.get(id)||null;
+  if(t==="qe")return r.job||REQ.list.find(x=>x.qbo&&String(x.qbo.id)===id)||[...S.orders.values()].find(o=>o.qbo&&String(o.qbo.id)===id)||null;return null}
+function sopsNotes(r){const it=sopsItem(r.k);const rec=sopsFollowRec(r);
+  const fl=((rec&&rec.follow&&rec.follow.log)||[]).map(l=>({at:l.at,by:l.by||"",text:"Follow-up: "+(l.how==="email"?`emailed${l.to?" "+l.to:""}${l.text?" (“"+l.text+"”)":""}`:l.how==="call"?`call${l.text?": "+l.text:""}`:(l.text||"note")),fu:true}));
+  return [...(it.notes||[]),...fl].sort((a,b)=>(a.at||0)-(b.at||0))}
+function sopsRowHtml(r,ar){const it=sopsItem(r.k);const allN=sopsNotes(r);const last=allN.slice(-1)[0];const open=SOPS.open===r.k;const changed=Math.max(it.updatedAt||0,(last&&last.at)||0)>Date.now()-7*864e5;
   const age=daysSince(r.date);const fu=it.fu&&!it.fu.done?it.fu:null;
   const link=r.go?`<a href="#${esc(r.go)}">${esc(r.ref)}</a>`:r.href?`<a href="${esc(r.href)}" target="_blank" rel="noopener">${esc(r.ref)}</a>`:esc(r.ref);
   return `<tr${changed?' class="rowhi"':""}><td><b>${esc(r.cust||"")}</b><div class="note">${link}${r.po?" · PO "+esc(r.po):""}${r.kind&&!ar?" · "+esc(r.kind):""}</div></td>
@@ -5196,11 +5203,11 @@ function sopsRowHtml(r,ar){const it=sopsItem(r.k);const last=(it.notes||[]).slic
     ${ar?"":`<td style="white-space:nowrap;font-size:13px">${sopsSentHtml(r)}</td>`}
     <td class="num">${ar?(r.overdue>0?`<b style="color:${r.overdue>30?"var(--fail)":"inherit"}">${r.overdue} days late</b>`:"Not due")+`<div class="note">due ${esc(fmtDay((r.dueDate||"")+"T12:00"))}</div>`:age==null?"":`${age} days`}</td>
     <td>${ar?`<span class="note">${r.emailStatus==="EmailSent"?"QuickBooks emailed it":"Not emailed from QuickBooks"}</span>`:sopsProgHtml(r)}</td>
-    <td style="max-width:320px">${last?`<span>${esc(last.text)}</span><div class="note">${esc(last.by)} · ${fmtDay(last.at)}${(it.notes||[]).length>1?` · ${it.notes.length} notes`:""}</div>`:'<span class="muted">—</span>'}</td>
+    <td style="max-width:320px">${last?`<span>${esc(last.text)}</span><div class="note">${esc(last.by)} · ${fmtDay(last.at)}${allN.length>1?` · ${allN.length} notes`:""}</div>`:'<span class="muted">—</span>'}</td>
     <td>${fu?`<span class="jstat ${fu.date<=today()?"warn":"info"}">${esc(fmtDay(fu.date+"T12:00"))}</span><div class="note">${esc(fu.what)}${fu.who?" · "+esc(fu.who):""}</div>`:""}</td>
     <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small" data-act="sop-open" data-k="${esc(r.k)}">${open?"Close":"Note / follow up"}</button>${ar?"":sopsStatusSel(r)}</div></td></tr>
     ${open?`<tr><td colspan="${ar?7:8}"><div class="stack" style="gap:6px;background:var(--bg,#f6f7f9);padding:8px;border-radius:8px">
-      ${(it.notes||[]).length?`<div class="stack" style="gap:2px">${it.notes.slice(-6).map(n=>`<div class="note"><b>${fmtDay(n.at)} ${esc(n.by)}:</b> ${esc(n.text)}</div>`).join("")}</div>`:""}
+      ${allN.length?`<div class="stack" style="gap:2px">${allN.slice(-6).map(n=>`<div class="note"><b>${fmtDay(n.at)} ${esc(n.by)}:</b> ${esc(n.text)}</div>`).join("")}</div>`:""}
       <label class="f">New note<input id="sop-note" placeholder="${ar?"e.g. Called AP, check cut 12/20":"e.g. Waiting on their budget approval"}"></label>
       <div class="row" style="align-items:flex-end;gap:8px"><label class="f">Follow up on<input type="date" id="sop-fudate" value="${esc((fu&&fu.date)||"")}" style="width:auto"></label>
         <label class="f" style="flex:1">What to do<input id="sop-fuwhat" value="${esc((fu&&fu.what)||(ar?"Follow up on the past-due invoice":"Follow up on the estimate"))}"></label>
@@ -5251,7 +5258,7 @@ function sopsSortKey(r,col,ar){const it=sopsItem(r.k);
     case "due":return sopsMs(r.dueDate);
     case "prog":{const v=(r.job&&r.k.startsWith("job:")?jsLabel(jobStatus(r.job)):"")||it.progress||(r.k.startsWith("sale:")?((REQ.list.find(x=>"sale:"+x.id===r.k)||{}).order||{}).status:"")||"";return String(v).toLowerCase()||null}
     case "fu":return it.fu&&!it.fu.done?sopsMs(it.fu.date):null;
-    case "note":{const l=(it.notes||[]).slice(-1)[0];return l?l.at:null}
+    case "note":{const l=sopsNotes(r).slice(-1)[0];return l?l.at:null}
     case "expires":{if(!r.k.startsWith("sale:")&&!r.k.startsWith("job:"))return null;const e=r.k.startsWith("sale:")?(REQ.list.find(x=>"sale:"+x.id===r.k)||{}).est:r.job&&r.job.est;return e?sopsMs(estExpiresOf(e)):null}}
   return null}
 function sopsSort(rows,tab,ar){const {col,dir}=sopsSortOf(tab);if(!col)return rows;const d=dir;
