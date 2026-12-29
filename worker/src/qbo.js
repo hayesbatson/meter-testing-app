@@ -282,6 +282,21 @@ export async function handleQbo(req, env, g, url, json) {
         rows = (await queryAll(env, g, `select * from Estimate where TxnDate >= '${since}'`)).filter(e => /^(Pending|Accepted)$/i.test(e.TxnStatus || "")); }
       return json({ estimates: rows.map(summarizeEstimate) });
     }
+    /* Pipeline tab (Connor/Hayes): estimates, or invoices + sales receipts − credit memos, by transaction date; read only, no lines */
+    if (path === "/history" && req.method === "GET") {
+      if (!isApprover(env, user)) return json({ error: "Only Connor or Hayes can see sales history." }, 403);
+      const type = url.searchParams.get("type"), from = String(url.searchParams.get("from") || ""), to = String(url.searchParams.get("to") || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: "Dates are missing." }, 400);
+      const get = t => queryAll(env, g, `select * from ${t} where TxnDate >= '${from}' and TxnDate <= '${to}'`);
+      const base = x => ({ id: x.Id, num: x.DocNumber || "", customer: (x.CustomerRef && x.CustomerRef.name) || "", date: x.TxnDate || "" });
+      if (type === "estimate") return json({ rows: (await get("Estimate")).map(e => ({ ...base(e), total: e.TotalAmt || 0, status: e.TxnStatus || "", created: e.MetaData && e.MetaData.CreateTime, updated: e.MetaData && e.MetaData.LastUpdatedTime })) });
+      if (type === "sales") {
+        const amt = x => (x.TotalAmt || 0) - ((x.TxnTaxDetail && x.TxnTaxDetail.TotalTax) || 0); const out = [];
+        for (const [t, k, sign] of [["Invoice", "inv", 1], ["SalesReceipt", "rcpt", 1], ["CreditMemo", "credit", -1]]) out.push(...(await get(t)).map(x => ({ ...base(x), kind: k, amount: Math.round(sign * amt(x) * 100) / 100 })));
+        return json({ rows: out });
+      }
+      return json({ error: "Unknown type." }, 400);
+    }
     /* accounts receivable: open invoices, for the weekly sales and operations meeting */
     if (path === "/ar" && req.method === "GET") {
       const rows = await queryAll(env, g, "select * from Invoice where Balance > '0'");

@@ -1429,8 +1429,9 @@ document.addEventListener("click",async e=>{
     if(act&&act.startsWith("svc-")&&await svcAction(act,a))return;
     if(act&&act.startsWith("st-")&&await shopAction(act,a))return;
     if(act&&act.startsWith("rp-")&&repAction(act,a))return;
+    if(act&&act.startsWith("pipe-")){pipeAction(act,a);return}
     if(act&&act.startsWith("bill-")){billAction(act,a);return}
-    if(act==="desk-tab"){deskTab=a.dataset.tab;if(deskTab!=="todo"&&deskTab!=="vo")sopsLoad();window.scrollTo(0,0);render();return}
+    if(act==="desk-tab"){deskTab=a.dataset.tab;if(deskTab==="pipe")pipeLoad();else if(deskTab!=="todo"&&deskTab!=="vo")sopsLoad();window.scrollTo(0,0);render();return}
     if(act&&act.startsWith("sop-")&&await sopsAction(act,a))return;
     if(act&&act.startsWith("inq-")){e.preventDefault();if(await inqAction(act,a))return}
     if(act&&act.startsWith("lead-")){e.preventDefault();if(await leadAction(act,a))return}
@@ -1731,7 +1732,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.11";
+const APP_VERSION="1.82.0";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3219,7 +3220,7 @@ const deskCount=()=>{const end=endOfToday();return followItems().filter(i=>i.due
 function viewDesk(){
   if(REQ.state==="missing")return viewRequests();
   if(REQ.state!=="ready")return `<div class="empty">${REQ.state==="error"?"Couldn't load: "+esc(REQ.err):"Loading…"}</div>`;
-  if(isAdmin()&&deskTab!=="todo")return `<div class="stack"><div class="row spread"><h1>Sales desk</h1></div>${deskTabs()}${deskTab==="vo"?vendTabHtml():sopsTabHtml(deskTab)}</div>`;
+  if(isAdmin()&&deskTab!=="todo")return `<div class="stack"><div class="row spread"><h1>Sales desk</h1></div>${deskTabs()}${deskTab==="vo"?vendTabHtml():deskTab==="pipe"?pipeTabHtml():sopsTabHtml(deskTab)}</div>`;
   loadEstStatuses();
   const items=followItems(),end=endOfToday();const due=items.filter(i=>i.due<=end),later=items.filter(i=>i.due>end);const ready=deskReady();
   const q=deskSearch.trim().toLowerCase();
@@ -5243,7 +5244,99 @@ async function sopsSetStatus(k,st){const by=userBy();const now=Date.now();const 
   await sopsSave(k,it=>{it.notes=[...(it.notes||[]),{at:now,by,text:`Status: ${appSt}`}]});return notes}
 function sopsData(){const R=sopsRows();const ar=SOPS.ar.map(i=>({...i,k:"inv:"+i.id,cust:i.customer,ref:`Invoice ${i.docNumber}`,href:qbInvUrl(i.id),overdue:i.dueDate&&i.dueDate<today()?daysSince(i.dueDate):0}));return {acc:R.acc,pen:R.pen,ar}}
 function deskTabs(){if(!isAdmin())return "";if(qbOn()&&(SOPS.state==="idle"||(SOPS.state==="ready"&&Date.now()-SOPS.at>10*60e3)))setTimeout(()=>sopsLoad(),1500);const d=SOPS.state==="ready"?sopsData():null;const n=k=>d?` (${d[k].length})`:"";
-  return `<div class="row" role="tablist">${[["todo","To do"],["acc","Accepted estimates"+n("acc")],["pen","Pending estimates"+n("pen")],["ar","Accounts receivable"+n("ar")],["vo",`Vendor orders${buyNow().length?` (${buyNow().length} now)`:""}`]].map(([k,t])=>`<button class="btn small ${deskTab===k?"primary":""}" data-act="desk-tab" data-tab="${k}" role="tab" aria-selected="${deskTab===k}">${t}</button>`).join("")}</div>`}
+  return `<div class="row" role="tablist">${[["todo","To do"],["acc","Accepted estimates"+n("acc")],["pen","Pending estimates"+n("pen")],["ar","Accounts receivable"+n("ar")],["vo",`Vendor orders${buyNow().length?` (${buyNow().length} now)`:""}`],["pipe","Pipeline"]].map(([k,t])=>`<button class="btn small ${deskTab===k?"primary":""}" data-act="desk-tab" data-tab="${k}" role="tab" aria-selected="${deskTab===k}">${t}</button>`).join("")}</div>`}
+/* ================= Pipeline tab on the Sales desk (v1.82, Hayes, Dec 29 2026; Connor and Hayes only) =================
+   Two rolling 52-week curves. (1) Open pipeline at the end of each week: estimates from this app plus QuickBooks' older ones (matched by
+   QuickBooks id or number, so nothing counts twice), open from the day they were made until invoiced, declined or closed, and dropped after
+   PIPE_DAYS days so quotes that went quiet don't pile up. The same rule is used for every week. (2) Sales: the 52 weeks of QuickBooks invoices
+   and sales receipts, less credit memos, before sales tax, ending each week. S.settings.pipeCust {customer key: {p, s}} turns a customer off
+   (false) in the pipeline (p) or sales (s); Metron starts off in both. */
+const PIPE_DAYS=90,PIPE_LIST=5000,PIPE_FIRST="2024-12-01";
+const PIPE={state:"idle",at:0,err:"",est:[],sales:[],sel:null};
+async function pipeLoad(force){if(!qbOn()||PIPE.state==="loading"||(PIPE.state==="ready"&&!force&&Date.now()-PIPE.at<30*60e3))return;PIPE.state="loading";render();
+  try{const cut=[];for(let a=PIPE_FIRST;a<=today();){const d=new Date(a+"T12:00");d.setMonth(d.getMonth()+4);const b=ymd(d.getTime());cut.push([a,addDays(b,-1)]);a=b}
+    const get=async type=>{const out=[];for(let i=0;i<cut.length;i+=3){const rs=await Promise.all(cut.slice(i,i+3).map(([a,b])=>qbCall(`/history?type=${type}&from=${a}&to=${b}`)));rs.forEach(x=>out.push(...(x.rows||[])))}return out};
+    const [e,s]=await Promise.all([get("estimate"),get("sales")]);PIPE.est=e;PIPE.sales=s;PIPE.state="ready";PIPE.at=Date.now()}
+  catch(e){PIPE.state="error";PIPE.err=e.message}render()}
+const pipeOn=(c,k)=>{const x=(S.settings.pipeCust||{})[ckey(c)];return x&&x[k]!==undefined?!!x[k]:!/^metron\b/i.test(String(c||"").trim())};
+/* every estimate once: {c, num, t, s (made), end, st, go|url, paid [{at,amt}] for orders invoiced a shipment at a time} */
+function pipeEstimates(){const out=[],ids=new Set(),nums=new Set(),qb=new Map(PIPE.est.map(e=>[String(e.id),e]));
+  const add=(e,c,go,kids)=>{if(e.qboId)ids.add(String(e.qboId));if(e.num)nums.add(String(e.num));const q=e.qboId&&qb.get(String(e.qboId));const paid=(kids||[]).filter(k=>k.est&&k.est.inv).map(k=>({at:k.est.inv.at||k.est.statusAt||0,amt:estTotal(k.est)}));
+    const allPaid=kids&&kids.length&&paid.length===kids.length;
+    out.push({c,num:e.num,t:estTotal(e),s:q?Date.parse(q.created):e.createdAt,end:e.inv?(e.inv.at||e.statusAt||Date.now()):allPaid?Math.max(...paid.map(p=>p.at)):["Declined","Closed"].includes(e.status)?(e.statusAt||e.updatedAt||Date.now()):null,st:EST_LABEL[e.status]||e.status,go,paid})};
+  S.orders.forEach(o=>{if(o.est&&!o.resale)add(o.est,o.client,"job-"+o.id)});
+  if(REQ.state==="ready"){const kids=new Map();REQ.list.forEach(r=>{if(r.parentId){const k=String(r.parentId);kids.set(k,[...(kids.get(k)||[]),r])}});
+    REQ.list.forEach(r=>{if(r.parentId){if(r.est&&r.est.num)nums.add(String(r.est.num));return}if(r.est&&!(r.convertedTo&&r.convertedTo.job))add(r.est,r.customer,"sale-"+r.id,kids.get(String(r.id)))})}
+  PIPE.est.forEach(e=>{if(ids.has(String(e.id))||(e.num&&nums.has(String(e.num))))return;const open=/^(pending|accepted)$/i.test(e.status);
+    out.push({c:e.customer,num:e.num,t:num(e.total)||0,s:Date.parse(e.created||e.date),end:open?null:Date.parse(e.updated||e.date),st:e.status==="Converted"?"Invoiced":e.status==="Rejected"?"Declined":e.status,url:qbEstUrl(e.id),paid:[]})});
+  return out}
+const pipeOpenAt=(x,t)=>x.s<=t&&(x.end==null||x.end>t)&&t-x.s<=PIPE_DAYS*864e5;
+const pipeAmt=(x,t)=>Math.max(0,x.t-x.paid.reduce((a,p)=>a+(p.at<=t?p.amt:0),0));
+/* week ends: the last 52 Sundays, then today */
+function pipeWeeks(){const mon=weekStart();const out=[];for(let i=51;i>=0;i--){const d=addDays(mon,-1-7*i);out.push({d,t:parseDay(addDays(d,1))-1})}out.push({d:today(),t:Date.now(),now:true});return out}
+function pipeData(){const W=pipeWeeks(),E=pipeEstimates();const on=E.filter(x=>pipeOn(x.c,"p"));
+  const P=W.map(w=>{const l=on.filter(x=>pipeOpenAt(x,w.t));return {...w,v:l.reduce((a,x)=>a+pipeAmt(x,w.t),0),n:l.length,list:l}});
+  const sl=PIPE.sales.filter(x=>pipeOn(x.customer,"s"));const first=PIPE.sales.filter(x=>x.kind!=="credit"&&x.amount>0).reduce((a,x)=>x.date<a?x.date:a,"9999");
+  const Sx=W.filter(w=>addDays(w.d,-363)>=first).map(w=>{const a=addDays(w.d,-363);return {...w,v:sl.reduce((t,x)=>t+(x.date>=a&&x.date<=w.d?x.amount:0),0)}});
+  return {P,S:Sx,E,first}}
+const usd0=v=>(v<0?"-$":"$")+Math.abs(Math.round(v)).toLocaleString("en-US");
+const usdK=v=>v>=1e6?"$"+(v/1e6).toFixed(v%1e6?1:0)+"M":v>=1000?"$"+(v/1000).toFixed(v%1000?1:0)+"K":"$"+Math.round(v);
+const PW=960,PH=250,PL=58,PR=16,PT=14,PB=28;
+function pipeChart(key,pts,label){if(pts.length<2)return `<div class="empty">Not enough history yet.</div>`;
+  const max=Math.max(...pts.map(p=>p.v),1);const mag=10**Math.floor(Math.log10(max/4));const step=[1,2,2.5,5,10].map(m=>m*mag).find(x=>x*4>=max)||10*mag;const top=step*Math.ceil(max/step);
+  const x=i=>PL+(PW-PL-PR)*i/(pts.length-1),y=v=>PT+(PH-PT-PB)*(1-Math.max(0,v)/top);const avg=pts.reduce((a,p)=>a+p.v,0)/pts.length;const sel=PIPE.sel&&PIPE.sel.k===key?pts.findIndex(p=>p.d===PIPE.sel.d):-1;
+  const ticks=[];for(let v=0;v<=top+1e-6;v+=step)ticks.push(v);let lastM="";
+  const xl=pts.map((p,i)=>{const m=p.d.slice(0,7);if(m===lastM)return "";lastM=m;if(i>pts.length-3||(i===0&&pts[2]&&pts[2].d.slice(0,7)!==m))return "";return `<text x="${x(i).toFixed(1)}" y="${PH-8}" font-size="12" fill="var(--muted)" text-anchor="${i?"middle":"start"}">${new Date(p.d+"T12:00").toLocaleDateString("en-US",{month:"short"})}${m.endsWith("-01")||i===0?" "+m.slice(2,4).replace(/^/,"’"):""}</text>`}).join("");
+  const n=pts.length-1;
+  return `<div class="tablewrap" style="position:relative"><svg id="pipe-${key}" data-pipechart="${key}" tabindex="0" role="img" aria-label="${esc(label)}. ${usd0(pts[n].v)} today, ${usd0(pts[0].v)} at the start. Use the arrow keys and Enter to open a week." viewBox="0 0 ${PW} ${PH}" style="display:block;width:100%;min-width:620px;cursor:pointer;touch-action:pan-x pan-y">
+    ${ticks.map(v=>`<line x1="${PL}" x2="${PW-PR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${PL-8}" y="${y(v)+4}" font-size="12" fill="var(--muted)" text-anchor="end">${usdK(v)}</text>`).join("")}${xl}
+    <line x1="${PL}" x2="${PW-PR}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 5"/>
+    <path d="${pts.map((p,i)=>`${i?"L":"M"}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join("")}" fill="none" stroke="var(--focus)" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${x(n)}" cy="${y(pts[n].v)}" r="5" fill="var(--focus)" stroke="var(--surface)" stroke-width="2"/>
+    ${sel>=0?`<line x1="${x(sel)}" x2="${x(sel)}" y1="${PT}" y2="${PH-PB}" stroke="var(--accent)" stroke-width="1.5"/><circle cx="${x(sel)}" cy="${y(pts[sel].v)}" r="6" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`:""}
+    <g class="pipehover" visibility="hidden"><line y1="${PT}" y2="${PH-PB}" stroke="var(--muted)"/><circle r="5" fill="var(--focus)" stroke="var(--surface)" stroke-width="2"/></g></svg>
+    <div class="pipetip" hidden style="position:absolute;top:4px;pointer-events:none;background:var(--ink);color:var(--surface);border-radius:6px;padding:6px 9px;font-size:13px;line-height:1.35;white-space:nowrap;z-index:2"></div></div>`}
+let PIPEC=null; // what the charts show now, for hover and click
+const pipeWhen=p=>p.now?"Today":"Week ending "+fmtDay(p.d+"T12:00");
+function pipeAt(svg,cx){const pts=PIPEC&&PIPEC[svg.dataset.pipechart==="p"?"P":"S"];if(!pts)return null;const b=svg.getBoundingClientRect();const u=(cx-b.left)/b.width*PW;const i=Math.max(0,Math.min(pts.length-1,Math.round((u-PL)/(PW-PL-PR)*(pts.length-1))));return {pts,i}}
+function pipeHover(svg,i){const key=svg.dataset.pipechart;const pts=PIPEC[key==="p"?"P":"S"],p=pts[i];const max=Math.max(...pts.map(q=>q.v),1);const mag=10**Math.floor(Math.log10(max/4));const step=[1,2,2.5,5,10].map(m=>m*mag).find(x=>x*4>=max)||10*mag;const top=step*Math.ceil(max/step);
+  const X=PL+(PW-PL-PR)*i/(pts.length-1),Y=PT+(PH-PT-PB)*(1-Math.max(0,p.v)/top);const g=svg.querySelector(".pipehover");g.setAttribute("visibility","visible");const l=g.querySelector("line");l.setAttribute("x1",X);l.setAttribute("x2",X);const c=g.querySelector("circle");c.setAttribute("cx",X);c.setAttribute("cy",Y);
+  const tip=svg.parentElement.querySelector(".pipetip");tip.innerHTML=`<b>${usd0(p.v)}</b><br>${pipeWhen(p)}${key==="p"?` · ${p.n} estimates`:"<br>52 weeks to this date"}`;tip.hidden=false;const w=svg.getBoundingClientRect().width;const px=X/PW*w;tip.style.left=(px>w/2?px-tip.offsetWidth-12:px+12)+"px";svg.dataset.i=i}
+document.addEventListener("pointermove",e=>{const svg=e.target.closest&&e.target.closest("[data-pipechart]");document.querySelectorAll("[data-pipechart]").forEach(s=>{if(s!==svg&&document.activeElement!==s){s.querySelector(".pipehover").setAttribute("visibility","hidden");s.parentElement.querySelector(".pipetip").hidden=true}});if(!svg)return;const h=pipeAt(svg,e.clientX);if(h)pipeHover(svg,h.i)});
+function pipePick(key,p){PIPE.sel=PIPE.sel&&PIPE.sel.k===key&&PIPE.sel.d===p.d?null:{k:key,d:p.d};render()}
+document.addEventListener("click",e=>{const svg=e.target.closest&&e.target.closest("[data-pipechart]");if(!svg)return;const h=pipeAt(svg,e.clientX);if(h)pipePick(svg.dataset.pipechart,h.pts[h.i])});
+document.addEventListener("keydown",e=>{const svg=e.target.closest&&e.target.closest("[data-pipechart]");if(!svg||!PIPEC)return;const pts=PIPEC[svg.dataset.pipechart==="p"?"P":"S"];let i=svg.dataset.i===undefined?pts.length-1:+svg.dataset.i;
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();i=Math.max(0,Math.min(pts.length-1,i+(e.key==="ArrowLeft"?-1:1)));pipeHover(svg,i)}else if(e.key==="Enter"){e.preventDefault();const k=svg.dataset.pipechart;pipePick(k,pts[i]);const s=document.getElementById("pipe-"+k);if(s)s.focus()}});
+function pipeStats(pts,extra){const n=pts[pts.length-1],a=pts[0],avg=pts.reduce((t,p)=>t+p.v,0)/pts.length;const ch=(v,b)=>{if(!b)return "";const k=Math.round((v-b)/b*100);return k?`today is ${k>0?"up":"down"} ${Math.abs(k)}%`:"today is about the same"};const yr=addDays(today(),-350)>=a.d;
+  const t=(l,v,s)=>`<div><div class="note">${l}</div><div style="font-family:var(--f-display);font-weight:700;font-size:28px;line-height:1.15">${v}</div><div class="note">${s}</div></div>`;
+  return `<div class="grid g3">${t("Today",usd0(n.v),extra||"")}${t(yr?"A year ago":fmtDay(a.d+"T12:00"),usd0(a.v),ch(n.v,a.v))}${t("Average for this chart (dashed line)",usd0(avg),ch(n.v,avg))}</div>`}
+function pipeDetail(key,D){if(!PIPE.sel||PIPE.sel.k!==key)return "";const p=(key==="p"?D.P:D.S).find(x=>x.d===PIPE.sel.d);if(!p)return "";const close=`<button class="btn small" data-act="pipe-close">Close</button>`;
+  const lk=(x,t)=>x.go?`<a href="#${esc(x.go)}"><b>${esc(t)}</b></a>`:x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener"><b>${esc(t)}</b></a> <span class="note">QuickBooks</span>`:esc(t);
+  if(key==="p"){const l=[...p.list].sort((a,b)=>pipeAmt(b,p.t)-pipeAmt(a,p.t));
+    return `<div class="stack" id="pipe-detail" style="border-top:1px solid var(--line);padding-top:12px"><div class="row spread"><h3>${pipeWhen(p)} · ${usd0(p.v)} open · ${p.n} estimates</h3>${close}</div><div class="tablewrap" style="max-height:420px;overflow:auto"><table class="list"><thead><tr><th>Estimate</th><th>Customer</th><th>Made</th><th>Status now</th><th class="num">Open then</th></tr></thead><tbody>${l.map(x=>`<tr><td>${lk(x,x.num||"no number")}</td><td>${esc(x.c)}</td><td>${fmtDay(x.s)}</td><td>${esc(x.st)}</td><td class="num">${money(pipeAmt(x,p.t))}</td></tr>`).join("")}</tbody></table></div></div>`}
+  const a=p.now?weekStart():addDays(p.d,-6);const l=PIPE.sales.filter(x=>pipeOn(x.customer,"s")&&x.date>=a&&x.date<=p.d).sort((x,y)=>y.amount-x.amount);const K={inv:"Invoice",rcpt:"Sales receipt",credit:"Credit memo"};
+  return `<div class="stack" id="pipe-detail" style="border-top:1px solid var(--line);padding-top:12px"><div class="row spread"><h3>${p.now?"This week so far":pipeWhen(p)} · ${usd0(l.reduce((t,x)=>t+x.amount,0))} invoiced that week</h3>${close}</div><div class="tablewrap" style="max-height:420px;overflow:auto"><table class="list"><thead><tr><th>Number</th><th>Type</th><th>Customer</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>${l.map(x=>`<tr><td>${lk(x.kind==="inv"?{url:qbInvUrl(x.id)}:{},x.num||"no number")}</td><td>${K[x.kind]||""}</td><td>${esc(x.customer)}</td><td>${fmtDay(x.date+"T12:00")}</td><td class="num">${money(x.amount)}</td></tr>`).join("")||'<tr><td colspan="5"><span class="muted">Nothing invoiced that week.</span></td></tr>'}</tbody></table></div></div>`}
+function pipeCustRows(E){const from=Date.now()-364*864e5,fd=addDays(today(),-363);const m=new Map();const g=c=>{const k=ckey(c);if(!m.has(k))m.set(k,{k,c,n:0,q:0,big:0,inv:0});return m.get(k)};
+  E.forEach(x=>{if(x.s<from)return;const r=g(x.c);r.n++;r.q+=x.t;r.big=Math.max(r.big,x.t)});PIPE.sales.forEach(x=>{if(x.date>=fd)g(x.customer).inv+=x.amount});
+  return [...m.values()].filter(r=>r.big>PIPE_LIST||!pipeOn(r.c,"p")||!pipeOn(r.c,"s")).sort((a,b)=>b.big-a.big)}
+function pipeTabHtml(){if(!qbOn())return `<div class="empty">Connect QuickBooks in Settings to see the pipeline.</div>`;if(PIPE.state==="idle")setTimeout(()=>pipeLoad(),0);
+  if(PIPE.state==="error")return `<div class="panel"><div class="bd row spread"><span>Couldn't load the history: ${esc(PIPE.err)}</span><button class="btn small" data-act="pipe-reload">Try again</button></div></div>`;
+  if(!PIPE.est.length&&!PIPE.sales.length&&PIPE.state!=="ready")return `<div class="empty">Loading two years of estimates and invoices…</div>`;
+  if(REQ.state!=="ready")return `<div class="empty">Loading…</div>`;
+  const D=pipeData();PIPEC=D;const rows=pipeCustRows(D.E);const off=k=>rows.filter(r=>!pipeOn(r.c,k)).map(r=>r.c);const offTxt=k=>{const l=off(k);return l.length?` Not counting ${esc(l.slice(0,4).join(", "))}${l.length>4?` and ${l.length-4} more`:""}.`:""};
+  const box=(r,k,l)=>`<label class="toggle" style="display:flex;justify-content:center"><input type="checkbox" data-pipecust="${esc(r.c)}" data-k="${k}" ${pipeOn(r.c,k)?"checked":""} aria-label="Count ${esc(r.c)} in ${l}"></label>`;
+  return `<div class="panel"><div class="hd"><h2>Open pipeline</h2><span class="note">Click a week to see its estimates</span></div><div class="bd stack">${pipeStats(D.P,`${D.P[D.P.length-1].n} estimates, pending or accepted`)}${pipeChart("p",D.P,"Open pipeline by week, last 52 weeks")}
+      <div class="note">Estimates from this app and QuickBooks that weren't invoiced, declined or closed yet, up to ${PIPE_DAYS} days old. Past weeks are rebuilt from estimate dates, so they're close, not exact.${offTxt("p")}</div>${pipeDetail("p",D)}</div></div>
+    <div class="panel"><div class="hd"><h2>Sales, rolling 52 weeks</h2><span class="note">Click a week to see its invoices</span></div><div class="bd stack">${D.S.length>1?pipeStats(D.S,"invoiced in the last 52 weeks"):""}${pipeChart("s",D.S,"Sales for the 52 weeks ending each week")}
+      <div class="note">Each point adds up the 52 weeks before it: QuickBooks invoices and sales receipts, less credits, before sales tax.${D.S.length&&D.S.length<53?` It starts ${fmtDay(D.S[0].d+"T12:00")} because QuickBooks invoices start ${fmtDay(D.first+"T12:00")}.`:""}${offTxt("s")}</div>${pipeDetail("s",D)}</div></div>
+    <div class="panel" id="pipe-cust"><div class="hd"><h2>Which customers count</h2><span class="note">Everyone with an estimate over ${usd0(PIPE_LIST)} in the past year. Untick resellers who only ask for pricing.</span></div>
+      <div class="tablewrap"><table class="list"><thead><tr><th>Customer</th><th class="num">Largest estimate</th><th class="num">Estimates</th><th class="num">Total quoted</th><th class="num">Invoiced</th><th style="text-align:center">Count in pipeline</th><th style="text-align:center">Count in sales</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.c)}</b></td><td class="num">${usd0(r.big)}</td><td class="num">${r.n}</td><td class="num">${usd0(r.q)}</td><td class="num">${usd0(r.inv)}</td><td>${box(r,"p","the pipeline")}</td><td>${box(r,"s","sales")}</td></tr>`).join("")}</tbody></table></div><div class="bd note">Changes save right away and apply for both Connor and Hayes.</div></div>
+    <details class="panel"><summary class="bd" style="cursor:pointer">See the numbers by week</summary><div class="tablewrap" style="max-height:420px;overflow:auto"><table class="list"><thead><tr><th>Week ending</th><th class="num">Open pipeline</th><th class="num">Estimates</th><th class="num">Sales, 52 weeks</th></tr></thead><tbody>${[...D.P].reverse().map(p=>{const s=D.S.find(x=>x.d===p.d);return `<tr><td>${p.now?"Today":fmtDay(p.d+"T12:00")}</td><td class="num">${usd0(p.v)}</td><td class="num">${p.n}</td><td class="num">${s?usd0(s.v):"—"}</td></tr>`}).join("")}</tbody></table></div></details>
+    <div class="row"><button class="btn small" data-act="pipe-reload" ${PIPE.state==="loading"?"disabled":""}>${PIPE.state==="loading"?"Updating…":"Update from QuickBooks"}</button><span class="note">${PIPE.at?`QuickBooks as of ${fmtTime(PIPE.at)}`:""}</span></div>`}
+function pipeAction(act){if(act==="pipe-close"){PIPE.sel=null;render()}if(act==="pipe-reload")pipeLoad(true)}
+document.addEventListener("change",async e=>{const el=e.target;if(!el||!el.dataset||!el.dataset.pipecust)return;const c=el.dataset.pipecust,k=ckey(c),was=S.settings.pipeCust||{};
+  S.settings.pipeCust={...was,[k]:{p:pipeOn(c,"p"),s:pipeOn(c,"s"),[el.dataset.k]:el.checked}};render();
+  try{await putConfig("settings",S.settings);toast(`${c}: ${el.checked?"counted in":"left out of"} ${el.dataset.k==="p"?"the pipeline":"sales"}`)}catch(x){S.settings.pipeCust=was;toast("Couldn't save: "+x.message);render()}});
 /* sorting the estimate / AR queues: column headers or the Sort by box; remembered per tab on this computer */
 const SOPS_SORT_EST={"":"Usual order",age:"Age",cust:"Customer",num:"Estimate #",amt:"Amount",created:"Created",sent:"Sent",prog:"Progress",fu:"Follow-up date",expires:"Expires",note:"Latest note date"};
 const SOPS_SORT_AR={"":"Usual order",due:"Due date",cust:"Customer",num:"Invoice #",amt:"Balance",fu:"Follow-up date",note:"Latest note date"};
