@@ -889,6 +889,7 @@ function viewMeter(id){
     <div id="work-box">${workHTML(m)}</div>
     <h3 class="sec">Parts and comments</h3>
     <div class="grid g2"><label class="f">Parts<textarea id="f-parts" data-f="parts">${esc(m.parts)}</textarea></label><label class="f">Comments (printed on report)<textarea id="f-comments" data-f="comments">${esc(m.comments)}</textarea></label></div>
+    <label class="f">Internal tech notes <span class="note">(for our team only: never printed on the report, PDF or exports)</span><textarea id="f-technotes" data-f="techNotes" rows="3">${esc(m.techNotes||"")}</textarea></label>
     <h3 class="sec">Photos</h3>
     <div class="photos" id="photos">${photos}</div>
     <div class="row">
@@ -1730,7 +1731,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.10";
+const APP_VERSION="1.81.11";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
