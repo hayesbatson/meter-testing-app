@@ -1733,7 +1733,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.82.1";
+const APP_VERSION="1.82.2";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -2332,13 +2332,14 @@ function qbLines(o,ms){const c=qbCfg(),byName=new Map(c.items.map(i=>[i.name.tri
   /* customer-facing description: only the Test line names the meters, by serial number and location (WO only when a meter has no serial); other lines are just the item — Connor, Dec 28 */
   const who=m=>{const sn=String(m.serial||"").trim(),loc=String(m.location||"").trim();return sn?`SN ${sn}${loc?` (${loc})`:""}`:m.wo?`WO ${m.wo}${loc?` (${loc})`:""}`:loc};
   const lines=[...by.values()].map(l=>{const ws=l.test?l.ms.map(who).filter(Boolean):[];const base=String((qbItem(l.itemId)||{}).desc||"").trim()||qbItemName(l.itemId);return {itemId:l.itemId,qty:l.qty,desc:`${base}${ws.length?` · ${ws.join(", ")}`:""}`}});
-  ms.filter(m=>m.replace&&m.replace.itemId).forEach(m=>lines.push(repLine(m)));
+  ms.filter(m=>m.replace&&m.replace.itemId&&!m.replace.saleId).forEach(m=>lines.push(repLine(m)));
   return {lines,missing:[...missing]}}
 /* Replacement quotes (Connor, Dec 29): a meter beyond repair gets m.replace={itemId,name,at,by,reason}; its own estimate line (repFor = meter id) says what it replaces. The meter only counts as scrapped once the job's estimate is Accepted/Closed with that line still on it (replApproved → effDisp). */
 function repLine(m){const r=m.replace;const it=qbItem(r.itemId);const base=String((it||{}).desc||"").trim()||(it&&it.name)||r.name||"";const sn=String(m.serial||"").trim(),loc=String(m.location||"").trim();
   const who=sn?`SN ${sn}${loc?` (${loc})`:""}`:m.wo?`WO ${m.wo}${loc?` (${loc})`:""}`:loc;return {itemId:String(r.itemId),qty:1,desc:`${base} · Replacement for ${who||"the customer's meter"}`,repFor:m.id}}
 const repOnEst=(m,e)=>!!(e&&m&&m.replace&&(e.lines||[]).some(l=>l.repFor===m.id||(String(l.itemId)===String(m.replace.itemId)&&/replacement for/i.test(String(l.desc||"")))));
-const replApproved=(m,o)=>{if(!m||!m.replace)return false;const j=o&&o.id===m.orderId?o:S.orders.get(m.orderId);const e=j&&j.est;return !!(e&&(e.status==="Accepted"||e.status==="Closed")&&repOnEst(m,e))};
+const repSale=m=>m&&m.replace&&m.replace.saleId&&REQ.state==="ready"?REQ.list.find(x=>String(x.id)===String(m.replace.saleId))||null:null;
+const replApproved=(m,o)=>{if(!m||!m.replace)return false;if(m.replace.saleId){const r=repSale(m);const st=r&&r.est&&r.est.status;return st==="Accepted"||st==="Closed"}const j=o&&o.id===m.orderId?o:S.orders.get(m.orderId);const e=j&&j.est;return !!(e&&(e.status==="Accepted"||e.status==="Closed")&&repOnEst(m,e))};
 const qbSig=lines=>JSON.stringify(lines);
 const sigCore=sig=>{try{return JSON.stringify((typeof sig==="string"?JSON.parse(sig):sig).map(l=>[String(l.itemId),num(l.qty)]))}catch(e){return String(sig)}};
 function qbEstimateBox(o,ms){if(!qbOn())return "";const q=o.qbo;const {lines,missing}=qbLines(o,ms);const changed=q&&q.sig&&sigCore(q.sig)!==sigCore(lines);const pr=qbPriced(o,ms);
@@ -3448,7 +3449,7 @@ function viewSale(id){
   if(!qboFor(d.customer))return `<div class="stack"><h1>Product estimate</h1><div class="callout warn">“${esc(d.customer)}” isn't in QuickBooks yet. Send their account setup from <a href="#desk">New inquiry</a>, approve them, then make the estimate.</div></div>`;
   const vmSrc=(rec&&rec.sourceEmail&&rec.sourceEmail.vm)?rec.sourceEmail:(d.source&&d.source.vm?d.source:null);
   const head=`<div><div class="crumb"><a href="#desk">Sales desk</a> › <a href="#cust-${encodeURIComponent(d.customer)}">${esc(d.customer)}</a></div>
-    <div class="row spread"><h1>Product estimate${e?" "+esc(e.num):q?" "+esc(q.docNumber||""):""}</h1><div class="row">${e?estChip(e):""}${rec&&rec.order?`<span class="jstat ${ORDER_CLS[rec.order.status]||"info"}">Order: ${esc(rec.order.status)}</span>`:""}</div></div></div>`;
+    <div class="row spread"><h1>Product estimate${e?" "+esc(e.num):q?" "+esc(q.docNumber||""):""}</h1><div class="row">${e?estChip(e):""}${rec&&rec.order?`<span class="jstat ${ORDER_CLS[rec.order.status]||"info"}">Order: ${esc(rec.order.status)}</span>`:""}</div></div>${rec&&rec.repFor?(()=>{const m=S.meters.get(rec.repFor);const j=rec.forJob&&S.orders.get(rec.forJob);return `<div class="callout">Replacement meter quote for ${m?`<a href="#meter-${esc(m.id)}">${esc(String(m.serial||"").trim()?"SN "+m.serial:"WO "+m.wo)}</a>`:"a customer meter"}${j?` on <a href="#job-${esc(j.id)}">${esc(jobName(j))}</a>`:""}. When the customer accepts it, the old meter is set to Scrap and this becomes its own order on Shipping.</div>`})():""}</div>`;
   if(rec&&q&&q.id&&!e){const st=EST.map.get(String(q.id));return `<div class="stack" style="max-width:1000px">${head}<div class="panel"><div class="bd stack">
     <div>Estimate ${esc(q.docNumber||"")} was made in QuickBooks${st&&st.status?` (QuickBooks: ${esc(st.status)})`:""}, before estimates moved into the app.</div>
     <div class="row"><button class="btn primary" data-act="est-import" data-pre="sale" data-id="${rec.id}">Bring it into the app</button><a class="btn" href="${qbEstUrl(q.id)}" target="_blank" rel="noopener">Open in QuickBooks</a></div>
@@ -5956,6 +5957,12 @@ function emailSettingsPanel(){
 
 let REPQ=null; /* {mid} while the "Quote a replacement" box is open */
 function repHTML(m,o){if(!o||o.fieldJob||o.batch||o.resale||!qbOn())return "";const r=m.replace;const e=o.est;
+  if(r&&r.saleId){const it=qbItem(r.itemId);const nm=(it&&it.name)||r.name||"";const sr=repSale(m);const se=sr&&sr.est;const ok=replApproved(m,o);
+    const st=!sr?`<span class="note">${REQ.state==="ready"?"The replacement estimate wasn't found.":"Loading the replacement estimate…"}</span>`:ok?`<span class="jstat approved">Customer approved</span> <span class="note">Estimate ${esc(se.num)} accepted: this meter is set to <b>Scrap</b>. The new meter is its own order on Shipping.</span>`
+      :se&&se.status==="Declined"?`<span class="jstat">Declined</span> <span class="note">Estimate ${esc(se.num)} was declined: After testing stays as it is.</span>`
+      :`<span class="jstat warn">Waiting for customer approval</span> <span class="note">Estimate ${esc((se&&se.num)||"")}${se&&se.sentAt?" emailed "+fmtDay(se.sentAt):" not emailed yet"}. After testing stays as it is until the customer accepts it.</span>`;
+    return `<div class="panel" style="margin-top:8px;border-left:3px solid var(--warn,#d97706)"><div class="bd stack" style="gap:6px"><div><b>Replacement quoted:</b> ${esc(nm)}${r.reason?` <span class="note">· ${esc(r.reason)}</span>`:""} <span class="note">· ${esc(r.by||"")} ${fmtDay(r.at)}</span></div><div>${st}</div>
+      <div class="row"><a class="btn small primary" href="#sale-${esc(r.saleId)}">Open the replacement estimate</a>${ok?"":`<button class="btn small" data-act="rep-cancel" data-id="${esc(m.id)}">Cancel the replacement</button>`}</div></div></div>`}
   if(r){const it=qbItem(r.itemId);const nm=(it&&it.name)||r.name||"";const on=repOnEst(m,e);const ok=replApproved(m,o);
     const st=ok?`<span class="jstat approved">Customer approved</span> <span class="note">This meter is set to <b>Scrap</b> now that the customer approved the replacement.</span>`
       :on?`<span class="jstat warn">Waiting for customer approval</span> <span class="note">On estimate ${esc((e&&e.num)||"")}${e&&e.sentAt?"":" (not emailed yet)"}. After testing stays as it is until the customer accepts the estimate.</span>`
@@ -5965,10 +5972,20 @@ function repHTML(m,o){if(!o||o.fieldJob||o.batch||o.resale||!qbOn())return "";co
   if(!REPQ||REPQ.mid!==m.id)return `<div class="row" style="margin-top:6px"><button class="btn small" data-act="rep-open" data-id="${esc(m.id)}" title="Beyond repair? Quote the customer a new meter on this job's estimate.">Quote a replacement meter</button></div>`;
   const items=(qbCfg().items||[]).filter(x=>!/^test\b/i.test(x.name||""));
   return `<div class="panel" style="margin-top:8px"><div class="bd stack" style="gap:8px"><b>Quote a replacement meter</b>
-    <div class="note">Adds a line to this job's estimate: “… · Replacement for ${esc(String(m.serial||"").trim()?"SN "+m.serial:"WO "+m.wo)}${m.location?" ("+esc(m.location)+")":""}”. The meter is set to Scrap only when the customer accepts the estimate.</div>
+    <div class="note">Makes a separate product estimate for ${esc(o.client||"the customer")} with one line: “… · Replacement for ${esc(String(m.serial||"").trim()?"SN "+m.serial:"WO "+m.wo)}${m.location?" ("+esc(m.location)+")":""}”. The job's service estimate isn't changed. This meter is set to Scrap only when the customer accepts the replacement estimate; the new meter then becomes its own order on Shipping.</div>
     <div class="grid g2"><label class="f">Replacement meter (QuickBooks item)<input id="rep-item" list="dl-repitems" autocomplete="off" placeholder="Start typing the item name"></label><label class="f">Why <span class="note">(optional, internal)</span><input id="rep-why" placeholder="e.g. cracked body, beyond repair"></label></div>
     <datalist id="dl-repitems">${items.map(x=>`<option value="${esc(x.name)}">`).join("")}</datalist>
-    <div class="row"><button class="btn primary small" data-act="rep-add" data-id="${esc(m.id)}">Add to the estimate</button><button class="btn small" data-act="rep-close">Cancel</button></div></div></div>`}
+    <div class="row"><button class="btn primary small" data-act="rep-add" data-id="${esc(m.id)}">Make the replacement estimate</button><button class="btn small" data-act="rep-close">Cancel</button></div></div></div>`}
+/* the replacement as its own product estimate (Connor, Dec 29): linked to the job and meter (forJob, repFor), ships as its own order once accepted */
+async function repSaleCreate(m,it){const o=S.orders.get(m.orderId)||{};if(REQ.state!=="ready"){await Store.ensureList("requests");await loadRequests()}
+  const no=await estNextNum();const now=Date.now();const by=userBy();const ln={...repLine({...m,replace:{itemId:String(it.id),name:it.name}}),name:it.name,price:String(it.price!=null?it.price:"0")};delete ln.repFor;
+  const lines=[{...ln,repFor:m.id}];const ship=shipLabel(o);
+  const est={num:no,status:"Pending",lines,ship:{},tax:false,note:"",shipTo:"",delivery:"ship",leadTime:"",expires:estExpiresDefault({createdAt:now}),createdAt:now,by,updatedAt:now,updatedBy:by};
+  const nr={kind:"sale",status:"estimate",createdAt:now,createdByName:by,customer:o.client||"",contact:o.contact||"",email:splitEmails(o.emails)[0]||"",phone:o.phone||"",files:[],lines,memo:"",po:"",est,forJob:String(o.id||""),repFor:m.id,sourceEmail:null,
+    follow:{log:[{at:now,by,how:"note",text:`Replacement for ${String(m.serial||"").trim()?"SN "+m.serial:"WO "+m.wo} on ${jobName(o)}`}],next:null}};
+  if(ship&&o.shipTo)est.shipTo=String(o.shipTo);stamp(nr);const id=await Store.create("requests",nr);REQ.list.push({...nr,id:String(id)});
+  const n={...S.orders.get(o.id),notes:[...((S.orders.get(o.id)||{}).notes||[]),{id:uid("n"),text:`Replacement quoted for ${String(m.serial||"").trim()?"SN "+m.serial:"WO "+m.wo}: ${it.name}, product estimate ${no}`,by,at:now}]};if(o.id){S.orders.set(o.id,n);await put("orders",o.id,n)}
+  return String(id)}
 function repRefresh(){const b=$("#rep-box");if(b&&editing){const o=S.orders.get(editing.draft.orderId);b.innerHTML=repHTML(editing.draft,o)}}
 async function repSetMeter(val){if(!editing)return;editing.draft.replace=val;editing.dirty=true;await flushSave()}
 /* put the meter's replacement line on the job's saved (not accepted) estimate; with no saved estimate the job's starter/refill picks it up */
@@ -5985,10 +6002,13 @@ document.addEventListener("click",async ev=>{const a=ev.target.closest&&ev.targe
   if(act==="rep-close"){REPQ=null;repRefresh();return}
   if(act==="rep-add"){const nm=String(($("#rep-item")||{}).value||"").trim();const it=(qbCfg().items||[]).find(x=>String(x.name).trim().toLowerCase()===nm.toLowerCase());
     if(!it){toast("Pick the replacement meter from the QuickBooks item list.");return}a.disabled=true;
-    try{await repSetMeter({itemId:String(it.id),name:it.name,reason:String(($("#rep-why")||{}).value||"").trim(),at:Date.now(),by:userBy()});REPQ=null;const msg=await repToEst(editing.draft);toast("Replacement quoted. "+msg)}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}repRefresh();return}
+    try{const sid=await repSaleCreate(m,it);await repSetMeter({itemId:String(it.id),name:it.name,reason:String(($("#rep-why")||{}).value||"").trim(),at:Date.now(),by:userBy(),saleId:sid});REPQ=null;
+      toast("Replacement estimate created. Review it, then email it to the customer.");go("sale-"+sid);return}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}repRefresh();return}
   if(act==="rep-put"){a.disabled=true;try{const msg=await repToEst(m);toast(msg||"It's already on the estimate.")}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}repRefresh();return}
   if(act==="rep-cancel"){if(a.dataset.sure!=="1"){a.dataset.sure="1";a.textContent="Click again to cancel the replacement";return}a.disabled=true;
     try{const o=S.orders.get(m.orderId);const e=o&&o.est;let note="";
+      if(m.replace&&m.replace.saleId){const sr=repSale(m);if(sr&&sr.est&&!estLocked(sr.est)&&sr.est.status!=="Accepted"&&sr.est.status!=="Declined"){await saveReq(sr,{est:{...sr.est,status:"Declined",statusAt:Date.now(),statusBy:userBy(),declineNote:"Replacement cancelled"},status:"lost"});note=` Estimate ${sr.est.num} marked Declined.`}
+        else if(sr&&sr.est&&sr.est.status==="Accepted")note=` Estimate ${sr.est.num} is already accepted: undo acceptance on it first if needed.`;await repSetMeter(null);toast("Replacement cancelled."+note);repRefresh();return}
       if(e&&!estLocked(e)&&e.status!=="Accepted"&&repOnEst(m,e)){const rm=l=>l.repFor===m.id||(String(l.itemId)===String(m.replace.itemId)&&/replacement for/i.test(String(l.desc||"")));
         const ne={...e,lines:e.lines.filter(l=>!rm(l)),updatedAt:Date.now(),updatedBy:userBy()};if(e.workSig)ne.workSig=qbSig(qbLines(o,metersOf(o.id).map(x=>x.id===m.id?{...m,replace:null}:x)).lines);await put("orders",o.id,{...o,est:ne});if(jobEst&&jobEst.id===o.id&&!jobEst.dirty)jobEst=null;note=` Removed the line from estimate ${e.num}${e.sentAt?" (email it again if the customer has the old one)":""}.`}
       else if(e&&repOnEst(m,e))note=" The line is still on the accepted estimate: undo acceptance on the job to remove it.";
