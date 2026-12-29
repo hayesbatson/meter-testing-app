@@ -1733,7 +1733,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.82.3";
+const APP_VERSION="1.82.4";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -4173,7 +4173,7 @@ function ordCard(r){const o=r.order;const i=ORDER_STEPS.indexOf(o.status);const 
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px;min-width:0">
       <div><b><a href="#cust-${encodeURIComponent(r.customer)}">${esc(r.customer)}</a></b> · <a href="#sale-${r.id}">${reqRef(r)}</a> ${rushChip(r)}${r.release?` · <span class="jstat info">Shipment ${esc(r.release.n)} of ${esc(r.release.of)}</span>`:""}${e?` · estimate ${esc(e.num)}`:q.docNumber?` · estimate ${esc(q.docNumber)}`:""}${r.po?` · <b>PO ${esc(r.po)}</b>`:""}${e&&e.delivery==="drop"?` · <span class="jstat warn">Drop ship</span>`:""}${e&&e.delivery==="vendor"?"":" · "+shipDesigChip(e,e?e.ship:r.ship)}${e?buyChip(r):""}${e&&e.inv?` · <span class="jstat done">Invoiced ${esc(e.inv.docNumber||"")}</span>`:""}${poOpen(e).length?` · <span class="jstat warn">Waiting on vendor PO ${esc(poOpen(e).map(p=>p.docNumber).join(", "))}</span>`:""}</div>
       <div class="note">${(r.lines||[]).map(l=>`${esc(l.qty)} × ${esc(l.name)}${l.desc&&l.desc!==l.name?` (${esc(l.desc)})`:""}`).join("<br>")||"No lines"}</div>
-      ${ordShipToFull(r)&&!(e&&e.delivery==="vendor")&&!isPickup(e,(e?e.ship:r.ship))?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>${shipContactHtml(r.customer,e&&e.shipTo,r,e&&e.delivery==="drop")}`:""}
+      ${shippedTo(e||r)?`<div class="note">Shipped to: ${esc(shippedTo(e||r))}</div>`:ordShipToFull(r)&&!(e&&e.delivery==="vendor")&&!isPickup(e,(e?e.ship:r.ship))?`<div class="note">Ship to: ${esc(ordShipToFull(r))}</div>${shipContactHtml(r.customer,e&&e.shipTo,r,e&&e.delivery==="drop")}`:""}
       ${(r.files||[]).length?`<div class="note">PO: ${(r.files||[]).map(fileLink).join(", ")}</div>`:""}
       ${String(o.note||"").trim()?`<div class="notehi" style="white-space:pre-wrap">Note: ${esc(String(o.note).trim())}</div>`:""}
       ${rushBoxHtml("sale",r.id,r)}${!rushOf(r)&&rushEdit!=="sale:"+r.id&&!["Picked up","Complete"].includes(o.status)?`<div><button class="btn small danger" data-act="rush-open" data-kind="sale" data-id="${r.id}">Mark as rush</button></div>`:""}
@@ -4370,6 +4370,8 @@ async function shipLabelPdf(labels){if(!window.jspdf)throw new Error("PDF tool d
     /* v1.62: 96% and centered, so a thermal printer's edge never clips the label at Actual size (Dec 21: the "T" of "TO" was cut off) */
     const r=Math.min(4/im.w,6/im.h)*LABEL_SCALE;const w=im.w*r,h=im.h*r;doc.addImage(im.data,"PNG",(4-w)/2,(6-h)/2,w,h,undefined,"FAST")}
   return doc.output("blob")}
+/* where it actually went: the newest live label's ship-to (saved on the shipment from v1.82.4) */
+function shippedTo(h){const l=((h&&h.shipments)||[]).filter(s=>!s.voided&&s.to&&(s.to.street1||s.to.city)).sort((a,b)=>(b.at||0)-(a.at||0))[0];return l?addrLine(l.to):""}
 function shipListHtml(t){const list=t.holder.shipments||[];if(!list.length)return "";
   return `<div class="stack" style="gap:4px">${list.map((s,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
     <span${s.voided?' style="text-decoration:line-through"':""}><b>${esc(s.name||s.carrier)}</b> · ${s.tracking?`<a class="mono" href="${shipTrackUrl(s)}" target="_blank" rel="noopener">${esc(s.tracking)}</a>`:'<span class="muted">no tracking #</span>'} · ${money(num(s.charge)||0)} · ${s.pkgs||1} box${(s.pkgs||1)>1?"es":""} · ${fmtDay(s.at)}${s.by?" "+esc(s.by):""}</span>
@@ -4468,7 +4470,7 @@ const jobOutMatch=(o,q)=>!q||[o.client,jobName(o),o.po,o.est&&o.est.num,o.estima
 function jobOutCard(o){const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};const pu=jobPickup(o);const picked=jobStatus(o)==="Shipped";const st=picked?"Picked up":jobOutStep(o);const nx=OUT_STEPS[OUT_STEPS.indexOf(st)+1];const n=metersOf(o.id).length;
   return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><span class="jstat warn">Meters going back</span> ${shipDesigChip({shipTo:o.shipTo},sh)} ${rushChip(o)} <b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est&&!String(jobName(o)).includes(o.est.num)?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
       ${(()=>{const ln=[...(o.notes||[])].sort((x,y)=>y.at-x.at)[0];return ln?`<div class="notehi" style="white-space:pre-wrap">Note: ${esc(ln.text)}</div>`:""})()}
-      <div class="note">${n} meter${n===1?"":"s"}${pu?" · The customer picks them up here":o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>${pu?"":shipContactHtml(o.client,o.shipTo,o,false)}
+      <div class="note">${n} meter${n===1?"":"s"}${pu?" · The customer picks them up here":shippedTo(o.est||o)?` · Shipped to: ${esc(shippedTo(o.est||o))}`:o.shipTo?` · Ship to: ${esc(String(o.shipTo).replace(/\n/g,", "))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>${pu?"":shipContactHtml(o.client,o.shipTo,o,false)}
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div><span class="jstat ${ORDER_CLS[st]||"info"}">${esc(st)}</span></div>
     <div class="row" style="margin-top:6px">${nx?`<button class="btn small primary" data-act="ord-out" data-id="${o.id}" data-st="${esc(nx)}">Mark ${esc(nx.toLowerCase())}</button>`:""}
       <select data-outjob="${o.id}" style="width:auto" aria-label="Shipping step">${OUT_STEPS.map(x=>`<option ${x===st?"selected":""}>${esc(x)}</option>`).join("")}</select>${open||picked||pu?"":shipOpenBtn("job",o.id)}${picked||(o.est&&o.est.inv)?"":`<button class="btn small" data-act="ord-outpickup" data-id="${o.id}" data-on="${pu?"0":"1"}">${pu?"Not a pickup: we'll ship them":"Customer will pick them up"}</button>`}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}${spdFormHtml(t)}</div>`}
@@ -4477,7 +4479,7 @@ function shipJobsPanelHtml(){const d=today();
   if(!list.length)return "";
   return ordGroup("jobsback","Jobs to ship back",list.length,`${list.map(o=>{const t=shipTarget("job",o.id);const open=shipOpenFor("job",o.id);const sh=(o.est||o).ship||{};
     return `<div class="fu"><div class="row spread" style="align-items:flex-start"><div class="stack" style="gap:2px"><div><b><a href="#cust-${encodeURIComponent(o.client)}">${esc(o.client)}</a></b> · <a href="#job-${o.id}">${esc(jobName(o))}</a>${o.est?` · estimate ${esc(o.est.num)}`:""}${o.po?` · <b>PO ${esc(o.po)}</b>`:""}</div>
-      <div class="note">${metersOf(o.id).length} meter${metersOf(o.id).length===1?"":"s"}${ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
+      <div class="note">${metersOf(o.id).length} meter${metersOf(o.id).length===1?"":"s"}${shippedTo(o.est||o)?` · Shipped to: ${esc(shippedTo(o.est||o))}`:ordShipTo({customer:o.client})?` · Ship to: ${esc(ordShipTo({customer:o.client}))}`:""}</div>
       ${num(sh.charge)>0?`<div class="note">${esc(shipItemName())} line on the invoice: ${money(estShipAmt(sh))}</div>`:""}</div>${jsChip(o)}</div>
       <div class="row" style="margin-top:6px">${open?"":shipOpenBtn("job",o.id)}${shipClearBtn("job",o.id,sh,estLocked(o.est))}${num(sh.charge)>0?`<span class="note">${money(estShipAmt(sh))} for shipping on the invoice</span>`:""}</div>${shipListHtml(t)}${open?shipPanelHtml(t):""}${spdFormHtml(t)}</div>`}).join("")}`,"Testing jobs marked Ready to ship")}
 /* today's pickups (Orders tab): book a driver once a day per carrier */
@@ -4535,7 +4537,7 @@ async function shipAction(act,a){const by=S.myTech||(account&&account.name)||use
     try{const res=await shipCall("/ship/label",{carrier:r.carrier,service:r.service,to:SHP.to,packages:SHP.pkgs,ref:t.ref,date:today(),...(bill?{bill}:{})});
       let blob=null,path="";try{blob=await shipLabelPdf(res.labels||[])}catch(e){toast("The label was made but couldn't be shown: "+e.message)}
       if(blob){openPdf(blob,`Label ${res.tracking}.pdf`);path=`labels/${today().slice(0,7)}/${r.carrier} ${safeName(res.tracking)}.pdf`;try{await Store.putFile(path,blob)}catch(e){path=""}}
-      const s={carrier:r.carrier,service:r.service,name:r.name,tracking:res.tracking,trackings:res.trackings||[],charge:res.billed?"0":String(num(res.charge)>0?res.charge:r.amount),...(res.billed?{billed:{...res.billed,carrier:r.carrier}}:{}),pkgs:SHP.pkgs.length,weight:SHP.pkgs.reduce((x,p)=>x+(num(p.weight)||0),0),date:today(),at:Date.now(),by,label:path,...(res.test?{test:true}:{})};
+      const s={carrier:r.carrier,service:r.service,name:r.name,tracking:res.tracking,trackings:res.trackings||[],charge:res.billed?"0":String(num(res.charge)>0?res.charge:r.amount),...(res.billed?{billed:{...res.billed,carrier:r.carrier}}:{}),pkgs:SHP.pkgs.length,weight:SHP.pkgs.reduce((x,p)=>x+(num(p.weight)||0),0),date:today(),at:Date.now(),by,label:path,to:(({company,attn,street1,street2,city,state,zip,phone})=>({company,attn,street1,street2,city,state,zip,phone}))(SHP.to||{}),...(res.test?{test:true}:{})};
       const fresh=shipTarget(t.kind,t.id);const h={...fresh.holder};h.shipments=[...(h.shipments||[]),s];h.ship=shipSummary(h,h.shipments);await fresh.save(h);
       if(!res.test){try{if(t.kind==="sale"){const rr=REQ.list.find(x=>String(x.id)===String(t.id));if(rr&&rr.order&&["Ready to fill","Filling","Packed"].includes(rr.order.status))await ordSet(rr,"Awaiting pick up")}
         else{const o=S.orders.get(String(t.id));if(o&&jobStatus(o)==="Ready to ship"&&jobOutStep(o)!=="Awaiting pick up")await jobOutSet(o,"Awaiting pick up")}}catch(e){}}
