@@ -1728,7 +1728,7 @@ const CFG={clientId:"762be64c-1abe-4f4a-9e0e-cd7f754c2ae2",tenantId:"69332761-6e
 const SCOPES=["https://graph.microsoft.com/Sites.ReadWrite.All","https://graph.microsoft.com/User.Read"];
 const MAIL_READ_SCOPES=[...SCOPES,"https://graph.microsoft.com/Mail.Read","https://graph.microsoft.com/Mail.Read.Shared"]; // Sales desk: Check for new inquiries
 const MOCK=/[?&]mock\b/.test(location.search);
-const APP_VERSION="1.81.6";
+const APP_VERSION="1.81.7";
 try{const _v=document.getElementById("appver");if(_v)_v.textContent="· v"+APP_VERSION}catch(e){}
 const MANAGE_SCOPES=[...SCOPES,"https://graph.microsoft.com/Sites.Manage.All"];
 let msalApp=null,account=null,siteId=null,listIds={},loadError="",refreshTimer=null;
@@ -3180,6 +3180,8 @@ async function fuAction(act,a){
     fuBox={key:fuKey(i),mode,note:"",why:"",date:dayInput(Date.now()+daysFor(i.ft)*864e5),days:daysFor(i.ft)};
     if(mode==="email"){const d=fuDraft(i);Object.assign(fuBox,{to:i.email||"",subject:d.subject,body:d.body,attachable:!!d.attach&&!!(i.est&&(i.est.id||i.est.app)),attach:!!d.attach})}
     render();return true}
+  if(act==="fu-expdone"){const r=REQ.list.find(x=>String(x.id)===String(a.dataset.id));if(!r||!r.est||!r.est.accept)return true;a.disabled=true;const by=S.myTech||(account&&account.name)||userName();
+    try{await saveReq(r,{est:{...r.est,accept:{...r.est.accept,doneFor:r.est.accept.expires,doneAt:Date.now(),doneBy:by}}});toast("Marked done. It's off today's list.")}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-done"){const it=fuFind(a.dataset.k);if(!it)return true;a.disabled=true;const next=Date.parse(dayInput(Date.now()+daysFor(it.ft)*864e5)+"T09:00");
     try{await fuLog(it,{how:"note",text:"Followed up"},next);if(fuBox&&fuBox.key===a.dataset.k)fuBox=null;toast(`Marked done. Next follow-up ${fmtDay(next)} (use Snooze to change it, or Close if no more follow-ups are needed).`)}catch(e){a.disabled=false;toast("Couldn't save: "+e.message)}render();return true}
   if(act==="fu-close"){fuBox=null;render();return true}
@@ -3710,10 +3712,10 @@ function estAcceptHtml(rec){const e=rec.est;if(!e)return "";const o=e.online;
   const exp=a.expires&&Date.now()>a.expires;
   return `<div class="row" style="gap:8px"><span class="note">Online accept link ${exp?`<b style="color:var(--fail)">expired ${fmtDay(a.expires)}</b>`:`works until ${fmtDay(a.expires)}`} (the quote's expiry date)</span><button class="btn small" data-act="est-acc-copy" data-pre="sale" data-id="${rec.id}">Copy the link</button><button class="btn small" data-act="est-acc-extend" data-pre="sale" data-id="${rec.id}">Extend the quote ${EST_ACCEPT_DAYS} days</button></div>`}
 /* expiring links for the To do list: due = expires within 3 days or expired in the last 14; coming up = within 7 days */
-function estExpiring(){const now=Date.now();return REQ.list.filter(r=>r.kind==="sale"&&!r.parentId&&r.est&&r.est.status==="Pending"&&r.est.accept&&r.est.accept.expires&&r.est.accept.expires>now-14*864e5&&r.est.accept.expires<now+7*864e5)
+function estExpiring(){const now=Date.now();return REQ.list.filter(r=>r.kind==="sale"&&!r.parentId&&r.est&&r.est.status==="Pending"&&r.est.accept&&r.est.accept.expires&&r.est.accept.expires>now-14*864e5&&r.est.accept.expires<now+7*864e5&&r.est.accept.doneFor!==r.est.accept.expires)
   .map(r=>({r,exp:r.est.accept.expires,due:r.est.accept.expires<now+3*864e5})).sort((a,b)=>a.exp-b.exp)}
 const estExpRow=x=>{const r=x.r,gone=x.exp<Date.now();return `<div class="fu${gone?" late":""}"><div class="row spread"><div><b><a href="#cust-${encodeURIComponent(r.customer||"")}">${esc(r.customer)}</a></b> · Estimate ${esc(r.est.num)} for ${money(estTotal(r.est))} <span class="note">· quote and online accept link ${gone?"expired":"expire"} ${fmtDay(x.exp)}</span></div>
-  <div class="row"><button class="btn small primary" data-act="est-acc-extend" data-pre="sale" data-id="${r.id}">Extend the quote ${EST_ACCEPT_DAYS} days</button><a class="btn small" href="#req-${r.id}">Open</a></div></div></div>`};
+  <div class="row"><button class="btn small primary" data-act="est-acc-extend" data-pre="sale" data-id="${r.id}">Extend the quote ${EST_ACCEPT_DAYS} days</button><button class="btn small" data-act="fu-expdone" data-id="${r.id}" title="I followed up on this one. Takes it off the list (it comes back if the quote is extended and nears its new date).">Done ✓</button><a class="btn small" href="#req-${r.id}">Open</a></div></div></div>`};
 const estOnlineNew=()=>REQ.list.filter(r=>r.kind==="sale"&&r.est&&r.est.online&&!r.est.online.seen).sort((a,b)=>b.est.online.at-a.est.online.at);
 function estOnlinePanel(){const l=estOnlineNew();if(!l.length)return "";
   return `<div class="panel"><div class="hd"><h2>Accepted online <span class="count">${l.length}</span></h2><span class="note">Customers who accepted an estimate from the email link</span></div><div class="bd stack" style="gap:8px">${l.map(r=>{const o=r.est.online;return `<div class="fu"><div class="row spread"><div><b><a href="#req-${r.id}">${esc(r.customer)}</a></b> · Estimate ${esc(r.est.num)} for ${money(estTotal(r.est))} accepted by ${esc(o.name)} ${fmtDay(o.at)}${o.po?` · PO ${esc(o.po)}`:""}
